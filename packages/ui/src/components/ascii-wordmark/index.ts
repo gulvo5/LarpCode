@@ -1,4 +1,3 @@
-import art from "../ascii-art.txt?raw"
 import { blackHolePiece } from "./black-hole"
 import { earthPiece } from "./earth"
 import { galaxyPiece } from "./galaxy"
@@ -6,6 +5,14 @@ import { lightningPiece } from "./lightning"
 import { rainPiece } from "./rain"
 import { rocketPiece } from "./rocket"
 import type { AsciiWordmarkPiece, AsciiWordmarkPieceId } from "./types"
+
+const art = String.raw`.-==-.    .-==-.  .-====-. .-====-.  .-===-.  .-==-.  .-====.  .-====-.
+:#@@#:   :#@@@@#: :#@@*#*: :#@@*#*: :#@@*=-  :#@@@@#: :#@@@@#: :#@@*=- 
+.*@@*.   .*@**@*. .*@**@*. .*@**@*. .*@@*.   .*@**@*. .*@**@*. .*@@*.  
+.*@@*.   .*@@@@*. .*@@@=-' .*@@@=-' .*@@*.   .*@**@*. .*@**@*. .*@@@=- 
+.*@@*.   .*@**@*. .*@*#@*. .*@@*.   .*@@*.   .*@**@*. .*@**@*. .*@@*.  
+:#@@#=-. :#@::@#: :#@::@#: :#@@#:   :#@@*=-. :#@@@@#: :#@@@@#: :#@@*=-.
+'-====-' '-'  '-' '-'  '-' '-==-'    '-===-'  '-==-'  '-===='  '-====-'`
 
 // The file pads the art with blank lines and a common left indent; both would offset the ink from the box centre.
 const lines = art.split("\n").slice(art.split("\n").findIndex((line) => line.trim() !== ""))
