@@ -1,0 +1,88 @@
+.app-background-host {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.app-background-stage {
+  position: absolute;
+  inset: 0;
+  transform-origin: center;
+  will-change: transform, filter;
+}
+
+.app-background-media {
+  width: 100%;
+  height: 100%;
+}
+
+.app-background-image {
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+
+.app-background-shader[data-shader="aurora"] {
+  background:
+    radial-gradient(ellipse 65% 48% at 18% 22%, color-mix(in srgb, var(--bg-shader-accent) 44%, transparent), transparent 65%),
+    radial-gradient(ellipse 58% 52% at 82% 28%, color-mix(in srgb, var(--bg-shader-secondary) 38%, transparent), transparent 68%),
+    radial-gradient(ellipse 72% 45% at 52% 84%, color-mix(in srgb, var(--bg-shader-accent) 28%, transparent), transparent 72%),
+    var(--bg-shader-base);
+  background-size: 118% 118%;
+  animation: app-bg-aurora-drift 18s ease-in-out infinite alternate;
+}
+
+.app-background-shader[data-shader="mesh"] {
+  background:
+    radial-gradient(at 15% 18%, color-mix(in srgb, var(--bg-shader-accent) 36%, transparent) 0px, transparent 52%),
+    radial-gradient(at 86% 14%, color-mix(in srgb, var(--bg-shader-secondary) 34%, transparent) 0px, transparent 48%),
+    radial-gradient(at 78% 82%, color-mix(in srgb, var(--bg-shader-accent) 26%, transparent) 0px, transparent 55%),
+    radial-gradient(at 22% 86%, color-mix(in srgb, var(--bg-shader-secondary) 24%, transparent) 0px, transparent 50%),
+    linear-gradient(135deg, var(--bg-shader-base), color-mix(in srgb, var(--bg-shader-base) 82%, var(--bg-shader-accent)));
+}
+
+.app-background-shader[data-shader="grain"] {
+  position: relative;
+  background:
+    radial-gradient(circle at 30% 25%, color-mix(in srgb, var(--bg-shader-accent) 22%, transparent), transparent 60%),
+    radial-gradient(circle at 75% 78%, color-mix(in srgb, var(--bg-shader-secondary) 20%, transparent), transparent 65%),
+    var(--bg-shader-base);
+}
+
+.app-background-shader[data-shader="grain"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0.22;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+}
+
+@keyframes app-bg-aurora-drift {
+  0% {
+    background-position: 0% 0%;
+  }
+  100% {
+    background-position: 6% -5%;
+  }
+}
+
+:root[data-motion="reduce"] .app-background-shader[data-shader="aurora"] {
+  animation: none;
+}
+
+.app-background-scrim {
+  position: absolute;
+  inset: 0;
+  background: #000000;
+  pointer-events: none;
+}
+
+:root[data-custom-bg="active"] [data-component="dialog-content"],
+:root[data-custom-bg="active"] [data-component="select-content"],
+:root[data-custom-bg="active"] [data-component="popover-content"] {
+  backdrop-filter: blur(14px);
+}

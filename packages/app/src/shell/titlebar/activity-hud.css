@@ -1,0 +1,68 @@
+.titlebar-activity-hud {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  margin-inline-end: 6px;
+  border-radius: 999px;
+  border: 0.5px solid var(--v2-border-border-base);
+  background: color-mix(in srgb, var(--v2-background-bg-layer-01) 82%, transparent);
+  color: var(--v2-text-text-base);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.titlebar-activity-hud[data-compact="true"] {
+  width: 100%;
+  justify-content: flex-start;
+  margin-inline-end: 0;
+  margin-bottom: 4px;
+}
+
+.titlebar-activity-glyph {
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.titlebar-activity-hud[data-phase="thinking"] .titlebar-activity-glyph {
+  color: #a855f7;
+}
+
+.titlebar-activity-hud[data-phase="exploring"] .titlebar-activity-glyph {
+  color: #38bdf8;
+}
+
+.titlebar-activity-hud[data-phase="editing"] .titlebar-activity-glyph {
+  color: #3b82f6;
+}
+
+.titlebar-activity-hud[data-phase="running"] .titlebar-activity-glyph {
+  color: #10b981;
+}
+
+.titlebar-activity-hud[data-phase="waiting"] {
+  border-color: color-mix(in srgb, #f59e0b 45%, transparent);
+}
+
+.titlebar-activity-hud[data-phase="waiting"] .titlebar-activity-glyph {
+  color: #f59e0b;
+}
+
+.titlebar-activity-hud[data-phase="failed"] {
+  border-color: color-mix(in srgb, #ef4444 45%, transparent);
+}
+
+.titlebar-activity-hud[data-phase="failed"] .titlebar-activity-glyph {
+  color: #ef4444;
+}
+
+.titlebar-activity-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

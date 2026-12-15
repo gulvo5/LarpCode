@@ -1,0 +1,869 @@
+import { AsciiBackground, isActiveAsciiBackgroundPieceId } from "@opencode/ui/ascii-background"
+import { Button } from "@opencode/ui/button"
+import { Select } from "@opencode/ui/select"
+import { Switch } from "@opencode/ui/switch"
+import { TextInput } from "@opencode/ui/text-input"
+import { Textarea } from "@opencode/ui/textarea"
+import { useTheme } from "@opencode/ui/theme/context"
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
+import { useLanguage } from "@/runtime/i18n/language"
+import { usePlatform } from "@/runtime/platform/platform"
+import { CUSTOM_THEME_PRESETS, parseHexColor } from "@/settings/custom-appearance"
+import { parseThemeBundle, serializeThemeBundle } from "@/settings/custom-theme-bundle"
+import { buildTuiCustomThemeJson } from "@/settings/custom-theme-tui"
+import {
+  BACKGROUND_KINDS,
+  DEFAULT_APPEARANCE_BACKGROUND,
+  useSettings,
+  type AppearanceBackgroundKind,
+  type AutoThemeMode,
+  type CustomThemeSetting,
+} from "@/settings/model"
+import { SettingsList } from "@/settings/list"
+import { SettingsRow } from "@/settings/row"
+import { formatCssUrl, isProceduralBackground, sanitizeBackgroundImageUrl } from "@/shell/background"
+import { showToast } from "@/shell/notifications/toast"
+import "./custom-section.css"
+
+type BackgroundOption = {
+  kind: AppearanceBackgroundKind
+  label: string
+}
+
+type ColorFieldKey = "surface" | "text" | "accent" | "secondary" | "border"
+
+type ColorFieldSpec = {
+  key: ColorFieldKey
+  action: string
+  fallbackDark: string
+  fallbackLight: string
+  title: string
+  description: string
+}
+
+function getBackgroundLabelKey(kind: AppearanceBackgroundKind) {
+  if (kind === "black-prism") return "settings.appearance.background.blackPrism"
+  if (kind === "earthrise") return "settings.appearance.background.earthrise"
+  if (kind === "planet-scale") return "settings.appearance.background.planetScale"
+  if (kind === "salt-flat") return "settings.appearance.background.saltFlat"
+  if (kind === "aurora") return "settings.appearance.background.aurora"
+  if (kind === "mesh") return "settings.appearance.background.mesh"
+  if (kind === "grain") return "settings.appearance.background.grain"
+  if (kind === "solid") return "settings.appearance.background.solid"
+  if (kind === "image") return "settings.appearance.background.image"
+  return "settings.appearance.background.none"
+}
+
+function getPresetLabelKey(id: string) {
+  if (id === "obsidian-prism") return "settings.appearance.customTheme.preset.obsidianPrism"
+  if (id === "midnight-indigo") return "settings.appearance.customTheme.preset.midnightIndigo"
+  if (id === "emerald-noir") return "settings.appearance.customTheme.preset.emeraldNoir"
+  if (id === "rose-slate") return "settings.appearance.customTheme.preset.roseSlate"
+  if (id === "amber-dune") return "settings.appearance.customTheme.preset.amberDune"
+  return "settings.appearance.customTheme.preset.paperFrost"
+}
+
+function resizeBackgroundImageFile(file: File): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file)
+    const img = new Image()
+
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl)
+      const maxEdge = 1920
+      const scale = Math.min(1, maxEdge / Math.max(img.naturalWidth || 1, img.naturalHeight || 1))
+      const width = Math.max(1, Math.round((img.naturalWidth || 1) * scale))
+      const height = Math.max(1, Math.round((img.naturalHeight || 1) * scale))
+      const canvas = document.createElement("canvas")
+      canvas.width = width
+      canvas.height = height
+      const ctx = canvas.getContext("2d")
+      if (!ctx) {
+        resolve(undefined)
+        return
+      }
+
+      ctx.drawImage(img, 0, 0, width, height)
+      const webp = canvas.toDataURL("image/webp", 0.86)
+      resolve(webp.startsWith("data:image/webp") ? webp : canvas.toDataURL("image/jpeg", 0.86))
+    }
+
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl)
+      resolve(undefined)
+    }
+
+    img.src = objectUrl
+  })
+}
+
+function downloadTextFile(filename: string, content: string) {
+  const blob = new Blob([content], { type: "application/json;charset=utf-8" })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement("a")
+  link.href = url
+  link.download = filename
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+type ColorControlProps = {
+  action: string
+  value?: string
+  fallback: string
+  clearLabel: string
+  onChange: (value: string | undefined) => void
+}
+
+function ColorControl(props: ColorControlProps) {
+  const [draft, setDraft] = createSignal(props.value ?? "")
+  const parsed = createMemo(() => parseHexColor(props.value))
+
+  createEffect(() => {
+    setDraft(props.value ?? "")
+  })
+
+  return (
+    <div class="settings-color-control" data-action={props.action}>
+      <label class="settings-color-swatch" style={{ background: parsed() ?? props.fallback }}>
+        <input
+          type="color"
+          class="settings-color-picker-native"
+          value={parsed() ?? props.fallback}
+          onInput={(event) => {
+            const next = parseHexColor(event.currentTarget.value)
+            if (next) {
+              setDraft(next)
+              props.onChange(next)
+            }
+          }}
+        />
+      </label>
+
+      <div class="settings-color-hex-wrap">
+        <TextInput
+          appearance="small"
+          surface="base"
+          value={draft()}
+          placeholder={props.fallback}
+          showClearButton={Boolean(props.value)}
+          clearLabel={props.clearLabel}
+          onClearClick={() => {
+            setDraft("")
+            props.onChange(undefined)
+          }}
+          onInput={(event) => {
+            const nextText = event.currentTarget.value
+            setDraft(nextText)
+            if (!nextText.trim()) {
+              props.onChange(undefined)
+              return
+            }
+
+            const valid = parseHexColor(nextText)
+            if (valid) props.onChange(valid)
+          }}
+          onBlur={() => setDraft(props.value ?? "")}
+        />
+      </div>
+    </div>
+  )
+}
+
+function readColorValue(theme: CustomThemeSetting, key: ColorFieldKey): string | undefined {
+  if (key === "surface") return theme.surface
+  if (key === "text") return theme.text
+  if (key === "accent") return theme.accent
+  if (key === "secondary") return theme.secondary
+  return theme.border
+}
+
+export function CustomAppearanceSection() {
+  const language = useLanguage()
+  const settings = useSettings()
+  const theme = useTheme()
+  const platform = usePlatform()
+
+  let fileInputRef: HTMLInputElement | undefined
+  let bundleFileInputRef: HTMLInputElement | undefined
+  const [previewKind, setPreviewKind] = createSignal<AppearanceBackgroundKind | undefined>(undefined)
+  const [importOpen, setImportOpen] = createSignal(false)
+  const [importDraft, setImportDraft] = createSignal("")
+
+  const background = createMemo(() => settings.appearance.background())
+  const customTheme = createMemo(() => settings.appearance.customTheme())
+  const isDark = createMemo(() => {
+    const surface = parseHexColor(customTheme().surface)
+    if (surface) {
+      const r = parseInt(surface.slice(1, 3), 16)
+      const g = parseInt(surface.slice(3, 5), 16)
+      const b = parseInt(surface.slice(5, 7), 16)
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b < 132
+    }
+    return theme.mode() === "dark"
+  })
+
+  const backgroundOptions = createMemo<BackgroundOption[]>(() =>
+    BACKGROUND_KINDS.map((kind) => ({
+      kind,
+      label: language.t(getBackgroundLabelKey(kind)),
+    })),
+  )
+
+  const autoThemeOptions = createMemo<Array<{ value: AutoThemeMode; label: string }>>(() => [
+    { value: "off", label: language.t("settings.appearance.autoTheme.off") },
+    { value: "schedule", label: language.t("settings.appearance.autoTheme.schedule") },
+  ])
+
+  const displayedKind = createMemo(() => previewKind() ?? background().kind)
+  const displayedAsciiPiece = createMemo(() => {
+    const kind = displayedKind()
+    if (isActiveAsciiBackgroundPieceId(kind)) return kind
+    return undefined
+  })
+  const displayedProcedural = createMemo(() => {
+    const kind = displayedKind()
+    if (isProceduralBackground(kind)) return kind
+    return undefined
+  })
+  const displayedImageUrl = createMemo(() => {
+    if (displayedKind() !== "image") return undefined
+    return sanitizeBackgroundImageUrl(background().image)
+  })
+  const solidHex = createMemo(() => parseHexColor(background().color) ?? DEFAULT_APPEARANCE_BACKGROUND.color)
+
+  const previewShaderVars = createMemo(() => ({
+    "--bg-shader-base": solidHex(),
+    "--bg-shader-accent": parseHexColor(customTheme().accent) ?? "var(--v2-background-bg-accent)",
+    "--bg-shader-secondary": parseHexColor(customTheme().secondary) ?? "var(--v2-text-text-accent)",
+  }))
+
+  const hasCustomBackground = createMemo(() => {
+    const current = background()
+    return (
+      current.kind !== "none" ||
+      current.dim !== DEFAULT_APPEARANCE_BACKGROUND.dim ||
+      current.blur !== DEFAULT_APPEARANCE_BACKGROUND.blur ||
+      current.panelOpacity !== DEFAULT_APPEARANCE_BACKGROUND.panelOpacity ||
+      current.image.trim().length > 0
+    )
+  })
+
+  const hasCustomColors = createMemo(() => {
+    const current = customTheme()
+    return Boolean(
+      current.surface ||
+        current.text ||
+        current.accent ||
+        current.secondary ||
+        current.border ||
+        current.radius !== undefined,
+    )
+  })
+
+  const colorFields = createMemo<readonly ColorFieldSpec[]>(() => [
+    {
+      key: "surface",
+      action: "settings-custom-surface",
+      fallbackDark: "#141417",
+      fallbackLight: "#f6f5f1",
+      title: language.t("settings.appearance.customTheme.surface.title"),
+      description: language.t("settings.appearance.customTheme.surface.description"),
+    },
+    {
+      key: "text",
+      action: "settings-custom-text",
+      fallbackDark: "#f1ece8",
+      fallbackLight: "#18181b",
+      title: language.t("settings.appearance.customTheme.text.title"),
+      description: language.t("settings.appearance.customTheme.text.description"),
+    },
+    {
+      key: "accent",
+      action: "settings-custom-accent",
+      fallbackDark: "#38bdf8",
+      fallbackLight: "#2563eb",
+      title: language.t("settings.appearance.customTheme.accent.title"),
+      description: language.t("settings.appearance.customTheme.accent.description"),
+    },
+    {
+      key: "secondary",
+      action: "settings-custom-secondary",
+      fallbackDark: "#fab283",
+      fallbackLight: "#0f766e",
+      title: language.t("settings.appearance.customTheme.secondary.title"),
+      description: language.t("settings.appearance.customTheme.secondary.description"),
+    },
+    {
+      key: "border",
+      action: "settings-custom-border",
+      fallbackDark: "#2a2a32",
+      fallbackLight: "#d4d4d8",
+      title: language.t("settings.appearance.customTheme.border.title"),
+      description: language.t("settings.appearance.customTheme.border.description"),
+    },
+  ])
+
+  const updateColor = (key: ColorFieldKey, value: string | undefined) => {
+    if (key === "surface") settings.appearance.setCustomTheme({ surface: value })
+    if (key === "text") settings.appearance.setCustomTheme({ text: value })
+    if (key === "accent") settings.appearance.setCustomTheme({ accent: value })
+    if (key === "secondary") settings.appearance.setCustomTheme({ secondary: value })
+    if (key === "border") settings.appearance.setCustomTheme({ border: value })
+  }
+
+  const presetMatches = (presetTheme: CustomThemeSetting) => {
+    const current = customTheme()
+    return (
+      current.surface === presetTheme.surface &&
+      current.text === presetTheme.text &&
+      current.accent === presetTheme.accent &&
+      current.secondary === presetTheme.secondary &&
+      current.border === presetTheme.border
+    )
+  }
+
+  const exportBundleJson = () =>
+    serializeThemeBundle({
+      name: "LarpCode Custom",
+      customTheme: customTheme(),
+      background: background(),
+    })
+
+  const copyThemeBundle = async () => {
+    const json = exportBundleJson()
+    if (platform.writeClipboardText) {
+      await platform.writeClipboardText(json)
+      showToast({ variant: "success", title: language.t("settings.appearance.bundle.copied") })
+      return
+    }
+
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      await navigator.clipboard.writeText(json)
+    }
+    showToast({ variant: "success", title: language.t("settings.appearance.bundle.copied") })
+  }
+
+  const saveThemeBundleFile = async () => {
+    const json = exportBundleJson()
+    if (platform.saveFile) {
+      const saved = await platform.saveFile(
+        {
+          title: language.t("settings.appearance.bundle.export"),
+          defaultPath: "larpcode-theme.json",
+        },
+        json,
+      )
+      if (saved) showToast({ variant: "success", title: language.t("settings.appearance.bundle.exported") })
+      return
+    }
+    downloadTextFile("larpcode-theme.json", json)
+    showToast({ variant: "success", title: language.t("settings.appearance.bundle.exported") })
+  }
+
+  const applyImportedBundle = (raw: string) => {
+    const bundle = parseThemeBundle(raw)
+    if (!bundle) {
+      showToast({ variant: "error", title: language.t("settings.appearance.bundle.invalid") })
+      return
+    }
+
+    settings.appearance.resetCustomTheme()
+    if (bundle.customTheme) settings.appearance.setCustomTheme(bundle.customTheme)
+    if (bundle.background) settings.appearance.setBackground(bundle.background)
+    setImportOpen(false)
+    setImportDraft("")
+    showToast({ variant: "success", title: language.t("settings.appearance.bundle.imported") })
+  }
+
+  const syncToTui = async () => {
+    const currentTheme = theme.themes()[theme.themeId()]
+    if (!currentTheme) return
+
+    const themeJson = buildTuiCustomThemeJson({
+      darkBase: currentTheme.dark,
+      lightBase: currentTheme.light,
+      customTheme: customTheme(),
+    })
+
+    if (platform.syncTuiAppearance) {
+      const result = await platform.syncTuiAppearance({
+        themeJson,
+        themeMode: isDark() ? "dark" : "light",
+        asciiWordmark: settings.appearance.asciiWordmark(),
+      })
+      showToast({
+        variant: "success",
+        title: language.t("settings.appearance.tuiSync.done"),
+        description: result.path,
+      })
+      return
+    }
+
+    downloadTextFile("larpcode-custom.json", themeJson)
+    showToast({ variant: "success", title: language.t("settings.appearance.tuiSync.downloaded") })
+  }
+
+  const needsColorBase = () => {
+    const k = background().kind
+    return k === "solid" || k === "image" || isProceduralBackground(k)
+  }
+
+  return (
+    <>
+      <div class="settings-section settings-appearance-extra-section">
+        <h3 class="settings-section-title">{language.t("settings.appearance.background.section")}</h3>
+        <SettingsList>
+          <SettingsRow
+            title={language.t("settings.appearance.background.label")}
+            description={language.t("settings.appearance.background.description")}
+          >
+            <Select
+              data-action="settings-background-kind"
+              options={backgroundOptions()}
+              current={backgroundOptions().find((option) => option.kind === background().kind)}
+              placement="bottom-end"
+              gutter={6}
+              value={(option) => option.kind}
+              label={(option) => option.label}
+              onHighlight={(option) => {
+                setPreviewKind(option?.kind)
+                return () => setPreviewKind(undefined)
+              }}
+              onSelect={(option) => {
+                setPreviewKind(undefined)
+                if (option) settings.appearance.setBackground({ kind: option.kind })
+              }}
+            />
+          </SettingsRow>
+
+          <div class="settings-bg-preview-row">
+            <div class="settings-bg-preview-card">
+              <div
+                class="settings-bg-preview-stage"
+                style={{
+                  filter: background().blur > 0 ? `blur(${Math.min(8, background().blur * 0.6)}px)` : undefined,
+                  transform: background().blur > 0 ? `scale(${1 + background().blur * 0.008})` : undefined,
+                }}
+              >
+                <Show when={displayedAsciiPiece()}>
+                  {(piece) => <AsciiBackground piece={piece()} class="settings-bg-preview-canvas" />}
+                </Show>
+                <Show when={displayedProcedural()}>
+                  {(shader) => (
+                    <div
+                      class="settings-bg-preview-solid app-background-shader"
+                      data-shader={shader()}
+                      style={previewShaderVars()}
+                    />
+                  )}
+                </Show>
+                <Show when={displayedKind() === "solid"}>
+                  <div class="settings-bg-preview-solid" style={{ background: solidHex() }} />
+                </Show>
+                <Show when={displayedImageUrl()}>
+                  {(url) => (
+                    <div
+                      class="settings-bg-preview-solid settings-bg-preview-img"
+                      style={{
+                        "background-image": formatCssUrl(url()),
+                        "background-color": solidHex(),
+                      }}
+                    />
+                  )}
+                </Show>
+                <Show when={displayedKind() === "none"}>
+                  <div class="settings-bg-preview-empty" />
+                </Show>
+              </div>
+              <Show when={displayedKind() !== "none"}>
+                <div class="settings-bg-preview-scrim" style={{ opacity: String(background().dim) }} />
+              </Show>
+              <div class="settings-bg-preview-chrome">
+                <div class="settings-bg-preview-sidebar" />
+                <div class="settings-bg-preview-pane">
+                  <div class="settings-bg-preview-line settings-bg-preview-line-title" />
+                  <div class="settings-bg-preview-line settings-bg-preview-line-body" />
+                  <div class="settings-bg-preview-badge">LarpCode</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <Show when={needsColorBase()}>
+            <SettingsRow
+              title={language.t("settings.appearance.background.color.title")}
+              description={language.t("settings.appearance.background.color.description")}
+            >
+              <ColorControl
+                action="settings-background-color"
+                value={background().color}
+                fallback={DEFAULT_APPEARANCE_BACKGROUND.color}
+                clearLabel={language.t("settings.appearance.customTheme.clear")}
+                onChange={(next) =>
+                  settings.appearance.setBackground({ color: next ?? DEFAULT_APPEARANCE_BACKGROUND.color })
+                }
+              />
+            </SettingsRow>
+          </Show>
+
+          <Show when={background().kind === "image"}>
+            <SettingsRow
+              title={language.t("settings.appearance.background.image.title")}
+              description={language.t("settings.appearance.background.image.description")}
+            >
+              <div class="settings-bg-image-control" data-action="settings-background-image">
+                <div class="settings-bg-image-input">
+                  <TextInput
+                    appearance="small"
+                    surface="base"
+                    value={background().image.startsWith("data:") ? "" : background().image}
+                    placeholder={language.t("settings.appearance.background.image.placeholder")}
+                    showClearButton={background().image.length > 0}
+                    clearLabel={language.t("settings.appearance.customTheme.clear")}
+                    onClearClick={() => settings.appearance.setBackground({ image: "" })}
+                    onInput={(event) => settings.appearance.setBackground({ image: event.currentTarget.value })}
+                  />
+                </div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  class="hidden"
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0]
+                    event.currentTarget.value = ""
+                    if (!file) return
+                    void resizeBackgroundImageFile(file).then((dataUrl) => {
+                      if (dataUrl) settings.appearance.setBackground({ kind: "image", image: dataUrl })
+                    })
+                  }}
+                />
+                <Button size="small" variant="neutral" onClick={() => fileInputRef?.click()}>
+                  {language.t("settings.appearance.background.image.upload")}
+                </Button>
+              </div>
+            </SettingsRow>
+          </Show>
+
+          <Show when={background().kind !== "none"}>
+            <SettingsRow
+              title={language.t("settings.appearance.background.panelOpacity.title")}
+              description={language.t("settings.appearance.background.panelOpacity.description")}
+            >
+              <div class="settings-slider-control" data-action="settings-background-panel-opacity">
+                <input
+                  type="range"
+                  class="settings-range-input"
+                  min="0.25"
+                  max="1"
+                  step="0.02"
+                  value={background().panelOpacity}
+                  onInput={(event) =>
+                    settings.appearance.setBackground({ panelOpacity: Number(event.currentTarget.value) })
+                  }
+                />
+                <span class="settings-slider-value">{Math.round(background().panelOpacity * 100)}%</span>
+              </div>
+            </SettingsRow>
+
+            <SettingsRow
+              title={language.t("settings.appearance.background.dim.title")}
+              description={language.t("settings.appearance.background.dim.description")}
+            >
+              <div class="settings-slider-control" data-action="settings-background-dim">
+                <input
+                  type="range"
+                  class="settings-range-input"
+                  min="0"
+                  max="0.9"
+                  step="0.02"
+                  value={background().dim}
+                  onInput={(event) => settings.appearance.setBackground({ dim: Number(event.currentTarget.value) })}
+                />
+                <span class="settings-slider-value">{Math.round(background().dim * 100)}%</span>
+              </div>
+            </SettingsRow>
+
+            <SettingsRow
+              title={language.t("settings.appearance.background.blur.title")}
+              description={language.t("settings.appearance.background.blur.description")}
+            >
+              <div class="settings-slider-control" data-action="settings-background-blur">
+                <input
+                  type="range"
+                  class="settings-range-input"
+                  min="0"
+                  max="20"
+                  step="1"
+                  value={background().blur}
+                  onInput={(event) => settings.appearance.setBackground({ blur: Number(event.currentTarget.value) })}
+                />
+                <span class="settings-slider-value">{Math.round(background().blur)}px</span>
+              </div>
+            </SettingsRow>
+          </Show>
+
+          <Show when={hasCustomBackground()}>
+            <SettingsRow
+              title={language.t("settings.appearance.background.reset.title")}
+              description={language.t("settings.appearance.background.reset.description")}
+            >
+              <Button size="small" variant="neutral" onClick={() => settings.appearance.resetBackground()}>
+                {language.t("settings.appearance.background.reset.action")}
+              </Button>
+            </SettingsRow>
+          </Show>
+        </SettingsList>
+      </div>
+
+      <div class="settings-section settings-appearance-extra-section">
+        <h3 class="settings-section-title">{language.t("settings.appearance.customTheme.section")}</h3>
+        <SettingsList>
+          <SettingsRow
+            title={language.t("settings.appearance.customTheme.presets.title")}
+            description={language.t("settings.appearance.customTheme.presets.description")}
+            align="start"
+          >
+            <div class="settings-preset-grid" data-action="settings-custom-presets">
+              <For each={CUSTOM_THEME_PRESETS}>
+                {(preset) => (
+                  <button
+                    type="button"
+                    class="settings-preset-chip"
+                    data-active={presetMatches(preset.theme) ? "" : undefined}
+                    onClick={() => {
+                      settings.appearance.resetCustomTheme()
+                      settings.appearance.setCustomTheme(preset.theme)
+                    }}
+                  >
+                    <span class="settings-preset-swatches" aria-hidden="true">
+                      <span class="settings-preset-dot" style={{ background: preset.theme.surface }} />
+                      <span class="settings-preset-dot" style={{ background: preset.theme.accent }} />
+                      <span class="settings-preset-dot" style={{ background: preset.theme.text }} />
+                    </span>
+                    <span class="settings-preset-name">{language.t(getPresetLabelKey(preset.id))}</span>
+                  </button>
+                )}
+              </For>
+            </div>
+          </SettingsRow>
+
+          <For each={colorFields()}>
+            {(field) => (
+              <SettingsRow title={field.title} description={field.description}>
+                <ColorControl
+                  action={field.action}
+                  value={readColorValue(customTheme(), field.key)}
+                  fallback={isDark() ? field.fallbackDark : field.fallbackLight}
+                  clearLabel={language.t("settings.appearance.customTheme.clear")}
+                  onChange={(value) => updateColor(field.key, value)}
+                />
+              </SettingsRow>
+            )}
+          </For>
+
+          <SettingsRow
+            title={language.t("settings.appearance.customTheme.radius.title")}
+            description={language.t("settings.appearance.customTheme.radius.description")}
+          >
+            <div class="settings-slider-control" data-action="settings-custom-radius">
+              <input
+                type="range"
+                class="settings-range-input"
+                min="0"
+                max="16"
+                step="1"
+                value={customTheme().radius ?? 6}
+                onInput={(event) =>
+                  settings.appearance.setCustomTheme({ radius: Number(event.currentTarget.value) })
+                }
+              />
+              <span class="settings-slider-value">
+                {customTheme().radius === undefined
+                  ? language.t("settings.appearance.customTheme.radius.default")
+                  : `${customTheme().radius}px`}
+              </span>
+              <Show when={customTheme().radius !== undefined}>
+                <Button
+                  size="small"
+                  variant="ghost-muted"
+                  onClick={() => settings.appearance.setCustomTheme({ radius: undefined })}
+                >
+                  {language.t("settings.appearance.customTheme.clear")}
+                </Button>
+              </Show>
+            </div>
+          </SettingsRow>
+
+          <SettingsRow
+            title={language.t("settings.appearance.autoTheme.title")}
+            description={language.t("settings.appearance.autoTheme.description")}
+          >
+            <div class="settings-inline-controls" data-action="settings-auto-theme">
+              <Select
+                options={autoThemeOptions()}
+                current={autoThemeOptions().find((option) => option.value === settings.appearance.autoTheme())}
+                placement="bottom-end"
+                gutter={6}
+                value={(option) => option.value}
+                label={(option) => option.label}
+                onSelect={(option) => {
+                  if (option) settings.appearance.setAutoTheme(option.value)
+                }}
+              />
+            </div>
+          </SettingsRow>
+
+          <Show when={settings.appearance.autoTheme() === "schedule"}>
+            <SettingsRow
+              title={language.t("settings.appearance.autoTheme.hours.title")}
+              description={language.t("settings.appearance.autoTheme.hours.description")}
+            >
+              <div class="settings-hours-control">
+                <label class="settings-hour-field">
+                  <span>{language.t("settings.appearance.autoTheme.hours.light")}</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="23"
+                    class="settings-hour-input"
+                    value={settings.appearance.autoThemeLightHour()}
+                    onInput={(event) =>
+                      settings.appearance.setAutoThemeLightHour(Number(event.currentTarget.value))
+                    }
+                  />
+                </label>
+                <label class="settings-hour-field">
+                  <span>{language.t("settings.appearance.autoTheme.hours.dark")}</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="23"
+                    class="settings-hour-input"
+                    value={settings.appearance.autoThemeDarkHour()}
+                    onInput={(event) =>
+                      settings.appearance.setAutoThemeDarkHour(Number(event.currentTarget.value))
+                    }
+                  />
+                </label>
+              </div>
+            </SettingsRow>
+          </Show>
+
+          <SettingsRow
+            title={language.t("settings.appearance.statusAccent.title")}
+            description={language.t("settings.appearance.statusAccent.description")}
+          >
+            <div data-action="settings-status-accent">
+              <Switch
+                checked={settings.appearance.statusAccent()}
+                onChange={(checked) => settings.appearance.setStatusAccent(checked)}
+              />
+            </div>
+          </SettingsRow>
+
+          <SettingsRow
+            title={language.t("settings.appearance.sessionHud.title")}
+            description={language.t("settings.appearance.sessionHud.description")}
+          >
+            <div data-action="settings-session-hud">
+              <Switch
+                checked={settings.appearance.sessionHud()}
+                onChange={(checked) => settings.appearance.setSessionHud(checked)}
+              />
+            </div>
+          </SettingsRow>
+
+          <SettingsRow
+            title={language.t("settings.appearance.zenMode.title")}
+            description={language.t("settings.appearance.zenMode.description")}
+          >
+            <div data-action="settings-zen-mode">
+              <Switch
+                checked={settings.appearance.zenMode()}
+                onChange={(checked) => settings.appearance.setZenMode(checked)}
+              />
+            </div>
+          </SettingsRow>
+
+          <SettingsRow
+            title={language.t("settings.appearance.bundle.title")}
+            description={language.t("settings.appearance.bundle.description")}
+          >
+            <div class="settings-inline-controls" data-action="settings-theme-bundle">
+              <Button size="small" variant="ghost" onClick={() => void copyThemeBundle()}>
+                {language.t("settings.appearance.bundle.copy")}
+              </Button>
+              <Button size="small" variant="ghost" onClick={() => void saveThemeBundleFile()}>
+                {language.t("settings.appearance.bundle.export")}
+              </Button>
+              <Button size="small" variant="neutral" onClick={() => setImportOpen((value) => !value)}>
+                {language.t("settings.appearance.bundle.import")}
+              </Button>
+            </div>
+          </SettingsRow>
+
+          <Show when={importOpen()}>
+            <div class="settings-bundle-import-box">
+              <Textarea
+                rows={4}
+                value={importDraft()}
+                onChange={(value) => setImportDraft(value)}
+                onInput={(event) => setImportDraft(event.currentTarget.value)}
+                placeholder={language.t("settings.appearance.bundle.importPlaceholder")}
+              />
+              <div class="settings-bundle-import-actions">
+                <input
+                  ref={bundleFileInputRef}
+                  type="file"
+                  accept="application/json,.json"
+                  class="hidden"
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0]
+                    event.currentTarget.value = ""
+                    if (!file) return
+                    void file.text().then((raw) => applyImportedBundle(raw))
+                  }}
+                />
+                <Button size="small" variant="ghost" onClick={() => bundleFileInputRef?.click()}>
+                  {language.t("settings.appearance.bundle.pickFile")}
+                </Button>
+                <Button
+                  size="small"
+                  variant="contrast"
+                  disabled={!importDraft().trim()}
+                  onClick={() => applyImportedBundle(importDraft())}
+                >
+                  {language.t("settings.appearance.bundle.apply")}
+                </Button>
+              </div>
+            </div>
+          </Show>
+
+          <SettingsRow
+            title={language.t("settings.appearance.tuiSync.title")}
+            description={language.t("settings.appearance.tuiSync.description")}
+          >
+            <div data-action="settings-tui-sync">
+              <Button size="small" variant="neutral" onClick={() => void syncToTui()}>
+                {language.t("settings.appearance.tuiSync.action")}
+              </Button>
+            </div>
+          </SettingsRow>
+
+          <Show when={hasCustomColors()}>
+            <SettingsRow
+              title={language.t("settings.appearance.customTheme.reset.title")}
+              description={language.t("settings.appearance.customTheme.reset.description")}
+            >
+              <Button size="small" variant="neutral" onClick={() => settings.appearance.resetCustomTheme()}>
+                {language.t("settings.appearance.customTheme.reset.action")}
+              </Button>
+            </SettingsRow>
+          </Show>
+        </SettingsList>
+      </div>
+    </>
+  )
+}

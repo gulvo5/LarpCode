@@ -1,0 +1,41 @@
+[data-component="first-launch-splash"] line,
+[data-component="first-launch-splash"] polygon {
+  stroke-dasharray: 1;
+  animation: first-launch-wordmark-draw 1000ms ease-out both;
+}
+
+[data-component="first-launch-splash"][data-drawing="pending"] line,
+[data-component="first-launch-splash"][data-drawing="pending"] polygon {
+  animation-play-state: paused;
+}
+
+.larpcode-splash-wordmark {
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.34em;
+  color: var(--v2-text-text-muted);
+  user-select: none;
+}
+
+.larpcode-splash-wordmark-lg {
+  font-size: 18px;
+  letter-spacing: 0.44em;
+}
+
+@keyframes first-launch-wordmark-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-component="first-launch-splash"] line,
+  [data-component="first-launch-splash"] polygon {
+    animation: none;
+    stroke-dasharray: none;
+  }
+}

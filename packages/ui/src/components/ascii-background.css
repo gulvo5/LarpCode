@@ -1,0 +1,20 @@
+[data-component="ascii-background"] {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  user-select: none;
+
+  .oc-ascii-background-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center;
+  }
+
+  &[data-fit="contain"] .oc-ascii-background-canvas {
+    object-fit: contain;
+  }
+}

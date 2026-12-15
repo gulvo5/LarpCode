@@ -1,0 +1,42 @@
+.session-hud-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 2px 0;
+}
+
+.session-hud-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 0.5px solid var(--v2-border-border-muted);
+  background: color-mix(in srgb, var(--v2-background-bg-layer-01) 76%, transparent);
+  color: var(--v2-text-text-muted);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-hud-model {
+  color: var(--v2-text-text-base);
+}
+
+.session-hud-action,
+.session-hud-redo {
+  cursor: pointer;
+  color: var(--v2-text-text-accent);
+  border-color: color-mix(in srgb, var(--v2-background-bg-accent) 32%, transparent);
+}
+
+.session-hud-action:hover,
+.session-hud-redo:hover {
+  border-color: var(--v2-border-border-focus);
+  background: color-mix(in srgb, var(--v2-background-bg-accent) 14%, transparent);
+}

@@ -1,0 +1,114 @@
+.checkpoints-dialog-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: min(68dvh, 560px);
+}
+
+.checkpoints-empty {
+  padding: 28px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--v2-text-text-muted);
+}
+
+.checkpoints-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 2px 8px;
+}
+
+.checkpoint-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md, 6px);
+  border: 0.5px solid var(--v2-border-border-base);
+  background: var(--v2-background-bg-layer-01);
+}
+
+.checkpoint-card[data-reverted="true"] {
+  opacity: 0.62;
+  border-style: dashed;
+}
+
+.checkpoint-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.checkpoint-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--v2-text-text-muted);
+}
+
+.checkpoint-index {
+  font-weight: 600;
+  color: var(--v2-text-text-base);
+  font-variant-numeric: tabular-nums;
+}
+
+.checkpoint-time,
+.checkpoint-cost {
+  font-variant-numeric: tabular-nums;
+}
+
+.checkpoint-files-toggle {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 0.5px solid var(--v2-border-border-base);
+  background: var(--v2-background-bg-layer-02);
+  color: var(--v2-text-text-accent);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.checkpoint-files-toggle:hover {
+  border-color: var(--v2-border-border-focus);
+}
+
+.checkpoint-reverted-tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, #f59e0b 16%, transparent);
+  color: #f59e0b;
+}
+
+.checkpoint-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.checkpoint-prompt {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--v2-text-text-base);
+  overflow-wrap: anywhere;
+}
+
+.checkpoint-files-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm, 4px);
+  background: var(--v2-background-bg-base);
+  border: 0.5px solid var(--v2-border-border-muted);
+}
+
+.checkpoint-file-item {
+  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-size: 11px;
+  color: var(--v2-text-text-muted);
+  overflow-wrap: anywhere;
+}
