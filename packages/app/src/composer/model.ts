@@ -493,7 +493,9 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
       if (item.kind !== "command") return
       if (item.id === "prompt.snippets") {
         return () => {
-          void dialog.show(() => <DialogSnippets onInsert={(content) => controller.actions.addText(content)} />)
+          void dialog.show(() =>
+            createComponent(DialogSnippets, { onInsert: (content) => controller.actions.addText(content) }),
+          )
         }
       }
 
@@ -672,7 +674,9 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
       description: language.t("command.snippets.description"),
       category: language.t("command.category.session"),
       onSelect: () => {
-        void dialog.show(() => <DialogSnippets onInsert={(content) => controller.actions.addText(content)} />)
+        void dialog.show(() =>
+          createComponent(DialogSnippets, { onInsert: (content) => controller.actions.addText(content) }),
+        )
       },
     },
     {
