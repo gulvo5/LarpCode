@@ -31,10 +31,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.4.4"
 
       - name: Resolve version
         id: meta
@@ -83,6 +88,13 @@ jobs:
           if (-not (Test-Path "packages/desktop/resources/network/psiphon/ptc.exe")) { throw "Missing bundled psiphon/ptc.exe" }
           if (-not (Test-Path "packages/desktop/resources/network/tor/tor.exe")) { throw "Missing bundled tor/tor.exe" }
           if (-not (Test-Path "packages/desktop/resources/cli-tools/node.exe")) { throw "Missing bundled cli-tools/node.exe" }
+          New-Item -ItemType Directory -Force -Path "packages/core/node_modules/@qoder-ai" | Out-Null
+          if (-not (Test-Path "packages/core/node_modules/freebuff") -and (Test-Path "node_modules/freebuff")) {
+            Copy-Item -Path "node_modules/freebuff" -Destination "packages/core/node_modules/freebuff" -Recurse -Force
+          }
+          if (-not (Test-Path "packages/core/node_modules/@qoder-ai/qodercli") -and (Test-Path "node_modules/@qoder-ai/qodercli")) {
+            Copy-Item -Path "node_modules/@qoder-ai/qodercli" -Destination "packages/core/node_modules/@qoder-ai/qodercli" -Recurse -Force
+          }
           if (-not (Test-Path "packages/core/node_modules/freebuff")) { throw "Missing bundled freebuff package" }
           if (-not (Test-Path "packages/core/node_modules/@qoder-ai/qodercli")) { throw "Missing bundled @qoder-ai/qodercli package" }
 
@@ -91,6 +103,7 @@ jobs:
           OPENCODE_CHANNEL: prod
           OPENCODE_TARGET: windows-x64
           OPENCODE_VERSION: ${{ steps.meta.outputs.version }}
+          NODE_OPTIONS: --max-old-space-size=4096
         run: bun run --cwd packages/desktop build
 
       - name: Pack unpacked Windows app
@@ -98,6 +111,7 @@ jobs:
           OPENCODE_CHANNEL: prod
           OPENCODE_TARGET: windows-x64
           OPENCODE_VERSION: ${{ steps.meta.outputs.version }}
+          NODE_OPTIONS: --max-old-space-size=4096
         run: |
           bun run --cwd packages/desktop pack
           if (Test-Path "dist/unpacked-app") { Remove-Item -Recurse -Force "dist/unpacked-app" }
@@ -109,6 +123,7 @@ jobs:
           OPENCODE_TARGET: windows-x64
           OPENCODE_VERSION: ${{ steps.meta.outputs.version }}
           OPENCODE_DESKTOP_APP: ${{ github.workspace }}/dist/unpacked-app
+          NODE_OPTIONS: --max-old-space-size=4096
         run: bun run --cwd packages/desktop pack
 
       - name: Stage release artifacts
