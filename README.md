@@ -131,7 +131,6 @@ bun run check
 
 ---
 
-<a id="top"></a>
 <div align="center">
 
 Лицензия / License: **[MIT](LICENSE)**
