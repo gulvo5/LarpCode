@@ -25,6 +25,14 @@ import {
   rulesSystem,
   type RulesPreset,
 } from "@/composer/rules"
+import {
+  DEFAULT_WEBHOOK_SETTINGS,
+  type WebhookSettings,
+} from "@/shell/notifications/webhooks"
+import {
+  BUILTIN_WORKFLOW_PROFILES,
+  type WorkflowProfile,
+} from "@/settings/workflow-profiles"
 
 let activeRulesSystemText: string | undefined
 export function getActiveRulesSystem(): string | undefined {
@@ -121,6 +129,50 @@ export type CustomThemeSetting = {
   secondary?: string
   border?: string
   radius?: number
+}
+
+export type CustomAsciiModel = {
+  id: string
+  name: string
+  frames: readonly string[]
+  fps: number
+  color?: string
+}
+
+export type AsciiLayoutLayer = "inline" | "floating"
+
+export type AsciiLayoutSetting = {
+  x: number
+  y: number
+  scale: number
+  opacity: number
+  rotate: number
+  layer: AsciiLayoutLayer
+}
+
+export const DEFAULT_ASCII_LAYOUT: AsciiLayoutSetting = {
+  x: 0,
+  y: 0,
+  scale: 1,
+  opacity: 1,
+  rotate: 0,
+  layer: "inline",
+}
+
+export const SCRATCHPAD_TAGS = ["note", "command", "bug", "reply"] as const
+export type ScratchpadTag = (typeof SCRATCHPAD_TAGS)[number]
+
+export type ScratchpadPin = {
+  id: string
+  title: string
+  content: string
+  tag: ScratchpadTag
+  createdAt: number
+}
+
+export type ProjectScratchpad = {
+  notes: string
+  pins: readonly ScratchpadPin[]
 }
 
 export const DEFAULT_APPEARANCE_BACKGROUND: AppearanceBackgroundSetting = {
@@ -279,6 +331,23 @@ const customThemeSchema = Persistence.struct({
   radius: Persistence.optional(Schema.Number),
 })
 
+const customAsciiModelSchema = Persistence.struct({
+  id: Schema.String,
+  name: Schema.String,
+  frames: Schema.Array(Schema.String),
+  fps: Schema.Number,
+  color: Persistence.optional(Schema.String),
+})
+
+const asciiLayoutSchema = Persistence.struct({
+  x: Persistence.optional(Schema.Number),
+  y: Persistence.optional(Schema.Number),
+  scale: Persistence.optional(Schema.Number),
+  opacity: Persistence.optional(Schema.Number),
+  rotate: Persistence.optional(Schema.Number),
+  layer: Persistence.optional(Schema.Literals(["inline", "floating"])),
+})
+
 const appearanceSchema = Persistence.struct({
   fontSize: Schema.Number,
   mono: Schema.String,
@@ -291,6 +360,9 @@ const appearanceSchema = Persistence.struct({
   sidebarOpen: Persistence.optional(Schema.Boolean),
   reduceMotion: Schema.Literals(["system", "on", "off"]),
   asciiWordmark: Persistence.optional(Schema.Literals(ASCII_WORDMARK_PIECES)),
+  customAsciiModels: Persistence.optional(Schema.Array(customAsciiModelSchema)),
+  activeCustomAsciiId: Persistence.optional(Schema.String),
+  asciiLayout: Persistence.optional(asciiLayoutSchema),
   background: Persistence.optional(appearanceBackgroundSchema),
   customTheme: Persistence.optional(customThemeSchema),
   zenMode: Persistence.optional(Schema.Boolean),
@@ -359,6 +431,49 @@ const rulesSchema = Persistence.struct({
   presets: Persistence.array(rulesPresetSchema),
 })
 
+const webhooksSchema = Persistence.struct({
+  enabled: Persistence.optional(Schema.Boolean),
+  discordUrl: Persistence.optional(Schema.String),
+  telegramBotToken: Persistence.optional(Schema.String),
+  telegramChatId: Persistence.optional(Schema.String),
+  minDurationSec: Persistence.optional(Schema.Number),
+  notifyCompleted: Persistence.optional(Schema.Boolean),
+  notifyError: Persistence.optional(Schema.Boolean),
+  notifyAttention: Persistence.optional(Schema.Boolean),
+  onlyWhenUnfocused: Persistence.optional(Schema.Boolean),
+})
+
+const scratchpadPinSchema = Persistence.struct({
+  id: Schema.String,
+  title: Schema.String,
+  content: Schema.String,
+  tag: Schema.Literals(["note", "command", "bug", "reply"]),
+  createdAt: Schema.Number,
+})
+
+const projectScratchpadSchema = Persistence.struct({
+  notes: Schema.String,
+  pins: Schema.Array(scratchpadPinSchema),
+})
+
+const workflowProfileSchema = Persistence.struct({
+  id: Schema.String,
+  name: Schema.String,
+  description: Schema.String,
+  agent: Persistence.optional(Schema.String),
+  providerID: Persistence.optional(Schema.String),
+  modelID: Persistence.optional(Schema.String),
+  variantPreference: Persistence.optional(Schema.String),
+  permissionMode: Persistence.optional(Schema.Literals(["supervised", "edits", "auto", "full"])),
+  rulesEnabled: Persistence.optional(Schema.Boolean),
+  rulesContent: Persistence.optional(Schema.String),
+})
+
+const workflowProfilesSchema = Persistence.struct({
+  activeId: Persistence.optional(Schema.String),
+  custom: Schema.Array(workflowProfileSchema),
+})
+
 export const settingsSchema = Persistence.struct({
   general: generalSchema,
   // Owned by the details plugin, which copies it out once; kept so settings rewrites cannot drop it first.
@@ -373,6 +488,9 @@ export const settingsSchema = Persistence.struct({
   sounds: soundsSchema,
   rules: Persistence.optional(rulesSchema),
   snippets: Persistence.optional(Schema.Array(promptSnippetSchema)),
+  webhooks: Persistence.optional(webhooksSchema),
+  scratchpad: Persistence.optional(Persistence.record(projectScratchpadSchema)),
+  workflowProfiles: Persistence.optional(workflowProfilesSchema),
 })
 
 function storedTimelineCategory(category: TimelineCategory) {
@@ -720,6 +838,85 @@ export const {
         asciiWordmark: withFallback(() => store.appearance?.asciiWordmark, DEFAULT_ASCII_WORDMARK_PIECE),
         setAsciiWordmark(value: AsciiWordmarkPieceId) {
           setStore("appearance", "asciiWordmark", value)
+          setStore("appearance", "activeCustomAsciiId", undefined)
+        },
+        customAsciiModels: (): readonly CustomAsciiModel[] => store.appearance?.customAsciiModels ?? [],
+        activeCustomAsciiId: () => store.appearance?.activeCustomAsciiId,
+        activeCustomAscii: createMemo(() => {
+          const id = store.appearance?.activeCustomAsciiId
+          if (!id) return undefined
+          return (store.appearance?.customAsciiModels ?? []).find((item) => item.id === id)
+        }),
+        setActiveCustomAsciiId(id: string | undefined) {
+          setStore("appearance", "activeCustomAsciiId", id)
+        },
+        saveCustomAsciiModel(input: {
+          id?: string
+          name: string
+          frames: readonly string[]
+          fps: number
+          color?: string
+        }) {
+          const cleanName = input.name.trim() || "Custom ASCII"
+          const cleanFrames = input.frames.map((frame) => frame.replace(/\r\n/g, "\n")).filter((f) => f.trim().length > 0)
+          if (cleanFrames.length === 0) return undefined
+          const cleanFps = Math.round(clampRange(input.fps, 0, 24, 6))
+          const current = [...(store.appearance?.customAsciiModels ?? [])]
+          const existingIndex = input.id ? current.findIndex((item) => item.id === input.id) : -1
+          const nextId = existingIndex >= 0 ? current[existingIndex].id : uuid()
+          const color = input.color?.trim() || undefined
+          const item: CustomAsciiModel = {
+            id: nextId,
+            name: cleanName,
+            frames: cleanFrames,
+            fps: cleanFps,
+            color,
+          }
+          const nextModels =
+            existingIndex >= 0
+              ? current.map((entry, idx) => (idx === existingIndex ? item : entry))
+              : [...current, item]
+          setStore("appearance", "customAsciiModels", nextModels)
+          setStore("appearance", "activeCustomAsciiId", nextId)
+          return nextId
+        },
+        removeCustomAsciiModel(id: string) {
+          const current = store.appearance?.customAsciiModels ?? []
+          setStore(
+            "appearance",
+            "customAsciiModels",
+            current.filter((item) => item.id !== id),
+          )
+          if (store.appearance?.activeCustomAsciiId === id) {
+            setStore("appearance", "activeCustomAsciiId", undefined)
+          }
+        },
+        asciiLayout: (): AsciiLayoutSetting => {
+          const current = store.appearance?.asciiLayout
+          return {
+            x: clampRange(current?.x, -500, 500, DEFAULT_ASCII_LAYOUT.x),
+            y: clampRange(current?.y, -400, 400, DEFAULT_ASCII_LAYOUT.y),
+            scale: clampRange(current?.scale, 0.4, 2.5, DEFAULT_ASCII_LAYOUT.scale),
+            opacity: clampRange(current?.opacity, 0.1, 1, DEFAULT_ASCII_LAYOUT.opacity),
+            rotate: clampRange(current?.rotate, -45, 45, DEFAULT_ASCII_LAYOUT.rotate),
+            layer: current?.layer === "floating" ? "floating" : "inline",
+          }
+        },
+        setAsciiLayout(patch: Partial<AsciiLayoutSetting>) {
+          const prev = store.appearance?.asciiLayout
+          setStore("appearance", "asciiLayout", {
+            x: Math.round(clampRange(patch.x ?? prev?.x, -500, 500, DEFAULT_ASCII_LAYOUT.x)),
+            y: Math.round(clampRange(patch.y ?? prev?.y, -400, 400, DEFAULT_ASCII_LAYOUT.y)),
+            scale: Number(clampRange(patch.scale ?? prev?.scale, 0.4, 2.5, DEFAULT_ASCII_LAYOUT.scale).toFixed(2)),
+            opacity: Number(
+              clampRange(patch.opacity ?? prev?.opacity, 0.1, 1, DEFAULT_ASCII_LAYOUT.opacity).toFixed(2),
+            ),
+            rotate: Math.round(clampRange(patch.rotate ?? prev?.rotate, -45, 45, DEFAULT_ASCII_LAYOUT.rotate)),
+            layer: patch.layer ?? (prev?.layer === "floating" ? "floating" : "inline"),
+          })
+        },
+        resetAsciiLayout() {
+          setStore("appearance", "asciiLayout", undefined)
         },
         background: () => {
           const current = store.appearance?.background
@@ -1025,6 +1222,154 @@ export const {
         },
         reset() {
           setStore("snippets", undefined)
+        },
+      },
+      webhooks: {
+        current: (): WebhookSettings => {
+          const saved = store.webhooks
+          return {
+            enabled: saved?.enabled ?? DEFAULT_WEBHOOK_SETTINGS.enabled,
+            discordUrl: saved?.discordUrl ?? DEFAULT_WEBHOOK_SETTINGS.discordUrl,
+            telegramBotToken: saved?.telegramBotToken ?? DEFAULT_WEBHOOK_SETTINGS.telegramBotToken,
+            telegramChatId: saved?.telegramChatId ?? DEFAULT_WEBHOOK_SETTINGS.telegramChatId,
+            minDurationSec: Math.round(
+              clampRange(saved?.minDurationSec, 0, 3600, DEFAULT_WEBHOOK_SETTINGS.minDurationSec),
+            ),
+            notifyCompleted: saved?.notifyCompleted ?? DEFAULT_WEBHOOK_SETTINGS.notifyCompleted,
+            notifyError: saved?.notifyError ?? DEFAULT_WEBHOOK_SETTINGS.notifyError,
+            notifyAttention: saved?.notifyAttention ?? DEFAULT_WEBHOOK_SETTINGS.notifyAttention,
+            onlyWhenUnfocused: saved?.onlyWhenUnfocused ?? DEFAULT_WEBHOOK_SETTINGS.onlyWhenUnfocused,
+          }
+        },
+        set(patch: Partial<WebhookSettings>) {
+          const prev = store.webhooks
+          setStore("webhooks", {
+            enabled: patch.enabled ?? prev?.enabled ?? DEFAULT_WEBHOOK_SETTINGS.enabled,
+            discordUrl: patch.discordUrl ?? prev?.discordUrl ?? DEFAULT_WEBHOOK_SETTINGS.discordUrl,
+            telegramBotToken:
+              patch.telegramBotToken ?? prev?.telegramBotToken ?? DEFAULT_WEBHOOK_SETTINGS.telegramBotToken,
+            telegramChatId: patch.telegramChatId ?? prev?.telegramChatId ?? DEFAULT_WEBHOOK_SETTINGS.telegramChatId,
+            minDurationSec: Math.round(
+              clampRange(
+                patch.minDurationSec ?? prev?.minDurationSec,
+                0,
+                3600,
+                DEFAULT_WEBHOOK_SETTINGS.minDurationSec,
+              ),
+            ),
+            notifyCompleted:
+              patch.notifyCompleted ?? prev?.notifyCompleted ?? DEFAULT_WEBHOOK_SETTINGS.notifyCompleted,
+            notifyError: patch.notifyError ?? prev?.notifyError ?? DEFAULT_WEBHOOK_SETTINGS.notifyError,
+            notifyAttention:
+              patch.notifyAttention ?? prev?.notifyAttention ?? DEFAULT_WEBHOOK_SETTINGS.notifyAttention,
+            onlyWhenUnfocused:
+              patch.onlyWhenUnfocused ?? prev?.onlyWhenUnfocused ?? DEFAULT_WEBHOOK_SETTINGS.onlyWhenUnfocused,
+          })
+        },
+      },
+      scratchpad: {
+        project: (key: string): ProjectScratchpad => {
+          const entry = store.scratchpad?.[key]
+          return entry ?? { notes: "", pins: [] }
+        },
+        setNotes(key: string, notes: string) {
+          const prev = store.scratchpad?.[key]
+          setStore("scratchpad", key, { notes, pins: prev?.pins ?? [] })
+        },
+        addPin(
+          key: string,
+          input: { title: string; content: string; tag?: ScratchpadTag },
+        ) {
+          const content = input.content.trim()
+          if (!content) return undefined
+          const prev = store.scratchpad?.[key] ?? { notes: "", pins: [] }
+          const pin: ScratchpadPin = {
+            id: uuid(),
+            title: input.title.trim() || content.slice(0, 48),
+            content,
+            tag: input.tag ?? "note",
+            createdAt: Date.now(),
+          }
+          setStore("scratchpad", key, {
+            notes: prev.notes,
+            pins: [pin, ...prev.pins].slice(0, 60),
+          })
+          return pin.id
+        },
+        removePin(key: string, id: string) {
+          const prev = store.scratchpad?.[key]
+          if (!prev) return
+          setStore("scratchpad", key, {
+            notes: prev.notes,
+            pins: prev.pins.filter((item) => item.id !== id),
+          })
+        },
+      },
+      workflowProfiles: {
+        list: createMemo<readonly WorkflowProfile[]>(() => [
+          ...BUILTIN_WORKFLOW_PROFILES,
+          ...(store.workflowProfiles?.custom ?? []),
+        ]),
+        activeId: () => store.workflowProfiles?.activeId,
+        active: createMemo(() => {
+          const id = store.workflowProfiles?.activeId
+          if (!id) return undefined
+          return [...BUILTIN_WORKFLOW_PROFILES, ...(store.workflowProfiles?.custom ?? [])].find(
+            (item) => item.id === id,
+          )
+        }),
+        setActiveId(id: string | undefined) {
+          setStore("workflowProfiles", {
+            activeId: id,
+            custom: store.workflowProfiles?.custom ?? [],
+          })
+        },
+        saveCustom(input: {
+          id?: string
+          name: string
+          description: string
+          agent?: string
+          providerID?: string
+          modelID?: string
+          variantPreference?: string
+          permissionMode?: PermissionMode
+          rulesEnabled?: boolean
+          rulesContent?: string
+        }) {
+          const cleanName = input.name.trim()
+          if (!cleanName) return undefined
+          const current = [...(store.workflowProfiles?.custom ?? [])]
+          const existingIndex = input.id ? current.findIndex((item) => item.id === input.id) : -1
+          const nextId = existingIndex >= 0 ? current[existingIndex].id : `custom-${uuid()}`
+          const profile: WorkflowProfile = {
+            id: nextId,
+            name: cleanName,
+            description: input.description.trim(),
+            agent: input.agent,
+            providerID: input.providerID,
+            modelID: input.modelID,
+            variantPreference: input.variantPreference,
+            permissionMode: input.permissionMode,
+            rulesEnabled: input.rulesEnabled,
+            rulesContent: input.rulesContent,
+          }
+          const nextCustom =
+            existingIndex >= 0
+              ? current.map((item, idx) => (idx === existingIndex ? profile : item))
+              : [...current, profile]
+          setStore("workflowProfiles", {
+            activeId: nextId,
+            custom: nextCustom,
+          })
+          return nextId
+        },
+        removeCustom(id: string) {
+          const current = store.workflowProfiles?.custom ?? []
+          const nextCustom = current.filter((item) => item.id !== id)
+          setStore("workflowProfiles", {
+            activeId: store.workflowProfiles?.activeId === id ? undefined : store.workflowProfiles?.activeId,
+            custom: nextCustom,
+          })
         },
       },
     }

@@ -20,6 +20,7 @@ type DesktopFileAPI = Pick<
   | "readClipboardImage"
   | "writeClipboardText"
   | "syncTuiAppearance"
+  | "sendWebhook"
 >
 
 export function createDesktopFiles(api: DesktopFileAPI, os: DesktopOS) {
@@ -107,6 +108,9 @@ export function createDesktopFiles(api: DesktopFileAPI, os: DesktopOS) {
     },
     syncTuiAppearance(input: { themeJson: string; themeMode?: "dark" | "light"; asciiWordmark?: string }) {
       return api.syncTuiAppearance(input)
+    },
+    sendWebhook(input: { url: string; body: string }) {
+      return api.sendWebhook(input)
     },
   }
 }

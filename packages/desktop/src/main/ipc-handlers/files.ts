@@ -2,6 +2,7 @@ import { Effect } from "effect"
 import { FileRpcs } from "../../shared/ipc-rpc"
 import { DesktopFiles, openExternalURL } from "../files"
 import { syncTuiAppearance } from "../tui-sync"
+import { sendWebhookPayload } from "../webhooks"
 import { IpcPortHandoff } from "../ipc-transport"
 import { sender } from "./context"
 
@@ -39,6 +40,7 @@ export const fileHandlers = FileRpcs.toLayer(
       FilesWriteClipboardText: ({ text }) => files.writeClipboardText(text),
       FilesSyncTuiAppearance: ({ themeJson, themeMode, asciiWordmark }) =>
         syncTuiAppearance({ themeJson, themeMode, asciiWordmark }).pipe(Effect.orDie),
+      FilesSendWebhook: ({ url, body }) => sendWebhookPayload({ url, body }),
     })
   }),
 )

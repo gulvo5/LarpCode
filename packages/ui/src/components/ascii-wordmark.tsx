@@ -1,4 +1,4 @@
-import { createEffect, createMemo, onCleanup } from "solid-js"
+import { createEffect, createMemo, onCleanup, type JSX } from "solid-js"
 import { observeReducedMotion, prefersReducedMotion } from "../motion"
 import {
   DEFAULT_ASCII_WORDMARK_PIECE,
@@ -21,11 +21,19 @@ export {
   type AsciiWordmarkPieceId,
 } from "./ascii-wordmark/index"
 
+export type CustomAsciiWordmarkScene = {
+  readonly frames: readonly string[]
+  readonly fps?: number
+  readonly color?: string
+}
+
 export type AsciiWordmarkProps = {
   class?: string
   piece?: AsciiWordmarkPieceId
+  custom?: CustomAsciiWordmarkScene
   paper?: boolean
   animate?: boolean
+  style?: JSX.CSSProperties
 }
 
 function resolvePaper(explicit: boolean | undefined): boolean {
@@ -57,15 +65,24 @@ export function AsciiWordmark(props: AsciiWordmarkProps) {
 
   createEffect(() => {
     const el = element
+    const customScene = props.custom
     const current = piece()
     const explicitPaper = props.paper
     const explicitAnimate = props.animate
 
     if (!el) return
 
-    const frame = current.create()
-    const fps = current.meta.fps
-    let elapsed = shouldReduceMotion(explicitAnimate) ? (current.meta.still ?? 0) : 0
+    const hasCustom = !!customScene && customScene.frames.length > 0
+    const customFrames = hasCustom ? customScene.frames : []
+    const fps = hasCustom ? (customFrames.length > 1 ? Math.max(0, Math.min(24, customScene.fps ?? 6)) : 0) : current.meta.fps
+    const frame = hasCustom
+      ? (t: number) => {
+          const idx = fps > 0 && customFrames.length > 1 ? Math.floor(t * fps) % customFrames.length : 0
+          return customFrames[idx] ?? ""
+        }
+      : current.create()
+
+    let elapsed = shouldReduceMotion(explicitAnimate) ? (hasCustom ? 0 : (current.meta.still ?? 0)) : 0
 
     const draw = () => {
       el.textContent = frame(elapsed, { paper: resolvePaper(explicitPaper) })
@@ -135,7 +152,7 @@ export function AsciiWordmark(props: AsciiWordmarkProps) {
       explicitAnimate === undefined
         ? observeReducedMotion(() => {
             if (shouldReduceMotion(explicitAnimate)) {
-              elapsed = current.meta.still ?? 0
+              elapsed = hasCustom ? 0 : (current.meta.still ?? 0)
               draw()
             }
 
@@ -158,13 +175,22 @@ export function AsciiWordmark(props: AsciiWordmarkProps) {
     })
   })
 
+  const mergedStyle = createMemo<JSX.CSSProperties | undefined>(() => {
+    const color = props.custom?.color
+    if (!color && !props.style) return undefined
+    if (color && props.style) return { ...props.style, color }
+    if (color) return { color }
+    return props.style
+  })
+
   return (
     <pre
       ref={element}
       data-component="ascii-wordmark"
-      data-piece={pieceId()}
+      data-piece={props.custom ? "custom" : pieceId()}
       aria-hidden="true"
       classList={{ [props.class ?? ""]: !!props.class }}
+      style={mergedStyle()}
     />
   )
 }

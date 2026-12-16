@@ -1,9 +1,13 @@
-import { Component, For } from "solid-js"
+import { Component, createMemo, createSignal, For, Show } from "solid-js"
 import { Button } from "@opencode/ui/button"
 import { Select } from "@opencode/ui/select"
 import { Switch } from "@opencode/ui/switch"
+import { TextInput } from "@opencode/ui/text-input"
 import { playSoundById, SOUND_PACK_PRESETS } from "@/shell/notifications/sound"
+import { dispatchWebhookAlerts } from "@/shell/notifications/webhooks"
+import { showToast } from "@/shell/notifications/toast"
 import { useLanguage } from "@/runtime/i18n/language"
+import { usePlatform } from "@/runtime/platform/platform"
 import { useSettings } from "@/settings/model"
 import { SettingsList } from "@/settings/list"
 import { SettingsRow } from "@/settings/row"
@@ -64,7 +68,51 @@ const SoundSetting: Component<{
 export const SettingsNotifications: Component = () => {
   const language = useLanguage()
   const settings = useSettings()
+  const platform = usePlatform()
   const sounds = createSoundSettingsController()
+  const [testingWebhook, setTestingWebhook] = createSignal(false)
+  const webhook = createMemo(() => settings.webhooks.current())
+
+  const testWebhook = async () => {
+    if (testingWebhook()) return
+    setTestingWebhook(true)
+    const outcome = await dispatchWebhookAlerts(platform, webhook(), {
+      kind: "test",
+      title: language.t("settings.notifications.webhooks.testTitle"),
+      description: language.t("settings.notifications.webhooks.testBody"),
+      sessionTitle: "LarpCode",
+      durationSec: 42,
+    }).finally(() => setTestingWebhook(false))
+
+    const channels = [
+      outcome.discord.configured
+        ? `Discord: ${outcome.discord.ok ? "OK" : (outcome.discord.error ?? "ERR")}`
+        : undefined,
+      outcome.telegram.configured
+        ? `Telegram: ${outcome.telegram.ok ? "OK" : (outcome.telegram.error ?? "ERR")}`
+        : undefined,
+    ].filter((item): item is string => !!item)
+
+    if (channels.length === 0) {
+      showToast({
+        variant: "error",
+        title: language.t("settings.notifications.webhooks.testMissing"),
+      })
+      return
+    }
+
+    const failed =
+      (outcome.discord.configured && !outcome.discord.ok) ||
+      (outcome.telegram.configured && !outcome.telegram.ok)
+
+    showToast({
+      variant: failed ? "error" : "success",
+      title: failed
+        ? language.t("settings.notifications.webhooks.testFailed")
+        : language.t("settings.notifications.webhooks.testSuccess"),
+      description: channels.join(" · "),
+    })
+  }
 
   return (
     <>
@@ -185,6 +233,148 @@ export const SettingsNotifications: Component = () => {
                   onChange={(checked) => settings.sounds.setInterfaceEnabled(checked)}
                 />
               </div>
+            </SettingsRow>
+          </SettingsList>
+        </div>
+
+        <div class="settings-section">
+          <h3 class="settings-section-title">{language.t("settings.notifications.webhooks.section")}</h3>
+          <SettingsList>
+            <SettingsRow
+              title={language.t("settings.notifications.webhooks.enabled.title")}
+              description={language.t("settings.notifications.webhooks.enabled.description")}
+            >
+              <div data-action="settings-webhooks-enabled">
+                <Switch
+                  checked={webhook().enabled}
+                  onChange={(checked) => settings.webhooks.set({ enabled: checked })}
+                />
+              </div>
+            </SettingsRow>
+
+            <SettingsRow
+              title={language.t("settings.notifications.webhooks.discord.title")}
+              description={language.t("settings.notifications.webhooks.discord.description")}
+            >
+              <div class="w-full sm:w-[280px]">
+                <TextInput
+                  data-action="settings-webhooks-discord"
+                  type="url"
+                  appearance="base"
+                  value={webhook().discordUrl}
+                  onInput={(event) => settings.webhooks.set({ discordUrl: event.currentTarget.value })}
+                  placeholder="https://discord.com/api/webhooks/..."
+                  spellcheck={false}
+                  autocomplete="off"
+                />
+              </div>
+            </SettingsRow>
+
+            <SettingsRow
+              title={language.t("settings.notifications.webhooks.telegramToken.title")}
+              description={language.t("settings.notifications.webhooks.telegramToken.description")}
+            >
+              <div class="w-full sm:w-[280px]">
+                <TextInput
+                  data-action="settings-webhooks-telegram-token"
+                  type="password"
+                  appearance="base"
+                  value={webhook().telegramBotToken}
+                  onInput={(event) => settings.webhooks.set({ telegramBotToken: event.currentTarget.value })}
+                  placeholder="123456:ABC-DEF..."
+                  spellcheck={false}
+                  autocomplete="off"
+                />
+              </div>
+            </SettingsRow>
+
+            <SettingsRow
+              title={language.t("settings.notifications.webhooks.telegramChat.title")}
+              description={language.t("settings.notifications.webhooks.telegramChat.description")}
+            >
+              <div class="w-full sm:w-[220px]">
+                <TextInput
+                  data-action="settings-webhooks-telegram-chat"
+                  type="text"
+                  appearance="base"
+                  value={webhook().telegramChatId}
+                  onInput={(event) => settings.webhooks.set({ telegramChatId: event.currentTarget.value })}
+                  placeholder="-1001234567890"
+                  spellcheck={false}
+                  autocomplete="off"
+                />
+              </div>
+            </SettingsRow>
+
+            <SettingsRow
+              title={language.t("settings.notifications.webhooks.minDuration.title")}
+              description={language.t("settings.notifications.webhooks.minDuration.description")}
+            >
+              <div class="flex items-center gap-2" data-action="settings-webhooks-duration">
+                <input
+                  type="range"
+                  min="0"
+                  max="120"
+                  step="5"
+                  value={webhook().minDurationSec}
+                  onInput={(event) => settings.webhooks.set({ minDurationSec: Number(event.currentTarget.value) })}
+                  class="w-28 accent-[var(--surface-interactive-base)]"
+                />
+                <span class="min-w-[44px] text-end text-12-regular text-v2-text-text-muted">
+                  {webhook().minDurationSec}s
+                </span>
+              </div>
+            </SettingsRow>
+
+            <SettingsRow
+              title={language.t("settings.notifications.webhooks.triggers.title")}
+              description={language.t("settings.notifications.webhooks.triggers.description")}
+            >
+              <div class="flex flex-wrap items-center justify-end gap-1.5" data-action="settings-webhooks-triggers">
+                <Button
+                  size="small"
+                  variant={webhook().notifyCompleted ? "neutral" : "ghost"}
+                  onClick={() => settings.webhooks.set({ notifyCompleted: !webhook().notifyCompleted })}
+                >
+                  {language.t("settings.notifications.webhooks.trigger.completed")}
+                </Button>
+                <Button
+                  size="small"
+                  variant={webhook().notifyError ? "neutral" : "ghost"}
+                  onClick={() => settings.webhooks.set({ notifyError: !webhook().notifyError })}
+                >
+                  {language.t("settings.notifications.webhooks.trigger.errors")}
+                </Button>
+                <Button
+                  size="small"
+                  variant={webhook().notifyAttention ? "neutral" : "ghost"}
+                  onClick={() => settings.webhooks.set({ notifyAttention: !webhook().notifyAttention })}
+                >
+                  {language.t("settings.notifications.webhooks.trigger.attention")}
+                </Button>
+                <Button
+                  size="small"
+                  variant={webhook().onlyWhenUnfocused ? "neutral" : "ghost"}
+                  onClick={() => settings.webhooks.set({ onlyWhenUnfocused: !webhook().onlyWhenUnfocused })}
+                >
+                  {language.t("settings.notifications.webhooks.trigger.unfocused")}
+                </Button>
+              </div>
+            </SettingsRow>
+
+            <SettingsRow
+              title={language.t("settings.notifications.webhooks.test.title")}
+              description={language.t("settings.notifications.webhooks.test.description")}
+            >
+              <Button
+                data-action="settings-webhooks-test"
+                size="small"
+                variant="neutral"
+                disabled={testingWebhook()}
+                onClick={() => void testWebhook()}
+              >
+                {language.t("settings.notifications.webhooks.test.button")}
+              </Button>
             </SettingsRow>
           </SettingsList>
         </div>

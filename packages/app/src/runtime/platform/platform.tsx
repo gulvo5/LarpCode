@@ -159,6 +159,9 @@ type PlatformBase = {
     asciiWordmark?: string
   }): Promise<{ path: string }>
 
+  /** Send a JSON webhook payload without CORS limits via desktop main process */
+  sendWebhook?(input: { url: string; body: string }): Promise<{ ok: boolean; status?: number; error?: string }>
+
   /** Export collected diagnostic logs (desktop only) */
   exportDebugLogs?(): Promise<string>
 

@@ -43,6 +43,7 @@ import { BaseBranchPicker } from "./workspace/selector"
 import { NewSessionBrickBreaker } from "./brick-breaker"
 import { NewSessionPinBoard } from "./pin-board"
 import { NewSessionWordmark } from "./wordmark"
+import { ConfiguredAsciiWordmark } from "@/settings/ascii-wordmark"
 import {
   createWordmarkState,
   selectBrickBreaker,
@@ -89,6 +90,8 @@ export function NewSessionView(props: {
     })
 
   let panel!: HTMLDivElement
+  const asciiLayout = () => settings.appearance.asciiLayout()
+  const isFloatingAscii = () => asciiLayout().layer === "floating"
 
   return (
     <div class="@container relative flex flex-col min-h-0 h-full flex-1">
@@ -102,15 +105,31 @@ export function NewSessionView(props: {
           active={props.composer.state.drag === "active"}
           input={props.composer.model.selection.current()?.capabilities.input}
         />
-        <div class="absolute inset-x-0 top-[25.375%] flex justify-center px-6">
+        <Show when={isFloatingAscii()}>
+          <div
+            data-slot="floating-ascii-wordmark"
+            aria-hidden="true"
+            class="pointer-events-none absolute left-1/2 top-1/2 z-[1] text-v2-background-bg-inverse"
+            style={{
+              opacity: String(asciiLayout().opacity),
+              transform: `translate(calc(-50% + ${asciiLayout().x}px), calc(-50% + ${asciiLayout().y}px)) scale(${asciiLayout().scale}) rotate(${asciiLayout().rotate}deg)`,
+              "transform-origin": "center center",
+            }}
+          >
+            <ConfiguredAsciiWordmark class="wordmark-ascii" />
+          </div>
+        </Show>
+        <div class="absolute inset-x-0 top-[25.375%] z-10 flex justify-center px-6">
           <div class={NEW_SESSION_CONTENT_WIDTH}>
-            <NewSessionWordmark
-              ref={setLogo}
-              state={wordmark}
-              onEvent={dispatchWordmark}
-              play
-              sound={settings.sounds.interfaceEnabled}
-            />
+            <Show when={!isFloatingAscii()}>
+              <NewSessionWordmark
+                ref={setLogo}
+                state={wordmark}
+                onEvent={dispatchWordmark}
+                play
+                sound={settings.sounds.interfaceEnabled}
+              />
+            </Show>
             <div class="mt-8 flex flex-col gap-3">
               <div data-slot="new-session-composer" class="flex flex-col gap-1">
                 <div class="relative z-10">

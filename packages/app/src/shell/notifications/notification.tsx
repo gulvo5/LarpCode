@@ -9,6 +9,7 @@ import { projectSettingsKey, useSettings } from "@/settings/model"
 import { Persist, persisted, removePersisted } from "@/runtime/persistence/storage"
 import { Persistence } from "@/runtime/persistence/schema"
 import { playSoundById } from "@/shell/notifications/sound"
+import { dispatchWebhookAlerts, shouldDispatchWebhook, type WebhookNotifyKind } from "@/shell/notifications/webhooks"
 import type { createNotificationCoordinator } from "@/shell/notifications/coordinator"
 import { ServerConnection } from "@/runtime/server/registry"
 import { sessionIDHasOpenTab, useTabs } from "@/shell/tabs/tabs"
@@ -339,9 +340,31 @@ export function createServerNotificationState(input: {
       .catch(() => undefined)
   }
 
+  const startedAt = new Map<string, number>()
+
+  const notifyWebhook = (
+    dedupeKey: string,
+    kind: WebhookNotifyKind,
+    inputMessage: { title: string; description: string; sessionTitle?: string; durationSec?: number },
+  ) => {
+    const webhook = settings.webhooks.current()
+    const focused = typeof document !== "undefined" ? document.hasFocus() : false
+    if (!shouldDispatchWebhook(webhook, { kind, durationSec: inputMessage.durationSec, windowFocused: focused })) return
+
+    const send = () => dispatchWebhookAlerts(platform, webhook, { kind, ...inputMessage })
+    if (input.coordinator.webhook) {
+      void input.coordinator.webhook(dedupeKey, send)
+      return
+    }
+    void send()
+  }
+
   const handleSessionIdle = (sessionID: string, eventID: string) => {
     // A running subagent's report wakes the session again, so it isn't done yet.
     if (hasRunningChild(input.data, sessionID)) return
+
+    const started = startedAt.get(sessionID)
+    startedAt.delete(sessionID)
 
     void lookup(sessionID).then((session) => {
       if (disposed.value || input.muted(sessionID)) return
@@ -350,6 +373,8 @@ export function createServerNotificationState(input: {
 
       if (session.parentID) return
 
+      const origin = started ?? session.time.busy
+      const durationSec = origin ? Math.max(0, (Date.now() - origin) / 1000) : undefined
       const hasOpenTab = sessionIDHasOpenTab(tabs.store, input.key, sessionID)
 
       if (hasOpenTab && settings.sounds.agentEnabled()) {
@@ -366,15 +391,29 @@ export function createServerNotificationState(input: {
           ),
         )
       }
+
+      if (hasOpenTab) {
+        notifyWebhook(`${input.key}\0${eventID}`, "completed", {
+          title: language.t("notification.session.responseReady.title"),
+          description: session.title ?? sessionID,
+          sessionTitle: session.title ?? sessionID,
+          durationSec,
+        })
+      }
     })
   }
 
   const handleSessionError = (sessionID: string, eventID: string) => {
+    const started = startedAt.get(sessionID)
+    startedAt.delete(sessionID)
+
     void lookup(sessionID).then((session) => {
       if (disposed.value || input.muted(sessionID)) return
 
       if (session?.parentID) return
 
+      const origin = started ?? session?.time.busy
+      const durationSec = origin ? Math.max(0, (Date.now() - origin) / 1000) : undefined
       const hasOpenTab = sessionIDHasOpenTab(tabs.store, input.key, sessionID)
 
       if (hasOpenTab && settings.sounds.errorsEnabled()) {
@@ -392,6 +431,15 @@ export function createServerNotificationState(input: {
             { tag: sessionTag(sessionID) },
           ),
         )
+      }
+
+      if (hasOpenTab) {
+        notifyWebhook(`${input.key}\0${eventID}`, "error", {
+          title: language.t("notification.session.error.title"),
+          description,
+          sessionTitle: session?.title ?? sessionID,
+          durationSec,
+        })
       }
     })
   }
@@ -428,6 +476,12 @@ export function createServerNotificationState(input: {
         if (pending()) return playSoundById(settings.sounds[category]())
       })
     }
+
+    notifyWebhook(key, "attention", {
+      title: language.t(requestTitles[kind]),
+      description: requestDetail(input.data, kind, sessionID, requestID) ?? session.title ?? sessionID,
+      sessionTitle: session.title ?? sessionID,
+    })
 
     if (!settings.notifications[category]()) return
 
@@ -467,6 +521,12 @@ export function createServerNotificationState(input: {
       if (kind === "question" || kind === "mcp-elicitation" || kind === "websearch.provider") {
         void handleRequest(kind, event.data.form.sessionID, event.data.form.id)
       }
+
+      return
+    }
+
+    if (event.type === "session.execution.started") {
+      startedAt.set(event.data.sessionID, Date.now())
 
       return
     }

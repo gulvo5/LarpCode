@@ -62,7 +62,7 @@ export function createNotificationCoordinator() {
     })
   }
 
-  const once = async <T>(kind: "sound" | "system", eventID: string, run: () => Promise<T> | void) => {
+  const once = async <T>(kind: "sound" | "system" | "webhook", eventID: string, run: () => Promise<T> | void) => {
     const key = `${kind}:${eventID}`
 
     const execute = async () => {
@@ -116,6 +116,9 @@ export function createNotificationCoordinator() {
     sound<T>(eventID: string, run: () => Promise<T> | void) {
       return once("sound", eventID, run)
     },
+    webhook<T>(eventID: string, run: () => Promise<T> | void) {
+      return once("webhook", eventID, run)
+    },
     system<T>(eventID: string, run: () => Promise<T> | void) {
       return once("system", eventID, async () => {
         if (typeof document !== "undefined" && document.hasFocus()) return
@@ -133,7 +136,7 @@ export function createNotificationCoordinator() {
   }
 }
 
-function claim(kind: "sound" | "system", eventID: string, claimed: Set<string>) {
+function claim(kind: "sound" | "system" | "webhook", eventID: string, claimed: Set<string>) {
   if (claimed.has(eventID)) return false
 
   if (typeof localStorage !== "undefined") {

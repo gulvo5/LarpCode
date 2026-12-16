@@ -17,6 +17,8 @@ const githubAssetSchema = Schema.Struct({
 const githubReleaseSchema = Schema.Struct({
   tag_name: Schema.String,
   html_url: Schema.String,
+  name: Schema.optional(Schema.String),
+  body: Schema.optional(Schema.String),
   draft: Schema.optional(Schema.Boolean),
   prerelease: Schema.optional(Schema.Boolean),
   assets: Schema.Array(githubAssetSchema),
@@ -26,9 +28,16 @@ const decodeGithubRelease = Schema.decodeUnknownOption(Schema.fromJsonString(git
 
 type GithubAsset = typeof githubAssetSchema.Type
 
+type DownloadProgress = {
+  readonly percent: number
+  readonly downloadedBytes: number
+  readonly totalBytes?: number
+}
+
 type PendingGithubRelease = {
   readonly version: string
   readonly htmlUrl: string
+  readonly notes?: string
   readonly assetName?: string
   readonly downloadUrl?: string
   readonly size?: number
@@ -87,11 +96,17 @@ async function fetchLatestRelease() {
   return decoded.value
 }
 
-async function downloadInstaller(url: string, destPath: string, expectedSize?: number) {
+async function downloadInstaller(
+  url: string,
+  destPath: string,
+  expectedSize?: number,
+  onProgress?: (progress: DownloadProgress) => void,
+) {
   await mkdir(path.dirname(destPath), { recursive: true })
 
   const existing = await stat(destPath).catch(() => undefined)
   if (existing?.isFile() && expectedSize !== undefined && existing.size === expectedSize) {
+    onProgress?.({ percent: 100, downloadedBytes: existing.size, totalBytes: expectedSize })
     return destPath
   }
 
@@ -102,9 +117,13 @@ async function downloadInstaller(url: string, destPath: string, expectedSize?: n
     throw new Error(`Failed to download update installer (${response.status})`)
   }
 
+  const headerLength = Number(response.headers.get("content-length") ?? "0")
+  const totalBytes = Number.isFinite(headerLength) && headerLength > 0 ? headerLength : expectedSize
   const partPath = `${destPath}.part`
   const handle = await open(partPath, "w")
   const reader = response.body.getReader()
+  let downloadedBytes = 0
+  let lastPercent = -1
   let completed = false
 
   try {
@@ -112,6 +131,14 @@ async function downloadInstaller(url: string, destPath: string, expectedSize?: n
       const next = await reader.read()
       if (next.done) break
       await handle.write(next.value)
+      downloadedBytes += next.value.byteLength
+      if (totalBytes && totalBytes > 0) {
+        const percent = Math.min(99, Math.floor((downloadedBytes * 100) / totalBytes))
+        if (percent !== lastPercent) {
+          lastPercent = percent
+          onProgress?.({ percent, downloadedBytes, totalBytes })
+        }
+      }
     }
     completed = true
   } finally {
@@ -120,6 +147,7 @@ async function downloadInstaller(url: string, destPath: string, expectedSize?: n
   }
 
   await rename(partPath, destPath)
+  onProgress?.({ percent: 100, downloadedBytes, totalBytes: totalBytes ?? downloadedBytes })
   return destPath
 }
 
@@ -148,26 +176,31 @@ export const make = Effect.fn("Updater.platform")(function* (_channel: string, c
       const latestVersion = releaseVersionTag(release.tag_name)
       if (!isNewerReleaseVersion(latestVersion, activeVersion)) return undefined
 
+      const notes = release.body?.trim() || undefined
       const asset = selectInstallerAsset(release.assets)
       if (!asset) {
-        pending = { version: latestVersion, htmlUrl: release.html_url }
-        return { mode: "external", version: latestVersion, url: release.html_url }
+        pending = { version: latestVersion, htmlUrl: release.html_url, notes }
+        return { mode: "external", version: latestVersion, url: release.html_url, notes }
       }
 
       pending = {
         version: latestVersion,
         htmlUrl: release.html_url,
+        notes,
         assetName: asset.name,
         downloadUrl: asset.browser_download_url,
         size: asset.size,
       }
 
-      return { mode: "restart", version: latestVersion }
+      return { mode: "restart", version: latestVersion, notes, url: release.html_url }
     },
     catch: (error) => (error instanceof Error ? error : new Error(String(error))),
   })
 
-  const stageUpdate = (_options: { readonly differential: boolean }) =>
+  const stageUpdate = (options: {
+    readonly differential: boolean
+    readonly onProgress?: (progress: DownloadProgress) => void
+  }) =>
     Effect.tryPromise({
       try: async () => {
         if (!pending?.downloadUrl || !pending.assetName) {
@@ -178,6 +211,7 @@ export const make = Effect.fn("Updater.platform")(function* (_channel: string, c
           pending.downloadUrl,
           path.join(updatesDir, pending.assetName),
           pending.size,
+          options.onProgress,
         )
       },
       catch: (error) => (error instanceof Error ? error : new Error(String(error))),

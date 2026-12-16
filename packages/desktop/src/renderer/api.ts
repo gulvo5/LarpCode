@@ -64,6 +64,7 @@ export const api: ElectronAPI = {
     ),
   writeClipboardText: (text) => invoke("FilesWriteClipboardText", { text }),
   syncTuiAppearance: (input) => invoke("FilesSyncTuiAppearance", input),
+  sendWebhook: (input) => invoke("FilesSendWebhook", input).then(mutable),
   getWindowFocused: () => invoke("WindowGetFocused"),
   requestAttention: () => invoke("WindowRequestAttention"),
   requestMicrophone: () => invoke("WindowRequestMicrophone"),

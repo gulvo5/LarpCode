@@ -1,19 +1,23 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
+import { For, Show, batch, createEffect, createMemo, createSignal, onCleanup, untrack, useContext } from "solid-js"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createMediaQuery } from "@solid-primitives/media"
 import { Button } from "@opencode/ui/button"
 import { useDialog } from "@opencode/ui/context/dialog"
+import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 import { Icon } from "@opencode/ui/icon"
 import { IconButton } from "@opencode/ui/icon-button"
 import { Keybind } from "@opencode/ui/keybind"
 import { Menu } from "@opencode/ui/menu"
 import { Slash } from "@opencode/ui/slash"
+import { TextInput } from "@opencode/ui/text-input"
 import { Tooltip } from "@opencode/ui/tooltip"
 import { ComposerEditor } from "./editor/editor"
+import { LocalContext } from "@/providers/models/selection"
 import { DialogSelectModel, ModelSelectorDrawer } from "@/providers/models/select-dialog"
 import { DialogSelectModelUnpaid } from "@/providers/models/unpaid"
 import { formatKeybind, useCommand } from "@/shell/commands/command"
 import { permissionModes, useSettings, type PermissionMode } from "@/settings/model"
+import { resolveMatchingVariant, type WorkflowProfile } from "@/settings/workflow-profiles"
 import { useLanguage } from "@/runtime/i18n/language"
 import type { ComposerModel } from "./model"
 import type { ComposerModelLabel } from "./model-label"
@@ -42,6 +46,67 @@ export function Composer(props: {
   const command = useCommand()
   const language = useLanguage()
   const settings = useSettings()
+  const local = useContext(LocalContext)
+
+  const profileLabel = (profile: WorkflowProfile) =>
+    profile.builtin ? language.t(profile.name) : profile.name
+
+  const profileDescription = (profile: WorkflowProfile) =>
+    profile.builtin ? language.t(profile.description) : profile.description
+
+  const applyWorkflowProfile = (profile: WorkflowProfile) => {
+    const selection = props.model.model.selection
+    const currentKey = selection.key()
+    const targetModel =
+      profile.providerID && profile.modelID
+        ? { providerID: profile.providerID, modelID: profile.modelID }
+        : currentKey
+
+    batch(() => {
+      if (profile.agent && local?.agent.list().some((item) => item.name === profile.agent)) {
+        local.agent.set(profile.agent)
+      }
+      if (targetModel) {
+        selection.set(targetModel)
+      }
+      const matched = resolveMatchingVariant(selection.variant.list(), profile.variantPreference)
+      if (matched) {
+        selection.variant.set(matched)
+      }
+      if (profile.permissionMode) {
+        settings.permissions.setMode(profile.permissionMode)
+      }
+      if (profile.rulesEnabled !== undefined) {
+        settings.rules.setEnabled(profile.rulesEnabled)
+      }
+      if (profile.rulesContent !== undefined) {
+        settings.rules.setContent(profile.rulesContent)
+      }
+      settings.workflowProfiles.setActiveId(profile.id)
+    })
+  }
+
+  const openSaveProfileDialog = () => {
+    const selection = props.model.model.selection
+    const key = selection.key()
+    dialog.show(() => (
+      <DialogSaveWorkflowProfile
+        onSave={(name, description) => {
+          settings.workflowProfiles.saveCustom({
+            name,
+            description,
+            agent: local?.agent.current()?.name,
+            providerID: key?.providerID,
+            modelID: key?.modelID,
+            variantPreference: selection.variant.current(),
+            permissionMode: settings.permissions.mode(),
+            rulesEnabled: settings.rules.enabled(),
+            rulesContent: settings.rules.enabled() ? settings.rules.content() : undefined,
+          })
+        }}
+      />
+    ))
+  }
 
   const modelName = () => {
     const preview = props.model.model.preview
@@ -146,6 +211,72 @@ export function Composer(props: {
                 <Icon name="sliders" size="small" class="shrink-0" />
                 <span class="leading-5">{language.t("settings.rules.title")}</span>
               </Button>
+            </Tooltip>
+            <Tooltip placement="top" value={language.t("composer.workflows.tooltip")}>
+              <Menu gutter={6} modal={false} placement="top-start">
+                <Menu.Trigger
+                  as={Button}
+                  type="button"
+                  data-slot="composer-workflow-trigger"
+                  variant="ghost-muted"
+                  size="normal"
+                  class="justify-start ![font-weight:440]"
+                  classList={{
+                    "!bg-v2-background-bg-layer-02 !text-v2-text-text-base": !!settings.workflowProfiles.active(),
+                  }}
+                >
+                  <Icon name="bolt" size="small" class="shrink-0" />
+                  <span class="max-w-[120px] truncate leading-5">
+                    {(() => {
+                      const active = settings.workflowProfiles.active()
+                      return active ? profileLabel(active) : language.t("composer.workflows.label")
+                    })()}
+                  </span>
+                </Menu.Trigger>
+                <Menu.Portal>
+                  <Menu.Content class="min-w-[240px] max-w-[300px]">
+                    <For each={settings.workflowProfiles.list()}>
+                      {(profile) => (
+                        <Menu.Item
+                          onSelect={() => applyWorkflowProfile(profile)}
+                          class="flex items-start justify-between gap-2"
+                        >
+                          <div class="flex min-w-0 flex-col gap-0.5">
+                            <span class="truncate text-12-medium text-v2-text-text-strong">
+                              {profileLabel(profile)}
+                              {settings.workflowProfiles.activeId() === profile.id ? " · ✓" : ""}
+                            </span>
+                            <Show when={profileDescription(profile)}>
+                              {(desc) => (
+                                <span class="line-clamp-2 text-11-regular text-v2-text-text-muted">{desc()}</span>
+                              )}
+                            </Show>
+                          </div>
+                          <Show when={!profile.builtin}>
+                            <button
+                              type="button"
+                              class="shrink-0 px-1 text-11-regular text-v2-text-text-muted hover:text-v2-text-text-base"
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                settings.workflowProfiles.removeCustom(profile.id)
+                              }}
+                              aria-label={language.t("composer.snippets.delete")}
+                            >
+                              ×
+                            </button>
+                          </Show>
+                        </Menu.Item>
+                      )}
+                    </For>
+                    <Menu.Separator />
+                    <Menu.Item onSelect={openSaveProfileDialog}>
+                      <span class="text-12-medium text-v2-text-text-accent">
+                        {language.t("composer.workflows.saveCurrent")}
+                      </span>
+                    </Menu.Item>
+                  </Menu.Content>
+                </Menu.Portal>
+              </Menu>
             </Tooltip>
           </div>
         }
@@ -304,5 +435,56 @@ function ComposerModelControl(props: {
         </Show>
       </Tooltip>
     </Show>
+  )
+}
+
+function DialogSaveWorkflowProfile(props: { readonly onSave: (name: string, description: string) => void }) {
+  const dialog = useDialog()
+  const language = useLanguage()
+  const [name, setName] = createSignal("")
+  const [description, setDescription] = createSignal("")
+
+  const submit = () => {
+    const clean = name().trim()
+    if (!clean) return
+    props.onSave(clean, description().trim())
+    dialog.close()
+  }
+
+  return (
+    <Dialog size="normal" fit>
+      <DialogHeader>
+        <DialogTitleGroup
+          title={language.t("composer.workflows.saveTitle")}
+          description={language.t("composer.workflows.saveDescription")}
+        />
+      </DialogHeader>
+      <DialogBody class="flex flex-col gap-3">
+        <TextInput
+          type="text"
+          appearance="base"
+          value={name()}
+          onInput={(event) => setName(event.currentTarget.value)}
+          placeholder={language.t("composer.workflows.namePlaceholder")}
+        />
+        <TextInput
+          type="text"
+          appearance="base"
+          value={description()}
+          onInput={(event) => setDescription(event.currentTarget.value)}
+          placeholder={language.t("composer.workflows.descPlaceholder")}
+        />
+      </DialogBody>
+      <DialogFooter>
+        <div class="flex justify-end gap-2">
+          <Button size="small" variant="ghost" onClick={() => dialog.close()}>
+            {language.t("common.cancel")}
+          </Button>
+          <Button size="small" variant="contrast" onClick={submit}>
+            {language.t("composer.snippets.save")}
+          </Button>
+        </div>
+      </DialogFooter>
+    </Dialog>
   )
 }

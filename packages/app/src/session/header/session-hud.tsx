@@ -1,11 +1,16 @@
 import { lastAssistantWithUsage } from "@opencode/client/solid"
+import type { FileDiffInfo } from "@opencode/client/promise"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { createMemo, Show } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
+import { useServerSDK } from "@/runtime/server/client"
 import { useServer } from "@/runtime/server/current"
 import { buildSessionCheckpoints, collectTouchedFilesCount } from "@/session/checkpoints"
 import { DialogCheckpoints } from "@/session/checkpoints-drawer"
+import { restoreSingleFileFromDiff } from "@/session/file-restore"
+import { DialogScratchpad } from "@/session/scratchpad-dialog"
 import type { SessionModel } from "@/session/model"
+import { showToast } from "@/shell/notifications/toast"
 import { useSettings } from "@/settings/model"
 import "./session-hud.css"
 
@@ -20,6 +25,7 @@ export type SessionHudProps = {
   session: SessionModel
   modelName?: string
   checkpoints?: SessionCheckpointControls
+  onInsertPrompt?: (text: string) => void
 }
 
 function formatTokenCompact(value: number): string {
@@ -32,12 +38,22 @@ export function SessionHud(props: SessionHudProps) {
   const settings = useSettings()
   const language = useLanguage()
   const server = useServer()
+  const serverSDK = useServerSDK()
   const dialog = useDialog()
 
   const enabled = () => settings.appearance.sessionHud()
   const sessionID = () => props.session.identity.sessionID()
   const info = () => props.session.data.info()
   const directory = () => props.session.workspace.directory()
+  const projectKey = () => info()?.projectID || directory() || sessionID() || "global"
+  const scratchpad = createMemo(() => settings.scratchpad.project(projectKey()))
+  const latestAssistantText = createMemo(() => {
+    const latest = props.session.history.messages().findLast((msg) => msg.type === "assistant")
+    if (!latest || latest.type !== "assistant") return undefined
+    const chunks = latest.content.flatMap((part) => (part.type === "text" && part.text.trim() ? [part.text] : []))
+    const joined = chunks.join("\n").trim()
+    return joined || undefined
+  })
 
   const branch = createMemo(() => {
     const dir = directory()
@@ -66,6 +82,50 @@ export function SessionHud(props: SessionHudProps) {
     collectTouchedFilesCount(props.session.history.messages(), props.session.data.revertMessageID()),
   )
 
+  const restoreFile = async (diff: FileDiffInfo) => {
+    const dir = directory()
+    if (!dir) {
+      return { ok: false, reason: "error", message: "Missing directory" } as const
+    }
+    const result = await restoreSingleFileFromDiff({
+      api: serverSDK.api,
+      directory: dir,
+      diff,
+    })
+    if (result.ok) {
+      showToast({
+        variant: "success",
+        title: language.t("session.checkpoints.fileRestoredTitle"),
+        description: diff.file,
+      })
+      return result
+    }
+    showToast({
+      variant: "error",
+      title: language.t("session.checkpoints.fileRestoreFailed"),
+      description:
+        result.reason === "conflict"
+          ? language.t("session.checkpoints.fileConflict")
+          : result.reason === "added-unsupported"
+            ? language.t("session.checkpoints.fileAddedUnsupported")
+            : result.message,
+    })
+    return result
+  }
+
+  const openScratchpad = () => {
+    const dir = directory()
+    const name = dir ? dir.split(/[\\/]/).filter(Boolean).at(-1) : undefined
+    dialog.show(() => (
+      <DialogScratchpad
+        projectKey={projectKey()}
+        projectName={name}
+        latestAssistantText={latestAssistantText}
+        onInsertPrompt={props.onInsertPrompt}
+      />
+    ))
+  }
+
   const openCheckpoints = () => {
     const id = sessionID()
     const controls = props.checkpoints
@@ -79,6 +139,13 @@ export function SessionHud(props: SessionHudProps) {
         onRedo={controls.redo}
         onRevert={(messageID) => controls.to(messageID, id)}
         onFork={(messageID) => controls.fork({ sessionID: id, messageID }).then(() => undefined)}
+        loadDiffs={(messageID) => serverSDK.api.session.diff({ sessionID: id, from: messageID })}
+        onRestoreFile={restoreFile}
+        onRedoFile={
+          props.onInsertPrompt
+            ? (filePath) => props.onInsertPrompt?.(language.t("session.checkpoints.redoFilePrompt", { file: filePath }))
+            : undefined
+        }
       />
     ))
   }
@@ -109,6 +176,12 @@ export function SessionHud(props: SessionHudProps) {
             {language.t("session.hud.checkpoints", { count: checkpoints().length })}
           </button>
         </Show>
+
+        <button type="button" class="session-hud-chip session-hud-action" onClick={openScratchpad}>
+          {scratchpad().pins.length > 0
+            ? language.t("session.hud.scratchpadCount", { count: scratchpad().pins.length })
+            : language.t("session.hud.scratchpad")}
+        </button>
 
         <Show when={props.checkpoints?.canRedo()}>
           <button

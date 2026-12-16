@@ -93,6 +93,18 @@ export const FilesSyncTuiAppearance = Rpc.make("FilesSyncTuiAppearance", {
   success: Schema.Struct({ path: Schema.String }),
 })
 
+export const FilesSendWebhook = Rpc.make("FilesSendWebhook", {
+  payload: {
+    url: Schema.String,
+    body: Schema.String,
+  },
+  success: Schema.Struct({
+    ok: Schema.Boolean,
+    status: Schema.optional(Schema.Number),
+    error: Schema.optional(Schema.String),
+  }),
+})
+
 export const FileRpcs = RpcGroup.make(
   FilesOpenDirectoryPicker,
   FilesOpenFilePicker,
@@ -107,4 +119,5 @@ export const FileRpcs = RpcGroup.make(
   FilesReadClipboardImage,
   FilesWriteClipboardText,
   FilesSyncTuiAppearance,
+  FilesSendWebhook,
 )

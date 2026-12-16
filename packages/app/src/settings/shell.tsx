@@ -27,6 +27,7 @@ import { useWorkspacesPrefetch } from "./workspaces/queries"
 import { SettingsProjects } from "./workspaces/projects"
 import { SettingsExtensions } from "./providers/extensions"
 import { SettingsAbout } from "./about/about"
+import { SettingsAnalytics } from "./analytics/analytics"
 import { SettingsServerDataScope } from "./server-scope"
 import { SettingsNavigation, SettingsPanel, type SettingsNavGroup } from "./navigation"
 import { SettingsProjectGeneral } from "./workspaces/project"
@@ -41,6 +42,7 @@ const rootClientTabs = [
   { value: "general", icon: pageIcons.general, label: "settings.tab.preferences" },
   { value: "appearance", icon: pageIcons.appearance, label: "settings.general.section.appearance" },
   { value: "notifications", icon: pageIcons.notifications, label: "settings.tab.notifications" },
+  { value: "analytics", icon: pageIcons.analytics, label: "settings.tab.analytics" },
   { value: "shortcuts", icon: pageIcons.shortcuts, label: "settings.tab.shortcuts" },
 ] as const
 
@@ -270,6 +272,19 @@ function RootSettings() {
       </SettingsPanel>
       <SettingsPanel value="notifications">
         <SettingsNotifications />
+      </SettingsPanel>
+      <SettingsPanel value="analytics">
+        <Show
+          when={reachable()}
+          keyed
+          fallback={<SettingsAnalytics active={surface.view().tab === "analytics"} offline />}
+        >
+          {(server) => (
+            <SettingsServerDataScope server={server}>
+              <SettingsAnalytics active={surface.view().tab === "analytics"} />
+            </SettingsServerDataScope>
+          )}
+        </Show>
       </SettingsPanel>
       <SettingsPanel value="shortcuts">
         <SettingsKeybinds active={surface.view().tab === "shortcuts"} />

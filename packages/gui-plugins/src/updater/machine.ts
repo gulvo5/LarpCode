@@ -2,12 +2,19 @@ import { Cause, Deferred, Effect, Exit, Fiber } from "effect"
 import type { UpdaterState } from "@opencode/plugin/gui/updater"
 
 export type UpdateTarget =
-  | { readonly mode: "restart"; readonly version: string }
-  | { readonly mode: "external"; readonly version: string; readonly url: string }
+  | { readonly mode: "restart"; readonly version: string; readonly notes?: string; readonly url?: string }
+  | { readonly mode: "external"; readonly version: string; readonly url: string; readonly notes?: string }
 
 export type Platform = {
   readonly checkForUpdate: Effect.Effect<UpdateTarget | undefined, unknown>
-  readonly stageUpdate: (options: { readonly differential: boolean }) => Effect.Effect<unknown, unknown>
+  readonly stageUpdate: (options: {
+    readonly differential: boolean
+    readonly onProgress?: (progress: {
+      readonly percent: number
+      readonly downloadedBytes: number
+      readonly totalBytes?: number
+    }) => void
+  }) => Effect.Effect<unknown, unknown>
   /** Starts quitAndInstall; succeeds once the app begins quitting for the update. */
   readonly installAndRestart: Effect.Effect<void, unknown>
   readonly externalInstall?: (url: string) => Effect.Effect<void, unknown>
@@ -128,7 +135,10 @@ export const make = Effect.fn("Updater.make")(function* (dependencies: Dependenc
       return track(
         attempt,
         bounded(
-          platform.stageUpdate({ differential: effect.differential }),
+          platform.stageUpdate({
+            differential: effect.differential,
+            onProgress: (progress) => dispatch({ type: "stage.progress", attempt, percent: progress.percent }),
+          }),
           STAGE_TIMEOUT_MS,
           "Update download timed out",
         ),
@@ -240,7 +250,22 @@ function failureToError(failure: UpdaterFailure) {
 }
 
 function sameView(a: UpdaterState, b: UpdaterState) {
-  return a.status === b.status && viewDetail(a) === viewDetail(b)
+  return (
+    a.status === b.status &&
+    viewDetail(a) === viewDetail(b) &&
+    viewPercent(a) === viewPercent(b) &&
+    viewNotes(a) === viewNotes(b)
+  )
+}
+
+function viewPercent(view: UpdaterState) {
+  return view.status === "downloading" ? view.percent : undefined
+}
+
+function viewNotes(view: UpdaterState) {
+  return view.status === "downloading" || view.status === "ready" || view.status === "download-required"
+    ? view.notes
+    : undefined
 }
 
 function viewDetail(view: UpdaterState) {
@@ -264,6 +289,8 @@ export type StagedRefresh =
       readonly step: "staging"
       readonly attempt: number
       readonly nextVersion: string
+      readonly nextNotes?: string
+      readonly nextUrl?: string
       readonly checkWaiters: readonly number[]
     }
 
@@ -320,14 +347,24 @@ export type UpdaterMachineState =
       readonly status: "downloading"
       readonly attempt: number
       readonly version: string
+      readonly percent?: number
+      readonly notes?: string
+      readonly url?: string
       readonly checkWaiters: readonly number[]
     })
   | (Meta & { readonly status: "up-to-date" })
-  | (Meta & { readonly status: "ready"; readonly version: string; readonly refresh?: StagedRefresh })
+  | (Meta & {
+      readonly status: "ready"
+      readonly version: string
+      readonly notes?: string
+      readonly url?: string
+      readonly refresh?: StagedRefresh
+    })
   | (Meta & {
       readonly status: "download-required"
       readonly version: string
       readonly url: string
+      readonly notes?: string
       readonly refresh?: ExternalRefresh
     })
   | (Meta & {
@@ -346,6 +383,7 @@ export type UpdaterMachineEvent =
   | { readonly type: "waiter.cancelled"; readonly waiter: number }
   | { readonly type: "check.succeeded"; readonly attempt: number; readonly target: UpdateTarget | undefined }
   | { readonly type: "check.failed"; readonly attempt: number; readonly message: string }
+  | { readonly type: "stage.progress"; readonly attempt: number; readonly percent: number }
   | { readonly type: "stage.succeeded"; readonly attempt: number }
   | { readonly type: "stage.failed"; readonly attempt: number; readonly message: string }
   | { readonly type: "restart.succeeded"; readonly attempt: number }
@@ -430,8 +468,43 @@ export function transitionUpdater(state: UpdaterMachineState, event: UpdaterMach
 export function toUpdaterState(state: UpdaterMachineState): UpdaterState {
   if (state.status === "disposed") return { ...state.last }
 
-  if (state.status === "downloading" || state.status === "ready" || state.status === "download-required")
-    return { status: state.status, version: state.version }
+  if (state.status === "downloading") {
+    const view: {
+      status: "downloading"
+      version: string
+      percent?: number
+      notes?: string
+      url?: string
+    } = { status: "downloading", version: state.version }
+    if (state.percent !== undefined) view.percent = state.percent
+    if (state.notes !== undefined) view.notes = state.notes
+    if (state.url !== undefined) view.url = state.url
+    return view
+  }
+
+  if (state.status === "ready") {
+    const view: {
+      status: "ready"
+      version: string
+      notes?: string
+      url?: string
+    } = { status: "ready", version: state.version }
+    if (state.notes !== undefined) view.notes = state.notes
+    if (state.url !== undefined) view.url = state.url
+    return view
+  }
+
+  if (state.status === "download-required") {
+    const view: {
+      status: "download-required"
+      version: string
+      notes?: string
+      url?: string
+    } = { status: "download-required", version: state.version }
+    if (state.notes !== undefined) view.notes = state.notes
+    if (state.url) view.url = state.url
+    return view
+  }
 
   if (state.status === "installing") return { status: "installing", version: state.plan.version }
 
@@ -597,9 +670,22 @@ function settled(state: Active, event: Settled): UpdaterMachineTransition {
   }
 
   if (state.status === "downloading") {
+    if (event.type === "stage.progress") {
+      const clamped = Math.max(0, Math.min(100, Math.floor(event.percent)))
+      if (state.percent === clamped) return unchanged(state)
+      return unchanged({ ...state, percent: clamped })
+    }
+
     if (event.type === "stage.succeeded")
       return withChecks(
-        { ...meta(state), cached: state.version, status: "ready", version: state.version },
+        {
+          ...meta(state),
+          cached: state.version,
+          status: "ready",
+          version: state.version,
+          notes: state.notes,
+          url: state.url,
+        },
         state.checkWaiters,
         [{ type: "persistence.set", version: state.version }],
       )
@@ -643,16 +729,31 @@ function refreshSettled(
       state: {
         ...state,
         issued: attempt,
-        refresh: { step: "staging", attempt, nextVersion: event.target.version, checkWaiters: refresh.checkWaiters },
+        refresh: {
+          step: "staging",
+          attempt,
+          nextVersion: event.target.version,
+          nextNotes: event.target.notes,
+          nextUrl: event.target.url,
+          checkWaiters: refresh.checkWaiters,
+        },
       },
       effects: stageEffects(state, attempt, event.target.version),
     }
   }
 
   if (refresh.step === "staging" && event.type === "stage.succeeded")
-    return withChecks({ ...ready, cached: refresh.nextVersion, version: refresh.nextVersion }, refresh.checkWaiters, [
-      { type: "persistence.set", version: refresh.nextVersion },
-    ])
+    return withChecks(
+      {
+        ...ready,
+        cached: refresh.nextVersion,
+        version: refresh.nextVersion,
+        notes: refresh.nextNotes,
+        url: refresh.nextUrl,
+      },
+      refresh.checkWaiters,
+      [{ type: "persistence.set", version: refresh.nextVersion }],
+    )
 
   if (event.type === "check.failed" || event.type === "stage.failed")
     return withChecks(ready, refresh.checkWaiters, [stagedRefreshFailed(state.version, event.message)])
@@ -764,14 +865,23 @@ function discovered(state: Active, target: UpdateTarget | undefined, checkWaiter
 
   if (target.mode === "external")
     return withChecks(
-      { ...meta(state), status: "download-required", version: target.version, url: target.url },
+      { ...meta(state), status: "download-required", version: target.version, url: target.url, notes: target.notes },
       checkWaiters,
       [{ type: "persistence.clear" }],
     )
   const attempt = state.issued + 1
 
   return {
-    state: { ...meta(state), issued: attempt, status: "downloading", attempt, version: target.version, checkWaiters },
+    state: {
+      ...meta(state),
+      issued: attempt,
+      status: "downloading",
+      attempt,
+      version: target.version,
+      notes: target.notes,
+      url: target.url,
+      checkWaiters,
+    },
     effects: stageEffects(state, attempt, target.version),
   } satisfies UpdaterMachineTransition
 }

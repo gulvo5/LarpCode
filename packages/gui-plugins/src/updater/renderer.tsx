@@ -74,6 +74,19 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
   // Settings rows are small; load them while idle so settings opens without a blank row.
   onCleanup(onIdle(() => void Section.preload()))
 
+  const preview = async () => {
+    const { openUpdatePreview } = await import("./whats-new")
+    if (ctx.signal.aborted) return
+
+    openUpdatePreview(ctx, {
+      state,
+      onInstall: () => act("install"),
+      onOpenUrl: (url) => {
+        globalThis.open(url, "_blank", "noopener,noreferrer")
+      },
+    })
+  }
+
   ctx.add(TitlebarItem, () => {
     const current = state()
     const downloading = current?.status === "downloading"
@@ -82,12 +95,22 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
     if (!downloading && !ready && !installing) return
 
+    const label = () => {
+      if (installing) return ctx.t("action.installing")
+      if (downloading) {
+        return typeof current.percent === "number"
+          ? ctx.t("status.downloadingPercent", { percent: current.percent })
+          : ctx.t("status.downloading")
+      }
+      return ctx.t("status.label")
+    }
+
     return {
       id: "update",
-      label: ctx.t("status.label"),
+      label: label(),
       title: ctx.t(updaterAction(current, windowState()).label),
       busy: downloading || installing,
-      run: () => act("install"),
+      run: installing ? undefined : () => void preview(),
     }
   })
 
@@ -118,6 +141,16 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
   })
 
   ctx.add(Command, (): Command => ({ id: "check", title: ctx.t("menu.check"), hidden: true, run: () => act("check") }))
+
+  ctx.add(
+    Command,
+    (): Command => ({
+      id: "whats-new",
+      title: ctx.t("command.whatsNew"),
+      hidden: !state()?.status || (state()?.status !== "downloading" && state()?.status !== "ready" && state()?.status !== "download-required"),
+      run: () => void preview(),
+    }),
+  )
 
   // Beta builds answer the app menu's Check for Updates in the focused window instead of a native dialog. The
   // listener follows main's updater across restarts.

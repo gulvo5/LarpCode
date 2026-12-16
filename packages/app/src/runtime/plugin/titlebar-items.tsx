@@ -66,7 +66,7 @@ function TitlebarItemButton(props: { item: TitlebarItem; vertical?: boolean }) {
         classList={{ "justify-start": props.vertical, "justify-end pe-1": !props.vertical }}
         title={props.item.title ?? props.item.label}
         onClick={() => props.item.run?.()}
-        disabled={!!props.item.busy}
+        disabled={!!props.item.busy && !props.item.run}
         aria-busy={!!props.item.busy}
         aria-label={props.item.title ?? props.item.label}
         aria-pressed={props.item.pressed}

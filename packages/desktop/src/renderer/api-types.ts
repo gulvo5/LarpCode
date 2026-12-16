@@ -61,6 +61,7 @@ export type ElectronAPI = {
     themeMode?: "dark" | "light"
     asciiWordmark?: string
   }): Promise<{ path: string }>
+  sendWebhook(input: { url: string; body: string }): Promise<{ ok: boolean; status?: number; error?: string }>
   getWindowFocused(): Promise<boolean>
   requestAttention(): Promise<void>
   requestMicrophone(): Promise<boolean>

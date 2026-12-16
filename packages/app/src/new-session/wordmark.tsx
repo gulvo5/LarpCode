@@ -1,7 +1,8 @@
 import { ConfiguredAsciiWordmark } from "@/settings/ascii-wordmark"
+import { SettingsContext } from "@/settings/model"
 import { Logo } from "@opencode/ui/logo"
 import { prefersReducedMotion } from "@opencode/ui/motion"
-import { type Accessor, createEffect, For, onCleanup, onMount, Show } from "solid-js"
+import { type Accessor, createEffect, For, onCleanup, onMount, Show, useContext } from "solid-js"
 import { PinSound } from "./pin-sound"
 import {
   LODGER_POP,
@@ -162,6 +163,19 @@ export function NewSessionWordmark(props: {
 }) {
   // Read once: the lodger stays mounted after handing over to the pin board, and can be dragged back into the hole.
   const lodger = selectWordmarkLodger(props.state())
+  const settings = useContext(SettingsContext)
+  const layoutStyle = () => {
+    const layout = settings?.appearance.asciiLayout()
+    if (!layout || layout.layer === "floating") return undefined
+    if (layout.x === 0 && layout.y === 0 && layout.scale === 1 && layout.opacity === 1 && layout.rotate === 0) {
+      return undefined
+    }
+    return {
+      opacity: String(layout.opacity),
+      transform: `translate(${layout.x}px, ${layout.y}px) scale(${layout.scale}) rotate(${layout.rotate}deg)`,
+      "transform-origin": "center center",
+    }
+  }
   let box!: HTMLDivElement
 
   return (
@@ -169,6 +183,7 @@ export function NewSessionWordmark(props: {
       data-component="new-session-wordmark"
       aria-hidden="true"
       class="pointer-events-none mx-auto w-full max-w-[720px] text-v2-background-bg-inverse"
+      style={layoutStyle()}
     >
       <div
         ref={(el) => {

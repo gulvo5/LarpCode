@@ -107,8 +107,59 @@
 }
 
 .checkpoint-file-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm, 4px);
+  border: 0.5px solid var(--v2-border-border-base);
+  background: var(--v2-background-bg-base);
   font-family: var(--font-family-mono, ui-monospace, monospace);
   font-size: 11px;
-  color: var(--v2-text-text-muted);
+  color: var(--v2-text-text-base);
   overflow-wrap: anywhere;
+}
+
+.checkpoint-file-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.checkpoint-file-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.checkpoint-file-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+}
+
+.checkpoint-stat-add {
+  color: var(--text-success-base, #22c55e);
+}
+
+.checkpoint-stat-del {
+  color: var(--text-error-base, #ef4444);
+}
+
+.checkpoint-diff-patch {
+  margin: 0;
+  max-height: 150px;
+  overflow: auto;
+  border-radius: var(--radius-sm, 4px);
+  border: 0.5px solid var(--v2-border-weak-base);
+  background: var(--v2-background-bg-stronger);
+  padding: 6px 8px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  white-space: pre;
+  color: var(--v2-text-text-muted);
 }

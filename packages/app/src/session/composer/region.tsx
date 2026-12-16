@@ -752,6 +752,10 @@ export function ActiveSessionComposerRegion(props: {
               session={props.session}
               modelName={props.model.composer.model.selection.current()?.name}
               checkpoints={props.checkpoints}
+              onInsertPrompt={(text) => {
+                props.model.composer.actions.addText(text)
+                props.model.composer.restoreFocus()
+              }}
             />
           </SessionComposerLane>
           <SessionQueuePanel queue={props.model.queue} hidden={props.model.region.state.blocked()} />

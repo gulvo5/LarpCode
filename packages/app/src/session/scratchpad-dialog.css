@@ -1,0 +1,53 @@
+.scratchpad-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 320px;
+}
+
+.scratchpad-notes-area {
+  width: 100%;
+  min-height: 112px;
+  resize: vertical;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-base);
+  background: var(--background-base);
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-base);
+}
+
+.scratchpad-notes-area:focus {
+  outline: none;
+  border-color: var(--border-interactive-base);
+}
+
+.scratchpad-pin-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-weak-base);
+  background: var(--background-stronger);
+}
+
+.scratchpad-pin-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  background: color-mix(in srgb, var(--surface-interactive-base) 14%, var(--background-base));
+  color: var(--text-base);
+}
+
+.scratchpad-pin-content {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-weak);
+  white-space: pre-wrap;
+  max-height: 96px;
+  overflow: hidden;
+}

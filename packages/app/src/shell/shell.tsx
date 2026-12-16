@@ -200,6 +200,21 @@ export default function Layout(props: ParentProps) {
         fallback?.focus()
       },
     },
+    {
+      id: "ascii.editor",
+      title: language.t("command.asciiEditor"),
+      category: language.t("command.category.view"),
+      onSelect: async () => {
+        const { DialogAsciiEditor } = await import("@/settings/appearance/ascii-editor-dialog")
+        void dialog.show(() => <DialogAsciiEditor initialTab="layout" />)
+      },
+    },
+    {
+      id: "analytics.open",
+      title: language.t("command.analytics"),
+      category: language.t("command.category.view"),
+      onSelect: () => settings.open("analytics"),
+    },
   ])
   // Every surface has a palette: routes with their own register under the same key, and the newest wins.
   command.register("palette", () => [

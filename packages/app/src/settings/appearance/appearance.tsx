@@ -1,13 +1,17 @@
 import { Component, Show, createMemo, createSignal } from "solid-js"
 import { AsciiWordmark, type AsciiWordmarkPieceId } from "@opencode/ui/ascii-wordmark"
+import { Button } from "@opencode/ui/button"
+import { useDialog } from "@opencode/ui/context/dialog"
 import { Select } from "@opencode/ui/select"
 import { TextInput } from "@opencode/ui/text-input"
 import { useLanguage } from "@/runtime/i18n/language"
 import { ExternalLink } from "@/runtime/platform/external-link"
+import { useSettings } from "@/settings/model"
 import { SettingsList } from "@/settings/list"
 import { SettingsRow } from "@/settings/row"
 import { createAppearanceSettingsController, type AppearanceSettingsController } from "@/settings/general/controllers"
 import { CustomAppearanceSection } from "@/settings/appearance/custom-section"
+import { DialogAsciiEditor } from "@/settings/appearance/ascii-editor-dialog"
 import "@/settings/settings.css"
 
 const schemeOptions: ("system" | "light" | "dark")[] = ["system", "light", "dark"]
@@ -92,8 +96,12 @@ const FontSetting: Component<{
 
 export const SettingsAppearance: Component = () => {
   const language = useLanguage()
+  const dialog = useDialog()
+  const settings = useSettings()
   const appearance = createAppearanceSettingsController()
   const [preview, setPreview] = createSignal<AsciiWordmarkPieceId>()
+  const activeCustom = () => settings.appearance.activeCustomAscii()
+  const asciiLayout = () => settings.appearance.asciiLayout()
 
   const asciiWordmarkOptions = createMemo(() =>
     appearance.asciiWordmark.options.map((id) => ({
@@ -223,10 +231,38 @@ export const SettingsAppearance: Component = () => {
               <div class="settings-ascii-preview">
                 <AsciiWordmark
                   piece={preview() ?? appearance.asciiWordmark.current()}
+                  custom={preview() ? undefined : activeCustom()}
+                  style={{
+                    opacity: String(asciiLayout().opacity),
+                    transform: `translate(${asciiLayout().x * 0.25}px, ${asciiLayout().y * 0.25}px) scale(${Math.min(1.3, asciiLayout().scale)}) rotate(${asciiLayout().rotate}deg)`,
+                  }}
                   class="settings-ascii-preview-art"
                 />
               </div>
             </div>
+
+            <SettingsRow
+              title={language.t("settings.appearance.asciiEditor.rowTitle")}
+              description={language.t("settings.appearance.asciiEditor.rowDescription")}
+            >
+              <div class="flex flex-wrap items-center justify-end gap-1.5" data-action="settings-ascii-editor">
+                <Button
+                  size="small"
+                  variant="neutral"
+                  onClick={() => dialog.show(() => <DialogAsciiEditor initialTab="layout" />)}
+                >
+                  {language.t("settings.appearance.asciiEditor.openPosition")}
+                </Button>
+                <Button
+                  size="small"
+                  variant="outline"
+                  data-action="settings-ascii-custom"
+                  onClick={() => dialog.show(() => <DialogAsciiEditor initialTab="custom" />)}
+                >
+                  {language.t("settings.appearance.asciiEditor.openCustom")}
+                </Button>
+              </div>
+            </SettingsRow>
           </SettingsList>
         </div>
 

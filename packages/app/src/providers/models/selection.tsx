@@ -306,7 +306,7 @@ function copyChoice(choice: ModelChoice): ModelChoice {
   return { providerID: choice.providerID, modelID: choice.modelID, variant: { ...choice.variant } }
 }
 
-export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
+export const { context: LocalContext, use: useLocal, provider: LocalProvider } = createSimpleContext({
   name: "Local",
   init: () => {
     const params = useParams()

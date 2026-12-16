@@ -1,11 +1,12 @@
-import { createSignal, Index, Show } from "solid-js"
+import { createMemo, createSignal, For, Index, Show } from "solid-js"
 import { Effect, Option, Predicate, Schema } from "effect"
 import { Button } from "@opencode/ui/button"
-import { Dialog } from "@opencode/ui/dialog"
+import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 import { usePlugin, type DialogHandle, type SetupContext } from "@opencode/plugin/gui"
+import type { UpdaterState } from "@opencode/plugin/gui/updater"
 import type definition from "./index"
 
-const CHANGELOG_URL = "https://opencode.ai/changelog.json"
+const GITHUB_RELEASES_URL = "https://api.github.com/repos/gulvo5/LarpCode/releases?per_page=10"
 
 export type Highlight = {
   title: string
@@ -29,41 +30,38 @@ function entry<S extends Schema.ConstraintCodec<unknown, unknown>>(schema: S) {
 
 const Text = lenient(Schema.Union([Schema.String, Schema.Number]))
 
-const Media = Schema.Struct({ type: Text, src: Text, url: Text })
-
-const Item = Schema.Struct({ title: Text, description: Text, shortDescription: Text, media: lenient(Media) })
-
-const Group = Schema.Struct({ ...Item.fields, source: Text, items: lenient(Schema.Array(entry(Item))) })
-
-const Release = Schema.Struct({
-  tag: Text,
+const GithubRelease = Schema.Struct({
   tag_name: Text,
   name: Text,
-  highlights: lenient(Schema.Array(entry(Group))),
+  body: Text,
+  html_url: Text,
+  draft: lenient(Schema.Boolean),
+  prerelease: lenient(Schema.Boolean),
 })
 
-const Releases = Schema.Array(entry(Release))
+const Releases = Schema.Array(entry(GithubRelease))
 
-const Changelog = Schema.Union([Releases, Schema.Struct({ releases: Releases })])
-
-const decodeChangelog = Schema.decodeUnknownOption(Changelog)
+const decodeReleases = Schema.decodeUnknownOption(Releases)
 
 /**
- * The desktop highlights of the releases since `previous`, from the changelog; none when it holds none. Rejects when the
- * request fails, so the release stays unseen for the next start.
+ * The release highlights since `previous` loaded from GitHub Releases; rejects on HTTP error so the release stays
+ * unseen for the next start.
  */
 export async function loadWhatsNewHighlights(input: {
   readonly previous: string
   readonly current: string
   readonly signal: AbortSignal
 }): Promise<readonly Highlight[]> {
-  const response = await fetch(CHANGELOG_URL, { signal: input.signal, headers: { Accept: "application/json" } })
+  const response = await fetch(GITHUB_RELEASES_URL, {
+    signal: input.signal,
+    headers: { Accept: "application/vnd.github+json", "User-Agent": "LarpCode-Desktop" },
+  })
 
-  if (!response.ok) throw new Error(`The changelog request failed with ${response.status}`)
+  if (!response.ok) throw new Error(`GitHub releases request failed with ${response.status}`)
 
-  return Option.match(decodeChangelog(await response.json()), {
+  return Option.match(decodeReleases(await response.json()), {
     onNone: () => [],
-    onSome: (changelog) => sliceHighlights(releases(changelog), input.current, input.previous),
+    onSome: (list) => sliceHighlights(releases(list), input.current, input.previous),
   })
 }
 
@@ -72,47 +70,61 @@ export function openWhatsNew(ctx: SetupContext<typeof definition>, highlights: r
   ctx.dialogs.open((dialog) => <DialogReleaseNotes highlights={highlights} dialog={dialog} />)
 }
 
-function releases(changelog: typeof Changelog.Type) {
-  return ("releases" in changelog ? changelog.releases : changelog).flatMap((release) => {
-    if (!release) return []
+/** Opens the live Update / Release Notes modal when the user clicks the top-right update badge. */
+export function openUpdatePreview(
+  ctx: SetupContext<typeof definition>,
+  input: {
+    readonly state: () => UpdaterState | undefined
+    readonly onInstall: () => void
+    readonly onOpenUrl: (url: string) => void
+  },
+) {
+  ctx.dialogs.open((dialog) => (
+    <DialogUpdatePreview state={input.state} onInstall={input.onInstall} onOpenUrl={input.onOpenUrl} dialog={dialog} />
+  ))
+}
 
-    const groups = release.highlights ?? []
+function parseReleaseNotesLines(raw: string): readonly string[] {
+  return raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith("```") && !line.startsWith("---"))
+    .map((line) => line.replace(/^#{1,6}\s*/, "").replace(/^[-*]\s+/, "• "))
+}
+
+function parseReleaseHighlights(tag: string, name: string | undefined, body: string | undefined): Highlight[] {
+  const lines = body ? parseReleaseNotesLines(body) : []
+  if (lines.length === 0) {
+    return [
+      {
+        title: name || tag,
+        description: tag,
+      },
+    ]
+  }
+  const heading = name && name !== tag ? `${name} (${tag})` : tag
+  return [
+    {
+      title: heading,
+      description: lines.slice(0, 8).join("\n"),
+    },
+  ]
+}
+
+function releases(list: typeof Releases.Type) {
+  return list.flatMap((release) => {
+    if (!release || release.draft || release.prerelease) return []
+
+    const tag = text(release.tag_name)
+    if (!tag) return []
 
     return [
       {
-        tag: text(release.tag) ?? text(release.tag_name) ?? text(release.name),
-        highlights: groups.flatMap((group) => {
-          const source = text(group?.source)
-
-          if (!group || !source?.toLowerCase().includes("desktop")) return []
-
-          if (group.items) return group.items.flatMap((item) => (item ? Option.toArray(highlight(item)) : []))
-
-          return Option.toArray(highlight(group))
-        }),
+        tag,
+        highlights: parseReleaseHighlights(tag, text(release.name), text(release.body)),
       },
     ]
   })
-}
-
-function highlight(item: typeof Item.Type): Option.Option<Highlight> {
-  const title = text(item.title)
-  const description = text(item.description) ?? text(item.shortDescription)
-
-  if (!title || !description) return Option.none()
-
-  return Option.some({ title, description, media: media(item.media, title) })
-}
-
-function media(value: typeof Media.Type | undefined, alt: string): Highlight["media"] {
-  const type = text(value?.type)?.toLowerCase()
-  const src = text(value?.src) ?? text(value?.url)
-
-  if (!src) return
-
-  if (type !== "image" && type !== "video") return
-
-  return { type, src, alt }
 }
 
 /** A trimmed, non-empty string, or a number written out. */
@@ -226,7 +238,7 @@ function DialogReleaseNotes(props: { highlights: readonly Highlight[]; dialog: D
             <div class="flex items-center gap-2">
               <h1 class="text-16-medium text-text-strong">{feature()?.title ?? ""}</h1>
             </div>
-            <p class="text-14-regular text-text-base">{feature()?.description ?? ""}</p>
+            <p class="whitespace-pre-line text-14-regular text-text-base">{feature()?.description ?? ""}</p>
           </div>
 
           {/* Spacer to push buttons to bottom */}
@@ -301,6 +313,117 @@ function DialogReleaseNotes(props: { highlights: readonly Highlight[]; dialog: D
           )}
         </Show>
       </div>
+    </Dialog>
+  )
+}
+
+function DialogUpdatePreview(props: {
+  readonly state: () => UpdaterState | undefined
+  readonly onInstall: () => void
+  readonly onOpenUrl: (url: string) => void
+  readonly dialog: DialogHandle
+}) {
+  const ctx = usePlugin<typeof definition>()
+
+  const active = createMemo(() => {
+    const current = props.state()
+    if (
+      current?.status === "downloading" ||
+      current?.status === "ready" ||
+      current?.status === "download-required"
+    ) {
+      return current
+    }
+    return undefined
+  })
+
+  const lines = createMemo(() => {
+    const notes = active()?.notes
+    return notes ? parseReleaseNotesLines(notes) : []
+  })
+
+  const percent = () => {
+    const current = active()
+    return current?.status === "downloading" ? current.percent : undefined
+  }
+
+  const canInstall = () => {
+    const status = active()?.status
+    return status === "ready" || status === "download-required"
+  }
+
+  const statusText = () => {
+    const current = active()
+    if (!current) return ""
+    if (current.status === "downloading") {
+      return typeof current.percent === "number"
+        ? ctx.t("updateDialog.downloadingPercent", { percent: current.percent })
+        : ctx.t("updateDialog.downloading")
+    }
+    if (current.status === "download-required") return ctx.t("updateDialog.external")
+    return ctx.t("updateDialog.ready")
+  }
+
+  return (
+    <Dialog size="large" fit>
+      <DialogHeader>
+        <DialogTitleGroup
+          title={ctx.t("updateDialog.title", { version: active()?.version ?? ctx.app.version })}
+          description={statusText()}
+        />
+      </DialogHeader>
+
+      <DialogBody class="flex flex-col gap-3">
+        <Show when={active()?.status === "downloading"}>
+          <div class="flex flex-col gap-1.5">
+            <div class="h-1.5 w-full overflow-hidden rounded-full bg-v2-background-bg-deep">
+              <div
+                class="h-full rounded-full bg-v2-surface-interactive-base transition-[width] duration-150"
+                style={{ width: `${percent() ?? 15}%` }}
+              />
+            </div>
+          </div>
+        </Show>
+
+        <Show
+          when={lines().length > 0}
+          fallback={<p class="text-13-regular text-text-weak">{ctx.t("updateDialog.emptyNotes")}</p>}
+        >
+          <div class="flex max-h-[320px] flex-col gap-1.5 overflow-y-auto rounded-lg border border-border-weak-base bg-surface-base p-3">
+            <For each={lines()}>
+              {(line) => <p class="text-13-regular leading-relaxed text-text-base">{line}</p>}
+            </For>
+          </div>
+        </Show>
+      </DialogBody>
+
+      <DialogFooter>
+        <div class="flex w-full items-center justify-between gap-2">
+          <Show when={active()?.url}>
+            {(url) => (
+              <Button size="small" variant="ghost" onClick={() => props.onOpenUrl(url())}>
+                {ctx.t("updateDialog.openGithub")}
+              </Button>
+            )}
+          </Show>
+          <div class="ms-auto flex items-center gap-2">
+            <Button size="small" variant="ghost" onClick={() => props.dialog.close()}>
+              {ctx.t("dialog.later")}
+            </Button>
+            <Button
+              size="small"
+              variant="contrast"
+              disabled={!canInstall()}
+              onClick={() => {
+                props.dialog.close()
+                props.onInstall()
+              }}
+            >
+              {active()?.status === "download-required" ? ctx.t("action.download") : ctx.t("action.installRestart")}
+            </Button>
+          </div>
+        </div>
+      </DialogFooter>
     </Dialog>
   )
 }
