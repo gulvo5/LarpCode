@@ -31,7 +31,7 @@ const setup: Plugin.MainSetup = async (ctx) => {
 
   // electron-updater loads only in packaged builds with a feed, after the first window is up.
   const platform = enabled
-    ? await import("./platform").then((module) => runPromise(module.make(build.channel)))
+    ? await import("./platform").then((module) => runPromise(module.make(build.channel, build.version)))
     : undefined
 
   if (ctx.signal.aborted) return

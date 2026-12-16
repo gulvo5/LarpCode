@@ -27,7 +27,7 @@ export function buildSessionCheckpoints(
       result.push({
         id: message.id,
         time: message.time.created,
-        prompt: message.text.trim(),
+        prompt: (message.text ?? "").trim(),
         files: new Set<string>(),
         cost: 0,
         reverted: Boolean(revertBoundaryID && message.id >= revertBoundaryID),

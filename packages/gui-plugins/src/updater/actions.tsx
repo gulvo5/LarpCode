@@ -1,8 +1,6 @@
-import { Button } from "@opencode/ui/button"
-import { Dialog, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 import { Icon } from "@opencode/ui/icon"
 import { showToast, toaster } from "@opencode/ui/toast"
-import type { DialogHandle, IpcClient, SetupContext } from "@opencode/plugin/gui"
+import type { IpcClient, SetupContext } from "@opencode/plugin/gui"
 import type { Updater } from "@opencode/plugin/gui/updater"
 import type definition from "./index"
 
@@ -15,18 +13,7 @@ type Context = SetupContext<typeof definition>
  * confirms the installer download first, and resolves once the dialog shows.
  */
 export function install(ctx: Context, client: Client) {
-  const download = () => client.install().catch((cause: unknown) => requestFailed(ctx, cause))
-
-  const state = client.state()
-
-  if (state?.status !== "download-required") return download()
-
-  ctx.dialogs.open(
-    (dialog) => <DialogStableDownload ctx={ctx} dialog={dialog} version={state.version} download={download} />,
-    { replace: true },
-  )
-
-  return Promise.resolve()
+  return client.install().catch((cause: unknown) => requestFailed(ctx, cause))
 }
 
 export async function check(ctx: Context, client: Client) {
@@ -74,37 +61,4 @@ function requestFailed(ctx: Context, cause: unknown) {
     title: ctx.t("common.requestFailed"),
     description: cause instanceof Error && cause.message ? cause.message : undefined,
   })
-}
-
-function DialogStableDownload(props: {
-  ctx: Context
-  dialog: DialogHandle
-  version: string
-  download: () => Promise<void>
-}) {
-  const ctx = props.ctx
-
-  const download = () => {
-    props.dialog.close()
-    void props.download()
-  }
-
-  return (
-    <Dialog fit>
-      <DialogHeader>
-        <DialogTitleGroup
-          title={ctx.t("migration.title")}
-          description={ctx.t("migration.description", { version: props.version })}
-        />
-      </DialogHeader>
-      <DialogFooter>
-        <Button type="button" variant="neutral" onClick={() => props.dialog.close()}>
-          {ctx.t("common.cancel")}
-        </Button>
-        <Button type="button" variant="contrast" autofocus onClick={download}>
-          {ctx.t("action.download")}
-        </Button>
-      </DialogFooter>
-    </Dialog>
-  )
 }

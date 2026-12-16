@@ -76,16 +76,17 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
 
   ctx.add(TitlebarItem, () => {
     const current = state()
+    const downloading = current?.status === "downloading"
     const installing = current?.status === "installing"
     const ready = current?.status === "ready" || current?.status === "download-required"
 
-    if (!ready && !installing) return
+    if (!downloading && !ready && !installing) return
 
     return {
       id: "update",
       label: ctx.t("status.label"),
       title: ctx.t(updaterAction(current, windowState()).label),
-      busy: installing,
+      busy: downloading || installing,
       run: () => act("install"),
     }
   })

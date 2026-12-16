@@ -66,13 +66,17 @@ export function classifySessionActivity(input: ActivitySignalInput): SessionActi
 
 function inspectServerSession(ctx: ServerCtx, sessionId: string): SessionActivityClassification {
   const status = ctx.data.session.status(sessionId)
-  const pending = ctx.data.session.pending.list(sessionId)
+  const pending = ctx.data.session.pending.list(sessionId) ?? []
   const running = status === "running" || pending.some((item) => item.type !== "synthetic")
-  const waiting = ctx.data.session.permission.list(sessionId).length > 0 || ctx.data.session.form.list(sessionId).length > 0
+  const permissions = ctx.data.session.permission.list(sessionId) ?? []
+  const forms = ctx.data.session.form.list(sessionId) ?? []
+  const waiting = permissions.length > 0 || forms.length > 0
   const info = ctx.data.session.get(sessionId)
-  const messages = ctx.data.session.message.list(sessionId)
+  const messages = ctx.data.session.message.list(sessionId) ?? []
   const latestAssistant = messages.findLast((msg): msg is SessionMessageAssistant => msg.type === "assistant")
-  const lastPart = latestAssistant?.content.at(-1)
+  const lastPart = latestAssistant?.content?.at(-1)
+  const toolRunning =
+    lastPart?.type === "tool" ? lastPart.state?.status === "streaming" || lastPart.state?.status === "running" : false
 
   return classifySessionActivity({
     running,
@@ -80,8 +84,7 @@ function inspectServerSession(ctx: ServerCtx, sessionId: string): SessionActivit
     waiting,
     lastPartType: lastPart?.type,
     toolName: lastPart?.type === "tool" ? lastPart.name : undefined,
-    toolRunning:
-      lastPart?.type === "tool" ? lastPart.state.status === "streaming" || lastPart.state.status === "running" : false,
+    toolRunning,
   })
 }
 
@@ -92,7 +95,7 @@ export function useGlobalActivity() {
 
   return createMemo<SessionActivityClassification>(() => {
     const route = currentRoute(location.pathname, location.search)
-    if (route.type === "session") {
+    if (route?.type === "session") {
       const ctx = global.serverCtx(route.server)
       if (ctx) {
         const direct = inspectServerSession(ctx, route.sessionId)
@@ -100,7 +103,7 @@ export function useGlobalActivity() {
       }
     }
 
-    for (const tab of tabs.store) {
+    for (const tab of tabs.store ?? []) {
       if (tab.type !== "session") continue
       const ctx = global.serverCtx(tab.server)
       if (!ctx) continue

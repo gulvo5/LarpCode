@@ -1041,7 +1041,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                                   </div>
                                   <div data-slot="vertical-tabs-footer" class="mt-2 flex w-full shrink-0 flex-col">
                                     <TitlebarActivityHud compact />
-                                    <Show when={titlebarItems.ids().length > 0}>
+                                    <Show when={!windows() && titlebarItems.ids().length > 0}>
                                       <TitlebarItems items={titlebarItems} vertical />
                                     </Show>
                                   </div>
@@ -1054,9 +1054,11 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                       <Show when={!mobile()}>
                         <div class="flex-1" />
                       </Show>
-                      <Show when={!props.verticalTabs}>
+                      <Show when={!props.verticalTabs || windows()}>
                         <div class="relative z-20 flex shrink-0 items-center justify-end gap-0 overflow-visible">
-                          <TitlebarActivityHud />
+                          <Show when={!props.verticalTabs}>
+                            <TitlebarActivityHud />
+                          </Show>
                           <TitlebarItems items={titlebarItems} />
                         </div>
                       </Show>

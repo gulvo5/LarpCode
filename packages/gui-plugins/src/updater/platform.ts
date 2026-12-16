@@ -1,11 +1,238 @@
-import { Effect } from "effect"
-import type { Platform } from "./machine"
+import { mkdir, open, readdir, rename, stat, unlink } from "node:fs/promises"
+import path from "node:path"
+import { app, shell } from "electron"
+import { Effect, Option, Schema } from "effect"
+import type { Platform, UpdateTarget } from "./machine"
 
-/** Auto-updater phone-home is stripped in Ivy; always reports up-to-date without network calls. */
-export const make = Effect.fn("Updater.platform")(function* (_channel: string) {
+const LATEST_RELEASE_URL = "https://api.github.com/repos/gulvo5/LarpCode/releases/latest"
+
+const CHECK_TIMEOUT_MS = 15_000
+
+const githubAssetSchema = Schema.Struct({
+  name: Schema.String,
+  browser_download_url: Schema.String,
+  size: Schema.Number,
+})
+
+const githubReleaseSchema = Schema.Struct({
+  tag_name: Schema.String,
+  html_url: Schema.String,
+  draft: Schema.optional(Schema.Boolean),
+  prerelease: Schema.optional(Schema.Boolean),
+  assets: Schema.Array(githubAssetSchema),
+})
+
+const decodeGithubRelease = Schema.decodeUnknownOption(Schema.fromJsonString(githubReleaseSchema))
+
+type GithubAsset = typeof githubAssetSchema.Type
+
+type PendingGithubRelease = {
+  readonly version: string
+  readonly htmlUrl: string
+  readonly assetName?: string
+  readonly downloadUrl?: string
+  readonly size?: number
+}
+
+function parseSemverParts(raw: string): readonly number[] {
+  const cleaned = raw.trim().replace(/^v/i, "").split("-")[0] ?? ""
+  if (!cleaned) return []
+
+  return cleaned.split(".").map((part) => {
+    const parsed = Number.parseInt(part, 10)
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0
+  })
+}
+
+export function isNewerReleaseVersion(latestRaw: string, currentRaw: string): boolean {
+  const latest = parseSemverParts(latestRaw)
+  const current = parseSemverParts(currentRaw)
+  if (latest.length === 0 || current.length === 0) return false
+
+  const count = Math.max(latest.length, current.length)
+  for (let i = 0; i < count; i++) {
+    const a = latest[i] ?? 0
+    const b = current[i] ?? 0
+    if (a > b) return true
+    if (a < b) return false
+  }
+
+  return false
+}
+
+function selectInstallerAsset(assets: readonly GithubAsset[]): GithubAsset | undefined {
+  if (process.platform !== "win32") return undefined
+
+  const installers = assets.filter((asset) => asset.name.toLowerCase().endsWith(".exe"))
+  if (installers.length === 0) return undefined
+
+  const archToken = process.arch === "arm64" ? "arm64" : "x64"
+  return installers.find((asset) => asset.name.toLowerCase().includes(archToken)) ?? installers[0]
+}
+
+async function fetchLatestRelease() {
+  const response = await fetch(LATEST_RELEASE_URL, {
+    headers: {
+      Accept: "application/vnd.github+json",
+      "User-Agent": "LarpCode-Desktop",
+    },
+    signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
+  })
+
+  if (!response.ok) throw new Error(`GitHub Releases check failed (${response.status})`)
+  const text = await response.text()
+  const decoded = decodeGithubRelease(text)
+
+  if (Option.isNone(decoded)) throw new Error("Invalid GitHub Releases payload")
+  return decoded.value
+}
+
+async function downloadInstaller(url: string, destPath: string, expectedSize?: number) {
+  await mkdir(path.dirname(destPath), { recursive: true })
+
+  const existing = await stat(destPath).catch(() => undefined)
+  if (existing?.isFile() && expectedSize !== undefined && existing.size === expectedSize) {
+    return destPath
+  }
+
+  const response = await fetch(url, {
+    headers: { "User-Agent": "LarpCode-Desktop" },
+  })
+  if (!response.ok || !response.body) {
+    throw new Error(`Failed to download update installer (${response.status})`)
+  }
+
+  const partPath = `${destPath}.part`
+  const handle = await open(partPath, "w")
+  const reader = response.body.getReader()
+  let completed = false
+
+  try {
+    while (true) {
+      const next = await reader.read()
+      if (next.done) break
+      await handle.write(next.value)
+    }
+    completed = true
+  } finally {
+    await handle.close()
+    if (!completed) await unlink(partPath).catch(() => undefined)
+  }
+
+  await rename(partPath, destPath)
+  return destPath
+}
+
+async function findCachedInstaller(updatesDir: string): Promise<string | undefined> {
+  const entries = await readdir(updatesDir).catch(() => [])
+  const exes = entries.filter((name) => name.toLowerCase().endsWith(".exe")).sort()
+  const latest = exes.at(-1)
+  return latest ? path.join(updatesDir, latest) : undefined
+}
+
+function releaseVersionTag(tagName: string): string {
+  return tagName.trim().replace(/^v/i, "")
+}
+
+export const make = Effect.fn("Updater.platform")(function* (_channel: string, currentVersion?: string) {
+  const activeVersion = currentVersion ?? app.getVersion()
+  const updatesDir = path.join(app.getPath("temp"), "LarpCode-Updates")
+  let pending: PendingGithubRelease | undefined
+  let stagedPath: string | undefined
+
+  const checkForUpdate = Effect.tryPromise({
+    try: async (): Promise<UpdateTarget | undefined> => {
+      const release = await fetchLatestRelease()
+      if (release.draft || release.prerelease) return undefined
+
+      const latestVersion = releaseVersionTag(release.tag_name)
+      if (!isNewerReleaseVersion(latestVersion, activeVersion)) return undefined
+
+      const asset = selectInstallerAsset(release.assets)
+      if (!asset) {
+        pending = { version: latestVersion, htmlUrl: release.html_url }
+        return { mode: "external", version: latestVersion, url: release.html_url }
+      }
+
+      pending = {
+        version: latestVersion,
+        htmlUrl: release.html_url,
+        assetName: asset.name,
+        downloadUrl: asset.browser_download_url,
+        size: asset.size,
+      }
+
+      return { mode: "restart", version: latestVersion }
+    },
+    catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+  })
+
+  const stageUpdate = (_options: { readonly differential: boolean }) =>
+    Effect.tryPromise({
+      try: async () => {
+        if (!pending?.downloadUrl || !pending.assetName) {
+          throw new Error("No downloadable Windows installer found in latest release")
+        }
+
+        stagedPath = await downloadInstaller(
+          pending.downloadUrl,
+          path.join(updatesDir, pending.assetName),
+          pending.size,
+        )
+      },
+      catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+    })
+
+  const installAndRestart = Effect.tryPromise({
+    try: async () => {
+      let installerPath = stagedPath
+
+      if (!installerPath && pending?.assetName) {
+        const candidate = path.join(updatesDir, pending.assetName)
+        const info = await stat(candidate).catch(() => undefined)
+        if (info?.isFile() && (pending.size === undefined || info.size === pending.size)) {
+          installerPath = candidate
+        }
+      }
+
+      if (!installerPath && pending?.downloadUrl && pending.assetName) {
+        installerPath = await downloadInstaller(
+          pending.downloadUrl,
+          path.join(updatesDir, pending.assetName),
+          pending.size,
+        )
+      }
+
+      if (!installerPath) {
+        installerPath = await findCachedInstaller(updatesDir)
+      }
+
+      if (!installerPath) {
+        if (pending?.htmlUrl) {
+          await shell.openExternal(pending.htmlUrl)
+          return
+        }
+        throw new Error("Update installer file is missing")
+      }
+
+      const openError = await shell.openPath(installerPath)
+      if (openError) throw new Error(openError)
+
+      setTimeout(() => app.quit(), 150)
+    },
+    catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+  })
+
+  const externalInstall = (url: string) =>
+    Effect.tryPromise({
+      try: () => shell.openExternal(url),
+      catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+    })
+
   return {
-    checkForUpdate: Effect.succeed(undefined),
-    stageUpdate: Effect.void,
-    installAndRestart: Effect.void,
+    checkForUpdate,
+    stageUpdate,
+    installAndRestart,
+    externalInstall,
   } satisfies Platform
 })
