@@ -1,4 +1,7 @@
 .session-hud-bar {
+  position: relative;
+  z-index: 2;
+  pointer-events: auto;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -7,6 +10,7 @@
 }
 
 .session-hud-chip {
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   height: 20px;

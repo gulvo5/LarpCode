@@ -1,5 +1,5 @@
 import { produce, reconcile, unwrap } from "solid-js/store"
-import { createEffect, createMemo } from "solid-js"
+import { createEffect, createMemo, createSignal } from "solid-js"
 import { createMediaQuery } from "@solid-primitives/media"
 import { Effect, Option, Predicate, Schema, SchemaGetter } from "effect"
 import { createSimpleContext } from "@opencode/ui/context"
@@ -33,10 +33,57 @@ import {
   BUILTIN_WORKFLOW_PROFILES,
   type WorkflowProfile,
 } from "@/settings/workflow-profiles"
+import {
+  buildCrossSessionMemorySystem,
+  DEFAULT_MEMORY_SETTINGS,
+  extractMemoryCandidates,
+  MEMORY_MAX_INJECT_CHARS,
+  MEMORY_MAX_ITEM_CHARS,
+  MEMORY_MAX_ITEMS,
+  MEMORY_MIN_INJECT_CHARS,
+  memoryMatchesProject,
+  normalizeMemoryKey,
+  normalizeProjectPath,
+  type MemoryCategory,
+  type MemoryItem,
+  type MemoryScope,
+  type MemorySource,
+} from "@/settings/memory"
 
 let activeRulesSystemText: string | undefined
 export function getActiveRulesSystem(): string | undefined {
   return activeRulesSystemText
+}
+
+type MemorySystemResult = { readonly text: string | undefined; readonly usedIds: readonly string[] }
+
+let activeMemoryBridge:
+  | {
+      system: (options: { projectKey?: string; projectDirectory?: string; query?: string }) => MemorySystemResult
+      capture: (options: { text: string; projectDirectory?: string; modelName?: string; sessionId?: string }) => MemoryItem[]
+      recordHits: (ids: readonly string[]) => void
+    }
+  | undefined
+
+export function getActiveMemorySystem(options: {
+  projectKey?: string
+  projectDirectory?: string
+  query?: string
+}): MemorySystemResult {
+  return activeMemoryBridge?.system(options) ?? { text: undefined, usedIds: [] }
+}
+
+export function captureActivePromptMemories(options: {
+  text: string
+  projectDirectory?: string
+  modelName?: string
+  sessionId?: string
+}): MemoryItem[] {
+  return activeMemoryBridge?.capture(options) ?? []
+}
+
+export function recordActiveMemoryHits(ids: readonly string[]): void {
+  activeMemoryBridge?.recordHits(ids)
 }
 
 export type Settings = typeof settingsSchema.Type
@@ -474,6 +521,31 @@ const workflowProfilesSchema = Persistence.struct({
   custom: Schema.Array(workflowProfileSchema),
 })
 
+const memoryItemSchema = Persistence.struct({
+  id: Schema.String,
+  content: Schema.String,
+  category: Schema.Literals(["preference", "fact", "rule", "decision"]),
+  scope: Schema.Literals(["global", "project"]),
+  projectKey: Persistence.optional(Schema.String),
+  projectDirectory: Persistence.optional(Schema.String),
+  projectName: Persistence.optional(Schema.String),
+  enabled: Schema.Boolean,
+  pinned: Persistence.optional(Schema.Boolean),
+  source: Schema.Literals(["auto", "manual", "assistant", "digest"]),
+  sourceModel: Persistence.optional(Schema.String),
+  sourceSessionId: Persistence.optional(Schema.String),
+  hits: Schema.Number,
+  createdAt: Schema.Number,
+  updatedAt: Schema.Number,
+})
+
+const memorySettingsSchema = Persistence.struct({
+  enabled: Schema.Boolean,
+  autoCapture: Schema.Boolean,
+  maxInjectedChars: Schema.Number,
+  items: Schema.Array(memoryItemSchema),
+})
+
 export const settingsSchema = Persistence.struct({
   general: generalSchema,
   // Owned by the details plugin, which copies it out once; kept so settings rewrites cannot drop it first.
@@ -491,6 +563,7 @@ export const settingsSchema = Persistence.struct({
   webhooks: Persistence.optional(webhooksSchema),
   scratchpad: Persistence.optional(Persistence.record(projectScratchpadSchema)),
   workflowProfiles: Persistence.optional(workflowProfilesSchema),
+  memory: Persistence.optional(memorySettingsSchema),
 })
 
 function storedTimelineCategory(category: TimelineCategory) {
@@ -705,6 +778,177 @@ export const {
     createEffect(() => {
       activeRulesSystemText = rulesEnabled() ? rulesSystem(activeRules(store.rules?.content)) : undefined
     })
+
+    const memoryEnabled = withFallback(() => store.memory?.enabled, DEFAULT_MEMORY_SETTINGS.enabled)
+    const memoryAutoCapture = withFallback(() => store.memory?.autoCapture, DEFAULT_MEMORY_SETTINGS.autoCapture)
+    const memoryMaxInjectedChars = withFallback(
+      () => store.memory?.maxInjectedChars,
+      DEFAULT_MEMORY_SETTINGS.maxInjectedChars,
+    )
+    const memoryItems = (): readonly MemoryItem[] => store.memory?.items ?? DEFAULT_MEMORY_SETTINGS.items
+
+    const [lastCapture, setLastCapture] = createSignal<
+      { readonly at: number; readonly content: string; readonly count: number } | undefined
+    >(undefined)
+
+    const currentMemoryState = () => ({
+      enabled: memoryEnabled(),
+      autoCapture: memoryAutoCapture(),
+      maxInjectedChars: clampRange(
+        memoryMaxInjectedChars(),
+        MEMORY_MIN_INJECT_CHARS,
+        MEMORY_MAX_INJECT_CHARS,
+        DEFAULT_MEMORY_SETTINGS.maxInjectedChars,
+      ),
+      items: memoryItems(),
+    })
+
+    const writeMemoryPatch = (patch: {
+      enabled?: boolean
+      autoCapture?: boolean
+      maxInjectedChars?: number
+      items?: readonly MemoryItem[]
+    }) => {
+      const current = currentMemoryState()
+      setStore("memory", {
+        enabled: patch.enabled ?? current.enabled,
+        autoCapture: patch.autoCapture ?? current.autoCapture,
+        maxInjectedChars: clampRange(
+          patch.maxInjectedChars ?? current.maxInjectedChars,
+          MEMORY_MIN_INJECT_CHARS,
+          MEMORY_MAX_INJECT_CHARS,
+          DEFAULT_MEMORY_SETTINGS.maxInjectedChars,
+        ),
+        items: [...(patch.items ?? current.items)].slice(0, MEMORY_MAX_ITEMS),
+      })
+    }
+
+    const addMemoryItem = (input: {
+      content: string
+      category?: MemoryCategory
+      scope?: MemoryScope
+      projectKey?: string
+      projectDirectory?: string
+      projectName?: string
+      pinned?: boolean
+      source?: MemorySource
+      sourceModel?: string
+      sourceSessionId?: string
+    }): { item: MemoryItem; created: boolean } | undefined => {
+      const clean = input.content.trim().slice(0, MEMORY_MAX_ITEM_CHARS)
+      if (!clean) return undefined
+
+      const key = normalizeMemoryKey(clean)
+      const scope = input.scope ?? "global"
+      const now = Date.now()
+      const items = memoryItems()
+      const existing = items.find(
+        (entry) =>
+          entry.scope === scope &&
+          normalizeMemoryKey(entry.content) === key &&
+          (scope === "global" ||
+            memoryMatchesProject(entry, {
+              projectKey: input.projectKey,
+              projectDirectory: input.projectDirectory,
+            })),
+      )
+
+      if (existing) {
+        const updated: MemoryItem = {
+          ...existing,
+          content: clean,
+          category: input.category ?? existing.category,
+          enabled: true,
+          pinned: input.pinned ?? existing.pinned,
+          sourceModel: input.sourceModel ?? existing.sourceModel,
+          sourceSessionId: input.sourceSessionId ?? existing.sourceSessionId,
+          updatedAt: now,
+        }
+        writeMemoryPatch({ items: items.map((entry) => (entry.id === existing.id ? updated : entry)) })
+        return { item: updated, created: false }
+      }
+
+      const next: MemoryItem = {
+        id: uuid(),
+        content: clean,
+        category: input.category ?? "fact",
+        scope,
+        projectKey: scope === "project" ? input.projectKey : undefined,
+        projectDirectory: scope === "project" ? normalizeProjectPath(input.projectDirectory) : undefined,
+        projectName: scope === "project" ? input.projectName : undefined,
+        enabled: true,
+        pinned: input.pinned,
+        source: input.source ?? "manual",
+        sourceModel: input.sourceModel,
+        sourceSessionId: input.sourceSessionId,
+        hits: 0,
+        createdAt: now,
+        updatedAt: now,
+      }
+      writeMemoryPatch({ items: [next, ...items] })
+      return { item: next, created: true }
+    }
+
+    const captureMemoryFromPrompt = (options: {
+      text: string
+      projectDirectory?: string
+      modelName?: string
+      sessionId?: string
+    }): MemoryItem[] => {
+      if (!memoryEnabled() || !memoryAutoCapture()) return []
+
+      const candidates = extractMemoryCandidates(options.text)
+      if (candidates.length === 0) return []
+
+      const dirName = options.projectDirectory
+        ? options.projectDirectory.split(/[\\/]/).filter(Boolean).at(-1)
+        : undefined
+      const added: MemoryItem[] = []
+
+      for (const candidate of candidates) {
+        const saved = addMemoryItem({
+          content: candidate.content,
+          category: candidate.category,
+          scope: candidate.scope,
+          projectDirectory: candidate.scope === "project" ? options.projectDirectory : undefined,
+          projectName: candidate.scope === "project" ? dirName : undefined,
+          source: "auto",
+          sourceModel: options.modelName,
+          sourceSessionId: options.sessionId,
+        })
+        if (saved?.created) added.push(saved.item)
+      }
+
+      if (added.length > 0) {
+        setLastCapture({ at: Date.now(), content: added[0].content, count: added.length })
+      }
+
+      return added
+    }
+
+    const recordHits = (ids: readonly string[]) => {
+      if (ids.length === 0) return
+      const set = new Set(ids)
+      const now = Date.now()
+      writeMemoryPatch({
+        items: memoryItems().map((item) =>
+          set.has(item.id) ? { ...item, hits: item.hits + 1, updatedAt: now } : item,
+        ),
+      })
+    }
+
+    activeMemoryBridge = {
+      system: (options) =>
+        buildCrossSessionMemorySystem(memoryItems(), {
+          enabled: memoryEnabled(),
+          projectKey: options.projectKey,
+          projectDirectory: options.projectDirectory,
+          query: options.query,
+          maxChars: memoryMaxInjectedChars(),
+        }),
+      capture: captureMemoryFromPrompt,
+      recordHits,
+    }
 
     // A project's explicit choice, or undefined when it uses the default.
     const autoApproveOverride = (project: ScopedKey | undefined) =>
@@ -1371,6 +1615,80 @@ export const {
             custom: nextCustom,
           })
         },
+      },
+      memory: {
+        enabled: memoryEnabled,
+        setEnabled(value: boolean) {
+          writeMemoryPatch({ enabled: value })
+        },
+        autoCapture: memoryAutoCapture,
+        setAutoCapture(value: boolean) {
+          writeMemoryPatch({ autoCapture: value })
+        },
+        maxInjectedChars: memoryMaxInjectedChars,
+        setMaxInjectedChars(value: number) {
+          writeMemoryPatch({ maxInjectedChars: value })
+        },
+        items: memoryItems,
+        forContext(context: { projectKey?: string; projectDirectory?: string }) {
+          return memoryItems().filter((item) => item.enabled && memoryMatchesProject(item, context))
+        },
+        add: addMemoryItem,
+        update(
+          id: string,
+          patch: { content?: string; category?: MemoryCategory; scope?: MemoryScope; enabled?: boolean; pinned?: boolean },
+        ) {
+          const items = memoryItems()
+          const now = Date.now()
+          writeMemoryPatch({
+            items: items.map((item) => {
+              if (item.id !== id) return item
+              const nextContent =
+                patch.content !== undefined ? patch.content.trim().slice(0, MEMORY_MAX_ITEM_CHARS) : item.content
+              if (!nextContent) return item
+              return {
+                ...item,
+                content: nextContent,
+                category: patch.category ?? item.category,
+                scope: patch.scope ?? item.scope,
+                enabled: patch.enabled ?? item.enabled,
+                pinned: patch.pinned ?? item.pinned,
+                updatedAt: now,
+              }
+            }),
+          })
+        },
+        toggle(id: string, enabled?: boolean) {
+          const current = memoryItems().find((item) => item.id === id)
+          if (!current) return
+          writeMemoryPatch({
+            items: memoryItems().map((item) =>
+              item.id === id ? { ...item, enabled: enabled ?? !item.enabled, updatedAt: Date.now() } : item,
+            ),
+          })
+        },
+        togglePin(id: string) {
+          writeMemoryPatch({
+            items: memoryItems().map((item) =>
+              item.id === id ? { ...item, pinned: !item.pinned, updatedAt: Date.now() } : item,
+            ),
+          })
+        },
+        remove(id: string) {
+          writeMemoryPatch({ items: memoryItems().filter((item) => item.id !== id) })
+        },
+        clear(scope: "all" | "project" = "all", context?: { projectKey?: string; projectDirectory?: string }) {
+          if (scope === "all" || !context) {
+            writeMemoryPatch({ items: [] })
+            return
+          }
+          writeMemoryPatch({
+            items: memoryItems().filter((item) => item.scope === "global" || !memoryMatchesProject(item, context)),
+          })
+        },
+        lastAutoCapture: lastCapture,
+        captureFromPrompt: captureMemoryFromPrompt,
+        recordHits,
       },
     }
   },

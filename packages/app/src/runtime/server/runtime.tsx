@@ -42,6 +42,7 @@ import { ModelState } from "./persistence"
 import { useLanguage } from "@/runtime/i18n/language"
 import { showToast } from "@/shell/notifications/toast"
 import { formatServerError } from "./errors"
+import { createPluginStorePersistence, syncPersistedStoreServers } from "@/settings/providers/plugin-store"
 import { useSettings } from "@/settings/model"
 import { timelinePreset } from "@opencode/session-ui/timeline/detail"
 import type { SessionInfo } from "@opencode/client/promise"
@@ -261,6 +262,32 @@ function createServerController(
   const sync = createServerSyncContext(sdk, data)
   createPermissionMode({ sdk, data })
   const autoApprove = createPermissionAutoApprover({ sdk, data })
+  const [pluginStore, , , pluginStoreReady] = createPluginStorePersistence(scope)
+  let syncedStoreConnection = false
+  createEffect(() => {
+    if (sdk.connection.status() !== "connected") {
+      syncedStoreConnection = false
+      return
+    }
+    if (!pluginStoreReady() || syncedStoreConnection) return
+    syncedStoreConnection = true
+    const saved = untrack(() => [...pluginStore.servers])
+    if (saved.length === 0) return
+    const target = data.location.default()
+    void data.location.mcp.server
+      .sync(target)
+      .catch(() => undefined)
+      .then(() =>
+        syncPersistedStoreServers({
+          saved,
+          activeNames: (data.location.mcp.server.list(target) ?? []).map((item) => item.name),
+          location: target,
+          api: sdk.api,
+          data,
+        }),
+      )
+      .catch(() => undefined)
+  })
   onCleanup(data.on("session.deleted", (event) => sessionPreferences.forget(connKey, event.data.sessionID)))
 
   const notification = createServerNotificationState({

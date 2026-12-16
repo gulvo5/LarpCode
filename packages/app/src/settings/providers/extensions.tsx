@@ -41,6 +41,7 @@ import {
   type PluginUpdateEffect,
   type PluginUpdateEvent,
 } from "./plugin-update-machine"
+import { PluginStoreSection } from "./plugin-store-view"
 import "@/settings/settings.css"
 import "@/shell/search-list.css"
 
@@ -81,6 +82,14 @@ export const SettingsExtensions: Component<{
     return (data.location.mcp.server.list(data.location.default()) ?? [])
       .map((server) => active?.find((item) => item.name === server.name) ?? server)
       .toSorted((a, b) => a.name.localeCompare(b.name))
+  })
+
+  const storeMcps = createMemo(() => {
+    const active = data.location.mcp.server.list(location()) ?? []
+    const shared = data.location.mcp.server.list(data.location.default()) ?? []
+    const seen = new Set(active.map((server) => server.name))
+
+    return [...active, ...shared.filter((server) => !seen.has(server.name))]
   })
 
   const toggle = (item: McpServer, enabled: boolean) =>
@@ -337,6 +346,15 @@ export const SettingsExtensions: Component<{
 
           <Tabs.Content value="plugins">
             <div class="settings-section">
+              <PluginStoreSection
+                directory={props.directory}
+                active={(props.subtab ?? "mcps") === "plugins"}
+                mcpServers={storeMcps()}
+                mcp={mcp.controller()}
+              />
+
+              <div class="plugin-store-divider" />
+
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="settings-extension-heading text-13-medium">
                   {language.t("settings.extensions.availableAll")}

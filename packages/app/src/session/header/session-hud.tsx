@@ -9,6 +9,8 @@ import { buildSessionCheckpoints, collectTouchedFilesCount } from "@/session/che
 import { DialogCheckpoints } from "@/session/checkpoints-drawer"
 import { restoreSingleFileFromDiff } from "@/session/file-restore"
 import { DialogScratchpad } from "@/session/scratchpad-dialog"
+import { DialogMemory } from "@/settings/memory-dialog"
+import { buildMemoryExtractionPrompt, parseAiMemoryExtraction } from "@/settings/memory"
 import type { SessionModel } from "@/session/model"
 import { showToast } from "@/shell/notifications/toast"
 import { useSettings } from "@/settings/model"
@@ -47,6 +49,13 @@ export function SessionHud(props: SessionHudProps) {
   const directory = () => props.session.workspace.directory()
   const projectKey = () => info()?.projectID || directory() || sessionID() || "global"
   const scratchpad = createMemo(() => settings.scratchpad.project(projectKey()))
+  const activeMemoryCount = createMemo(
+    () =>
+      settings.memory.forContext({
+        projectKey: projectKey(),
+        projectDirectory: directory(),
+      }).length,
+  )
   const latestAssistantText = createMemo(() => {
     const latest = props.session.history.messages().findLast((msg) => msg.type === "assistant")
     if (!latest || latest.type !== "assistant") return undefined
@@ -126,6 +135,54 @@ export function SessionHud(props: SessionHudProps) {
     ))
   }
 
+  const openMemory = () => {
+    const dir = directory()
+    const name = dir ? dir.split(/[\\/]/).filter(Boolean).at(-1) : undefined
+    const model = info()?.model
+    const snippet = props.session.history
+      .messages()
+      .slice(-12)
+      .flatMap((msg) => {
+        if (msg.type === "user" && msg.text.trim()) return [`User: ${msg.text.trim().slice(0, 600)}`]
+        if (msg.type === "assistant") {
+          const text = msg.content
+            .flatMap((part) => (part.type === "text" && part.text.trim() ? [part.text] : []))
+            .join("\n")
+            .trim()
+          return text ? [`Assistant: ${text.slice(0, 800)}`] : []
+        }
+        return []
+      })
+      .join("\n\n")
+
+    const onAiDistill = snippet
+      ? async () => {
+          const prompt = buildMemoryExtractionPrompt({
+            messagesText: snippet,
+            existingMemories: settings.memory.items(),
+            localeLabel: language.locale() === "ru" ? "Russian" : "English",
+          })
+          const result = await serverSDK.api.experimental.generate.text({
+            prompt,
+            model: model ? { id: model.id, providerID: model.providerID } : undefined,
+          })
+          return parseAiMemoryExtraction(result.text)
+        }
+      : undefined
+
+    dialog.show(() => (
+      <DialogMemory
+        projectKey={projectKey()}
+        projectDirectory={dir}
+        projectName={name}
+        sessionID={sessionID()}
+        modelName={props.modelName ?? model?.id}
+        latestAssistantText={latestAssistantText}
+        onAiDistill={onAiDistill}
+      />
+    ))
+  }
+
   const openCheckpoints = () => {
     const id = sessionID()
     const controls = props.checkpoints
@@ -181,6 +238,12 @@ export function SessionHud(props: SessionHudProps) {
           {scratchpad().pins.length > 0
             ? language.t("session.hud.scratchpadCount", { count: scratchpad().pins.length })
             : language.t("session.hud.scratchpad")}
+        </button>
+
+        <button type="button" class="session-hud-chip session-hud-action" onClick={openMemory}>
+          {activeMemoryCount() > 0
+            ? language.t("session.hud.memoryCount", { count: activeMemoryCount() })
+            : language.t("session.hud.memory")}
         </button>
 
         <Show when={props.checkpoints?.canRedo()}>

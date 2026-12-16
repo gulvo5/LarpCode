@@ -136,7 +136,12 @@ export function NewSessionView(props: {
                   <SessionComposerLane>
                     <SessionEgressPill />
                   </SessionComposerLane>
-                  <Composer model={props.composer} />
+                  <Composer
+                    model={props.composer}
+                    projectKey={props.project.selected()?.id}
+                    projectDirectory={props.project.selected()?.worktree}
+                    projectName={props.project.selected()?.name}
+                  />
                 </div>
                 <Show when={props.project.selected()}>
                   {(project) => (

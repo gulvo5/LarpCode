@@ -1,4 +1,4 @@
-import { createSignal, For, onMount, Show, type Component } from "solid-js"
+import { createMemo, createSignal, For, onMount, Show, type Component } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Button } from "@opencode/ui/button"
 import { Select } from "@opencode/ui/select"
@@ -73,7 +73,7 @@ export const LocalUsageSection: Component = () => {
   const dispatch = (event: Parameters<typeof transitionLocalUsage>[1]) =>
     setState(transitionLocalUsage(state, event))
 
-  const tokens = new Intl.NumberFormat(language.intl(), { notation: "compact" })
+  const tokens = createMemo(() => new Intl.NumberFormat(language.intl(), { notation: "compact" }))
 
   const read = async () => {
     dispatch({ type: "read" })
@@ -164,7 +164,7 @@ export const LocalUsageSection: Component = () => {
     return language.t("settings.general.localUsage.summary", {
       sessions: String(info.sessions),
       cost: format.money(info.cost),
-      tokens: tokens.format(info.tokens),
+      tokens: tokens().format(info.tokens),
     })
   }
 
@@ -186,11 +186,11 @@ export const LocalUsageSection: Component = () => {
         </SettingsRow>
 
         <SettingsRow
-          title="Rate-limit & budget tracker"
+          title={language.t("settings.general.localUsage.rateTracker.title")}
           description={
             <Show
               when={state.info?.recent}
-              fallback={<span>Rolling 1h / 24h local request & token counts with a soft hourly cap warning.</span>}
+              fallback={<span>{language.t("settings.general.localUsage.rateTracker.empty")}</span>}
             >
               {(recent) => {
                 const ratio = () => recent().hourly.requests / Math.max(1, hourlyCap())
@@ -205,15 +205,24 @@ export const LocalUsageSection: Component = () => {
                             : "text-11-regular text-v2-text-text-muted"
                       }
                     >
-                      1h: {recent().hourly.requests}/{hourlyCap()} req ({tokens.format(recent().hourly.tokens)} tok) ·
-                      24h: {recent().daily.requests} req ({tokens.format(recent().daily.tokens)} tok)
+                      {language.t("settings.general.localUsage.rateTracker.summary", {
+                        hourReq: String(recent().hourly.requests),
+                        cap: String(hourlyCap()),
+                        hourTokens: tokens().format(recent().hourly.tokens),
+                        dayReq: String(recent().daily.requests),
+                        dayTokens: tokens().format(recent().daily.tokens),
+                      })}
                     </span>
                     <Show when={recent().models.length > 0}>
                       <span class="flex flex-wrap gap-x-3 gap-y-0.5 text-11-regular text-v2-text-text-faint">
                         <For each={recent().models.slice(0, 4)}>
                           {(m) => (
                             <span>
-                              {m.model}: {m.hourlyRequests}/h · {tokens.format(m.dailyTokens)}/24h
+                              {language.t("settings.general.localUsage.rateTracker.model", {
+                                model: m.model,
+                                hourReq: String(m.hourlyRequests),
+                                dayTokens: tokens().format(m.dailyTokens),
+                              })}
                             </span>
                           )}
                         </For>
@@ -226,13 +235,15 @@ export const LocalUsageSection: Component = () => {
           }
         >
           <div class="flex items-center gap-1.5">
-            <span class="text-11-regular text-v2-text-text-faint">Cap/h</span>
+            <span class="text-11-regular text-v2-text-text-faint">
+              {language.t("settings.general.localUsage.rateTracker.capLabel")}
+            </span>
             <input
               type="number"
               min={1}
               max={10000}
               value={hourlyCap()}
-              aria-label="Hourly request cap"
+              aria-label={language.t("settings.general.localUsage.rateTracker.capAria")}
               class="w-[64px] rounded border border-v2-border-border-muted bg-transparent px-2 py-1 text-right font-mono text-11-regular text-v2-text-text-base outline-none focus:border-v2-border-border-focus"
               onChange={(event) => updateHourlyCap(event.currentTarget.value)}
             />

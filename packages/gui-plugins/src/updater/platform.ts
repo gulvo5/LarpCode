@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process"
 import { mkdir, open, readdir, rename, stat, unlink } from "node:fs/promises"
 import path from "node:path"
 import { app, shell } from "electron"
@@ -5,6 +6,7 @@ import { Effect, Option, Schema } from "effect"
 import type { Platform, UpdateTarget } from "./machine"
 
 const LATEST_RELEASE_URL = "https://api.github.com/repos/gulvo5/LarpCode/releases/latest"
+const LATEST_RELEASE_WEB_URL = "https://github.com/gulvo5/LarpCode/releases/latest"
 
 const CHECK_TIMEOUT_MS = 15_000
 
@@ -79,6 +81,53 @@ function selectInstallerAsset(assets: readonly GithubAsset[]): GithubAsset | und
   return installers.find((asset) => asset.name.toLowerCase().includes(archToken)) ?? installers[0]
 }
 
+async function fetchLatestReleaseViaRedirect(): Promise<typeof githubReleaseSchema.Type> {
+  const response = await fetch(LATEST_RELEASE_WEB_URL, {
+    method: "HEAD",
+    redirect: "follow",
+    headers: { "User-Agent": "LarpCode-Desktop" },
+    signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
+  })
+
+  if (!response.ok) throw new Error(`GitHub Releases fallback failed (${response.status})`)
+
+  const match = /\/releases\/tag\/([^/?#]+)/i.exec(response.url)
+  const tagName = match?.[1] ? decodeURIComponent(match[1]) : ""
+  if (!tagName) throw new Error("Unable to determine latest release tag from GitHub")
+
+  const version = releaseVersionTag(tagName)
+  const archToken = process.arch === "arm64" ? "arm64" : "x64"
+  const assetName = `LarpCode-Setup-${version}-${archToken}.exe`
+  const downloadUrl = `https://github.com/gulvo5/LarpCode/releases/download/${encodeURIComponent(tagName)}/${assetName}`
+
+  const head = await fetch(downloadUrl, {
+    method: "HEAD",
+    redirect: "follow",
+    headers: { "User-Agent": "LarpCode-Desktop" },
+    signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
+  }).catch(() => undefined)
+
+  const sizeHeader = head?.ok ? Number(head.headers.get("content-length") ?? "0") : 0
+  const assets: GithubAsset[] =
+    process.platform === "win32" && head?.ok
+      ? [
+          {
+            name: assetName,
+            browser_download_url: downloadUrl,
+            size: Number.isFinite(sizeHeader) && sizeHeader > 0 ? sizeHeader : 0,
+          },
+        ]
+      : []
+
+  return {
+    tag_name: tagName,
+    html_url: response.url,
+    draft: false,
+    prerelease: false,
+    assets,
+  }
+}
+
 async function fetchLatestRelease() {
   const response = await fetch(LATEST_RELEASE_URL, {
     headers: {
@@ -86,14 +135,15 @@ async function fetchLatestRelease() {
       "User-Agent": "LarpCode-Desktop",
     },
     signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
-  })
+  }).catch(() => undefined)
 
-  if (!response.ok) throw new Error(`GitHub Releases check failed (${response.status})`)
-  const text = await response.text()
-  const decoded = decodeGithubRelease(text)
+  if (response?.ok) {
+    const text = await response.text()
+    const decoded = decodeGithubRelease(text)
+    if (Option.isSome(decoded)) return decoded.value
+  }
 
-  if (Option.isNone(decoded)) throw new Error("Invalid GitHub Releases payload")
-  return decoded.value
+  return fetchLatestReleaseViaRedirect()
 }
 
 async function downloadInstaller(
@@ -151,6 +201,27 @@ async function downloadInstaller(
   return destPath
 }
 
+async function launchInstaller(installerPath: string): Promise<void> {
+  if (process.platform === "win32") {
+    const spawned = await new Promise<boolean>((resolve) => {
+      const child = spawn(installerPath, ["--updated"], {
+        detached: true,
+        stdio: "ignore",
+      })
+      child.once("error", () => resolve(false))
+      child.once("spawn", () => {
+        child.unref()
+        resolve(true)
+      })
+    })
+
+    if (spawned) return
+  }
+
+  const openError = await shell.openPath(installerPath)
+  if (openError) throw new Error(openError)
+}
+
 async function findCachedInstaller(updatesDir: string): Promise<string | undefined> {
   const entries = await readdir(updatesDir).catch(() => [])
   const exes = entries.filter((name) => name.toLowerCase().endsWith(".exe")).sort()
@@ -189,7 +260,7 @@ export const make = Effect.fn("Updater.platform")(function* (_channel: string, c
         notes,
         assetName: asset.name,
         downloadUrl: asset.browser_download_url,
-        size: asset.size,
+        size: asset.size > 0 ? asset.size : undefined,
       }
 
       return { mode: "restart", version: latestVersion, notes, url: release.html_url }
@@ -249,8 +320,7 @@ export const make = Effect.fn("Updater.platform")(function* (_channel: string, c
         throw new Error("Update installer file is missing")
       }
 
-      const openError = await shell.openPath(installerPath)
-      if (openError) throw new Error(openError)
+      await launchInstaller(installerPath)
 
       setTimeout(() => app.quit(), 150)
     },

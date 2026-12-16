@@ -16,7 +16,13 @@ import { buildPromptRequest, commentMentions, noteComment, quoteComment } from "
 import { getDirectory, getFilename } from "@opencode/util/path"
 import { setCursorPosition } from "./editor/dom"
 import { blobDataUrl, resolveBlobUrl } from "@/runtime/persistence/drafts"
-import { getActiveRulesSystem } from "@/settings/model"
+import {
+  captureActivePromptMemories,
+  getActiveMemorySystem,
+  getActiveRulesSystem,
+  recordActiveMemoryHits,
+} from "@/settings/model"
+import { combineSystemPrompts } from "@/settings/memory"
 import type { ModelSelection } from "@/providers/models/selection"
 import {
   composerSubmitTarget,
@@ -979,7 +985,21 @@ async function admitPrompt(
   // A retried admission reuses the first commit rather than switching again.
   let committed: Promise<unknown> | undefined
 
-  const system = getActiveRulesSystem()
+  const modelLabel = `${value.selection.model.providerID}/${value.selection.model.modelID}`
+  if (request.text.trim()) {
+    captureActivePromptMemories({
+      text: request.text,
+      projectDirectory: session.directory,
+      modelName: modelLabel,
+      sessionId: session.id,
+    })
+  }
+  const memoryInjection = getActiveMemorySystem({
+    projectDirectory: session.directory,
+    query: request.text,
+  })
+  const system = combineSystemPrompts(getActiveRulesSystem(), memoryInjection.text)
+  if (memoryInjection.usedIds.length > 0) recordActiveMemoryHits(memoryInjection.usedIds)
   const admission = {
     id: value.id,
     sessionID: session.id,

@@ -82,7 +82,8 @@ export function EgressPanel(props: { controller: EgressController }) {
 
   const countryLabel = (code: CountryCode) => {
     if (!code) return language.t("session.egress.country.auto")
-    return EGRESS_COUNTRIES.find((item) => item.code === code)?.name ?? code
+
+    return language.t(`session.egress.country.${code}`)
   }
 
   const supportsCountry = () => mode() === "tor" || mode() === "psiphon" || mode() === "vpngate"

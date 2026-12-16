@@ -233,9 +233,11 @@ const getBase = (appId: string): Configuration => {
     },
     nsis: {
       include: path.join(packageDir, "resources", "windows", "installer.nsh"),
-      oneClick: false,
+      oneClick: true,
       perMachine: false,
+      allowElevation: true,
       runAfterFinish: true,
+      deleteAppDataOnUninstall: false,
       installerIcon: `resources/icons/icon.ico`,
       installerHeaderIcon: `resources/icons/icon.ico`,
     },

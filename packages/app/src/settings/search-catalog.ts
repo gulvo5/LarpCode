@@ -127,6 +127,36 @@ export const clientSettings: Entry<SettingsRootTab>[] = [
     section: "settings.general.section.general",
   },
   {
+    tab: "general",
+    label: "settings.memory.enabled.title",
+    target: "settings-memory-enabled",
+    section: "settings.memory.title",
+    description: "settings.memory.enabled.description",
+    keywords: "memory cross session models remember persist facts preferences",
+  },
+  {
+    tab: "general",
+    label: "settings.memory.autoCapture.title",
+    target: "settings-memory-autocapture",
+    section: "settings.memory.title",
+    description: "settings.memory.autoCapture.description",
+    keywords: "auto remember capture prompt memory",
+  },
+  {
+    tab: "general",
+    label: "settings.memory.budget.title",
+    target: "settings-memory-budget",
+    section: "settings.memory.title",
+    description: "settings.memory.budget.description",
+  },
+  {
+    tab: "general",
+    label: "settings.memory.manage.title",
+    target: "settings-memory-manage",
+    section: "settings.memory.title",
+    keywords: "memory facts edit export clear",
+  },
+  {
     tab: "experimental",
     label: "settings.experimental.row.newTimeline.title",
     target: "settings-new-timeline",
@@ -462,6 +492,12 @@ export const clientSettings: Entry<SettingsRootTab>[] = [
 
 // Pages showing the selected server, and rows of its card on the Servers page.
 export const serverSettings: Entry<SettingsServerTab | "servers">[] = [
+  {
+    tab: "ivy",
+    label: "settings.tab.ivy",
+    description: "settings.ivy.description",
+    keywords: "ivy proxy egress tor warp tunnel rotation spoofing user agent local usage export reset",
+  },
   { tab: "projects", label: "settings.tab.projects" },
   { tab: "workspaces", label: "settings.tab.workspaces", keywords: "workspaces disk usage cleanup delete" },
   { tab: "providers", label: "settings.providers.title", keywords: "connect api key credentials" },
@@ -478,6 +514,15 @@ export const serverSettings: Entry<SettingsServerTab | "servers">[] = [
     subtab: "plugins",
     label: "settings.extensions.tab.plugins",
     keywords: "extension gui built-in",
+  },
+  {
+    tab: "extensions",
+    subtab: "plugins",
+    label: "settings.pluginStore.title",
+    target: "settings-plugin-store",
+    description: "settings.pluginStore.subtitle",
+    keywords:
+      "store marketplace gmail github google drive docs sheets calendar notion linear figma slack context7 playwright sentry supabase vercel cloudflare stripe postgres",
   },
   { tab: "extensions", subtab: "skills", label: "settings.extensions.tab.skills" },
   {
@@ -508,6 +553,15 @@ export const projectSettings: Entry<SettingsProjectTab>[] = [
     keywords: "model context protocol tools",
   },
   { tab: "extensions", subtab: "plugins", label: "settings.extensions.tab.plugins" },
+  {
+    tab: "extensions",
+    subtab: "plugins",
+    label: "settings.pluginStore.title",
+    target: "settings-plugin-store",
+    description: "settings.pluginStore.subtitle",
+    keywords:
+      "store marketplace gmail github google drive docs sheets calendar notion linear figma slack context7 playwright sentry supabase vercel cloudflare stripe postgres",
+  },
   { tab: "extensions", subtab: "skills", label: "settings.extensions.tab.skills" },
   { tab: "extensions", subtab: "lsps", label: "project.settings.extensions.tab.lsps", keywords: "language servers" },
 ]

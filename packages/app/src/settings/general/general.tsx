@@ -21,6 +21,7 @@ import { SettingsRow } from "@/settings/row"
 import { createShellOptions } from "./behavior"
 import { createOptimisticSetting, type ShellSettingsController } from "./controllers"
 import { InterfaceModeSetting } from "./interface-mode"
+import { MemorySettingsSection } from "@/settings/memory-dialog"
 import "@/settings/settings.css"
 
 const AutoApprovePermissionsSetting: Component = () => {
@@ -396,6 +397,8 @@ export const SettingsGeneral: Component = () => {
             </SettingsRow>
           </SettingsList>
         </section>
+
+        <MemorySettingsSection />
 
         <PluginSettingsSections page="general" />
       </div>

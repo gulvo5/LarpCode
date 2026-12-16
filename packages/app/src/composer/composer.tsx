@@ -1,4 +1,4 @@
-import { For, Show, batch, createEffect, createMemo, createSignal, onCleanup, untrack, useContext } from "solid-js"
+import { For, Show, batch, createEffect, createMemo, createSignal, on, onCleanup, untrack, useContext } from "solid-js"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createMediaQuery } from "@solid-primitives/media"
 import { Button } from "@opencode/ui/button"
@@ -18,6 +18,8 @@ import { DialogSelectModelUnpaid } from "@/providers/models/unpaid"
 import { formatKeybind, useCommand } from "@/shell/commands/command"
 import { permissionModes, useSettings, type PermissionMode } from "@/settings/model"
 import { resolveMatchingVariant, type WorkflowProfile } from "@/settings/workflow-profiles"
+import { DialogMemory } from "@/settings/memory-dialog"
+import { showToast } from "@/shell/notifications/toast"
 import { useLanguage } from "@/runtime/i18n/language"
 import type { ComposerModel } from "./model"
 import type { ComposerModelLabel } from "./model-label"
@@ -41,12 +43,49 @@ export function Composer(props: {
   borderUnderlay?: boolean
   readOnly?: boolean
   suggestionBoundary?: () => HTMLElement | undefined
+  projectKey?: string
+  projectDirectory?: string
+  projectName?: string
 }) {
   const dialog = useDialog()
   const command = useCommand()
   const language = useLanguage()
   const settings = useSettings()
   const local = useContext(LocalContext)
+
+  const memoryCount = createMemo(
+    () =>
+      settings.memory.forContext({
+        projectKey: props.projectKey,
+        projectDirectory: props.projectDirectory,
+      }).length,
+  )
+
+  createEffect(
+    on(
+      () => settings.memory.lastAutoCapture(),
+      (captured) => {
+        if (!captured) return
+        showToast({
+          variant: "success",
+          title: language.t("memory.toast.autoCaptured", { count: captured.count }),
+          description: captured.content,
+        })
+      },
+      { defer: true },
+    ),
+  )
+
+  const openMemoryDialog = () => {
+    dialog.show(() => (
+      <DialogMemory
+        projectKey={props.projectKey}
+        projectDirectory={props.projectDirectory}
+        projectName={props.projectName}
+        modelName={modelName()}
+      />
+    ))
+  }
 
   const profileLabel = (profile: WorkflowProfile) =>
     profile.builtin ? language.t(profile.name) : profile.name
@@ -212,8 +251,30 @@ export function Composer(props: {
                 <span class="leading-5">{language.t("settings.rules.title")}</span>
               </Button>
             </Tooltip>
+            <Tooltip placement="top" value={language.t("composer.memory.tooltip")}>
+              <Button
+                type="button"
+                data-slot="composer-memory-trigger"
+                variant="ghost-muted"
+                size="normal"
+                aria-pressed={settings.memory.enabled()}
+                class="justify-start ![font-weight:440]"
+                classList={{
+                  "!bg-v2-background-bg-layer-02 !text-v2-text-text-base":
+                    settings.memory.enabled() && memoryCount() > 0,
+                }}
+                onClick={openMemoryDialog}
+              >
+                <Icon name="brain" size="small" class="shrink-0" />
+                <span class="leading-5">
+                  {memoryCount() > 0
+                    ? language.t("composer.memory.labelCount", { count: memoryCount() })
+                    : language.t("composer.memory.label")}
+                </span>
+              </Button>
+            </Tooltip>
             <Tooltip placement="top" value={language.t("composer.workflows.tooltip")}>
-              <Menu gutter={6} modal={false} placement="top-start">
+              <Menu appearance="standard" gutter={6} modal={false} placement="top-start">
                 <Menu.Trigger
                   as={Button}
                   type="button"
@@ -234,21 +295,21 @@ export function Composer(props: {
                   </span>
                 </Menu.Trigger>
                 <Menu.Portal>
-                  <Menu.Content class="min-w-[240px] max-w-[300px]">
+                  <Menu.Content class="min-w-[260px] max-w-[320px]">
                     <For each={settings.workflowProfiles.list()}>
                       {(profile) => (
                         <Menu.Item
                           onSelect={() => applyWorkflowProfile(profile)}
-                          class="flex items-start justify-between gap-2"
+                          class="!h-auto !items-start justify-between gap-2.5 py-1.5 px-2.5"
                         >
-                          <div class="flex min-w-0 flex-col gap-0.5">
-                            <span class="truncate text-12-medium text-v2-text-text-strong">
+                          <div class="flex min-w-0 flex-1 flex-col gap-0.5 text-start whitespace-normal">
+                            <span class="text-12-medium leading-4 text-v2-text-text-strong">
                               {profileLabel(profile)}
                               {settings.workflowProfiles.activeId() === profile.id ? " · ✓" : ""}
                             </span>
                             <Show when={profileDescription(profile)}>
                               {(desc) => (
-                                <span class="line-clamp-2 text-11-regular text-v2-text-text-muted">{desc()}</span>
+                                <span class="text-11-regular leading-4 text-v2-text-text-muted">{desc()}</span>
                               )}
                             </Show>
                           </div>
@@ -269,7 +330,7 @@ export function Composer(props: {
                       )}
                     </For>
                     <Menu.Separator />
-                    <Menu.Item onSelect={openSaveProfileDialog}>
+                    <Menu.Item onSelect={openSaveProfileDialog} class="!h-auto py-1.5 px-2.5">
                       <span class="text-12-medium text-v2-text-text-accent">
                         {language.t("composer.workflows.saveCurrent")}
                       </span>

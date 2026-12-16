@@ -779,6 +779,9 @@ export function ActiveSessionComposerRegion(props: {
                   borderUnderlay
                   readOnly={props.model.queue.undoing()}
                   suggestionBoundary={props.suggestionBoundary}
+                  projectKey={props.session.data.info()?.projectID}
+                  projectDirectory={props.session.workspace.directory()}
+                  projectName={props.session.workspace.directory().split(/[\\/]/).filter(Boolean).at(-1)}
                 />
               </VoiceComposer>
             </div>
