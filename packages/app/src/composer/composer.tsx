@@ -18,7 +18,6 @@ import { DialogSelectModelUnpaid } from "@/providers/models/unpaid"
 import { formatKeybind, useCommand } from "@/shell/commands/command"
 import { permissionModes, useSettings, type PermissionMode } from "@/settings/model"
 import { resolveMatchingVariant, type WorkflowProfile } from "@/settings/workflow-profiles"
-import { DialogMemory } from "@/settings/memory-dialog"
 import { showToast } from "@/shell/notifications/toast"
 import { useLanguage } from "@/runtime/i18n/language"
 import type { ComposerModel } from "./model"
@@ -43,23 +42,12 @@ export function Composer(props: {
   borderUnderlay?: boolean
   readOnly?: boolean
   suggestionBoundary?: () => HTMLElement | undefined
-  projectKey?: string
-  projectDirectory?: string
-  projectName?: string
 }) {
   const dialog = useDialog()
   const command = useCommand()
   const language = useLanguage()
   const settings = useSettings()
   const local = useContext(LocalContext)
-
-  const memoryCount = createMemo(
-    () =>
-      settings.memory.forContext({
-        projectKey: props.projectKey,
-        projectDirectory: props.projectDirectory,
-      }).length,
-  )
 
   createEffect(
     on(
@@ -75,17 +63,6 @@ export function Composer(props: {
       { defer: true },
     ),
   )
-
-  const openMemoryDialog = () => {
-    dialog.show(() => (
-      <DialogMemory
-        projectKey={props.projectKey}
-        projectDirectory={props.projectDirectory}
-        projectName={props.projectName}
-        modelName={modelName()}
-      />
-    ))
-  }
 
   const profileLabel = (profile: WorkflowProfile) =>
     profile.builtin ? language.t(profile.name) : profile.name
@@ -249,28 +226,6 @@ export function Composer(props: {
               >
                 <Icon name="sliders" size="small" class="shrink-0" />
                 <span class="leading-5">{language.t("settings.rules.title")}</span>
-              </Button>
-            </Tooltip>
-            <Tooltip placement="top" value={language.t("composer.memory.tooltip")}>
-              <Button
-                type="button"
-                data-slot="composer-memory-trigger"
-                variant="ghost-muted"
-                size="normal"
-                aria-pressed={settings.memory.enabled()}
-                class="justify-start ![font-weight:440]"
-                classList={{
-                  "!bg-v2-background-bg-layer-02 !text-v2-text-text-base":
-                    settings.memory.enabled() && memoryCount() > 0,
-                }}
-                onClick={openMemoryDialog}
-              >
-                <Icon name="brain" size="small" class="shrink-0" />
-                <span class="leading-5">
-                  {memoryCount() > 0
-                    ? language.t("composer.memory.labelCount", { count: memoryCount() })
-                    : language.t("composer.memory.label")}
-                </span>
               </Button>
             </Tooltip>
             <Tooltip placement="top" value={language.t("composer.workflows.tooltip")}>

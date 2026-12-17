@@ -9,7 +9,7 @@ import { MenuScroll } from "@opencode/ui/menu-scroll"
 import { Select } from "@opencode/ui/select"
 import { Switch } from "@opencode/ui/switch"
 import { TextInput } from "@opencode/ui/text-input"
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
 import { SettingsList } from "@/settings/list"
 import { SettingsRow } from "@/settings/row"
@@ -587,4 +587,80 @@ export function MemorySettingsSection() {
       </SettingsList>
     </section>
   )
+}
+
+/** First-launch dialog asking whether to enable cross-session memory across models. */
+export function DialogMemoryOnboarding() {
+  const language = useLanguage()
+  const settings = useSettings()
+  const dialog = useDialog()
+
+  const answer = (enable: boolean) => {
+    settings.memory.answerOnboarding(enable)
+    dialog.close()
+  }
+
+  return (
+    <Dialog size="normal" fit>
+      <DialogHeader>
+        <DialogTitleGroup
+          title={language.t("memory.onboarding.title")}
+          description={language.t("memory.onboarding.description")}
+        />
+      </DialogHeader>
+      <DialogBody>
+        <div class="memory-toolbar">
+          <div class="flex items-start gap-2.5 text-12-regular leading-5 text-v2-text-text-muted">
+            <Icon name="brain" size="small" class="mt-0.5 shrink-0 text-v2-text-text-accent" />
+            <span>{language.t("memory.onboarding.note")}</span>
+          </div>
+        </div>
+      </DialogBody>
+      <DialogFooter>
+        <Button variant="ghost-muted" onClick={() => answer(false)}>
+          {language.t("memory.onboarding.no")}
+        </Button>
+        <Button variant="submit" onClick={() => answer(true)}>
+          {language.t("memory.onboarding.yes")}
+        </Button>
+      </DialogFooter>
+    </Dialog>
+  )
+}
+
+/** Shows the cross-session memory onboarding prompt once on first app launch. */
+export function MemoryOnboardingEffect() {
+  const settings = useSettings()
+  const dialog = useDialog()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let opened = false
+
+  onCleanup(() => clearTimeout(timer))
+
+  createEffect(() => {
+    if (typeof window === "undefined") return
+
+    if (!settings.ready() || settings.memory.prompted() || opened) return
+
+    if (settings.memory.items().length > 0) {
+      untrack(() => settings.memory.markPrompted())
+      return
+    }
+
+    if (dialog.active) return
+
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      if (untrack(settings.memory.prompted) || opened || dialog.active) return
+      opened = true
+      dialog.show(
+        () => <DialogMemoryOnboarding />,
+        () => {
+          if (!untrack(settings.memory.prompted)) settings.memory.answerOnboarding(false)
+        },
+      )
+    }, 650)
+  })
+
+  return null
 }

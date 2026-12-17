@@ -1,6 +1,16 @@
 import { Effect } from "effect"
 import { FileRpcs } from "../../shared/ipc-rpc"
 import { DesktopFiles, openExternalURL } from "../files"
+import {
+  cancelLocalAiTask,
+  deleteLocalOllamaModel,
+  detectLocalHardware,
+  ensureOllamaReady,
+  getLocalAiTaskStatus,
+  probeLocalRuntimes,
+  pullLocalModel,
+  writeLocalProviderConfig,
+} from "../local-ai"
 import { syncTuiAppearance } from "../tui-sync"
 import { sendWebhookPayload } from "../webhooks"
 import { IpcPortHandoff } from "../ipc-transport"
@@ -41,6 +51,14 @@ export const fileHandlers = FileRpcs.toLayer(
       FilesSyncTuiAppearance: ({ themeJson, themeMode, asciiWordmark }) =>
         syncTuiAppearance({ themeJson, themeMode, asciiWordmark }).pipe(Effect.orDie),
       FilesSendWebhook: ({ url, body }) => sendWebhookPayload({ url, body }),
+      FilesDetectLocalHardware: () => detectLocalHardware(),
+      FilesProbeLocalRuntimes: (input) => probeLocalRuntimes(input),
+      FilesEnsureOllamaReady: (input) => ensureOllamaReady(input),
+      FilesPullLocalModel: (input) => pullLocalModel(input),
+      FilesDeleteLocalOllamaModel: (input) => deleteLocalOllamaModel(input),
+      FilesGetLocalAiTaskStatus: () => getLocalAiTaskStatus(),
+      FilesCancelLocalAiTask: () => cancelLocalAiTask(),
+      FilesWriteLocalProviderConfig: (input) => writeLocalProviderConfig(input).pipe(Effect.orDie),
     })
   }),
 )

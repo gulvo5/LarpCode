@@ -543,6 +543,7 @@ const memorySettingsSchema = Persistence.struct({
   enabled: Schema.Boolean,
   autoCapture: Schema.Boolean,
   maxInjectedChars: Schema.Number,
+  prompted: Persistence.optional(Schema.Boolean),
   items: Schema.Array(memoryItemSchema),
 })
 
@@ -781,6 +782,7 @@ export const {
 
     const memoryEnabled = withFallback(() => store.memory?.enabled, DEFAULT_MEMORY_SETTINGS.enabled)
     const memoryAutoCapture = withFallback(() => store.memory?.autoCapture, DEFAULT_MEMORY_SETTINGS.autoCapture)
+    const memoryPrompted = withFallback(() => store.memory?.prompted, false)
     const memoryMaxInjectedChars = withFallback(
       () => store.memory?.maxInjectedChars,
       DEFAULT_MEMORY_SETTINGS.maxInjectedChars,
@@ -794,6 +796,7 @@ export const {
     const currentMemoryState = () => ({
       enabled: memoryEnabled(),
       autoCapture: memoryAutoCapture(),
+      prompted: memoryPrompted(),
       maxInjectedChars: clampRange(
         memoryMaxInjectedChars(),
         MEMORY_MIN_INJECT_CHARS,
@@ -806,6 +809,7 @@ export const {
     const writeMemoryPatch = (patch: {
       enabled?: boolean
       autoCapture?: boolean
+      prompted?: boolean
       maxInjectedChars?: number
       items?: readonly MemoryItem[]
     }) => {
@@ -813,6 +817,7 @@ export const {
       setStore("memory", {
         enabled: patch.enabled ?? current.enabled,
         autoCapture: patch.autoCapture ?? current.autoCapture,
+        prompted: patch.prompted ?? current.prompted,
         maxInjectedChars: clampRange(
           patch.maxInjectedChars ?? current.maxInjectedChars,
           MEMORY_MIN_INJECT_CHARS,
@@ -1619,11 +1624,22 @@ export const {
       memory: {
         enabled: memoryEnabled,
         setEnabled(value: boolean) {
-          writeMemoryPatch({ enabled: value })
+          writeMemoryPatch({ enabled: value, prompted: true })
         },
         autoCapture: memoryAutoCapture,
         setAutoCapture(value: boolean) {
           writeMemoryPatch({ autoCapture: value })
+        },
+        prompted: memoryPrompted,
+        answerOnboarding(enable: boolean) {
+          writeMemoryPatch({
+            enabled: enable,
+            autoCapture: enable ? true : memoryAutoCapture(),
+            prompted: true,
+          })
+        },
+        markPrompted() {
+          writeMemoryPatch({ prompted: true })
         },
         maxInjectedChars: memoryMaxInjectedChars,
         setMaxInjectedChars(value: number) {

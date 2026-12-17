@@ -3,7 +3,6 @@ import { Badge } from "@opencode/ui/badge"
 import { Button } from "@opencode/ui/button"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
-import { Icon } from "@opencode/ui/icon"
 import { TextInput } from "@opencode/ui/text-input"
 import { createMemo, createSignal, For, Show } from "solid-js"
 import type { McpController } from "@/providers/connect/mcp"
@@ -35,6 +34,7 @@ import {
   type StoreCategoryFilter,
   type StoreKeyValuePair,
 } from "./plugin-store"
+import { PluginStoreIcon } from "./plugin-store-icons"
 import "./plugin-store.css"
 
 const statusLabelKeys = {
@@ -261,7 +261,7 @@ export function PluginStoreSection(props: {
                     <div class="plugin-store-card-top">
                       <div class="plugin-store-card-identity">
                         <div class="plugin-store-icon-tile">
-                          <Icon name={entry.icon} size="small" />
+                          <PluginStoreIcon id={entry.id} fallback={entry.icon} class="plugin-store-brand-svg" />
                         </div>
                         <div class="plugin-store-title-wrap">
                           <div class="plugin-store-title-row">
@@ -429,13 +429,18 @@ function PluginStoreSetupDialog(props: {
   return (
     <Dialog size="normal" fit>
       <DialogHeader>
-        <DialogTitleGroup
-          title={language.t(
-            props.installed ? "settings.pluginStore.modal.editTitle" : "settings.pluginStore.modal.installTitle",
-            { name: props.entry.name },
-          )}
-          description={language.t(props.entry.descriptionKey)}
-        />
+        <div class="plugin-store-dialog-identity">
+          <div class="plugin-store-icon-tile">
+            <PluginStoreIcon id={props.entry.id} fallback={props.entry.icon} class="plugin-store-brand-svg" />
+          </div>
+          <DialogTitleGroup
+            title={language.t(
+              props.installed ? "settings.pluginStore.modal.editTitle" : "settings.pluginStore.modal.installTitle",
+              { name: props.entry.name },
+            )}
+            description={language.t(props.entry.descriptionKey)}
+          />
+        </div>
       </DialogHeader>
 
       <form

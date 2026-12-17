@@ -21,6 +21,14 @@ type DesktopFileAPI = Pick<
   | "writeClipboardText"
   | "syncTuiAppearance"
   | "sendWebhook"
+  | "detectLocalHardware"
+  | "probeLocalRuntimes"
+  | "ensureOllamaReady"
+  | "pullLocalModel"
+  | "deleteLocalOllamaModel"
+  | "getLocalAiTaskStatus"
+  | "cancelLocalAiTask"
+  | "writeLocalProviderConfig"
 >
 
 export function createDesktopFiles(api: DesktopFileAPI, os: DesktopOS) {
@@ -111,6 +119,30 @@ export function createDesktopFiles(api: DesktopFileAPI, os: DesktopOS) {
     },
     sendWebhook(input: { url: string; body: string }) {
       return api.sendWebhook(input)
+    },
+    detectLocalHardware() {
+      return api.detectLocalHardware()
+    },
+    probeLocalRuntimes(input?: { ollamaUrl?: string; lmstudioUrl?: string }) {
+      return api.probeLocalRuntimes(input)
+    },
+    ensureOllamaReady(input?: { ollamaUrl?: string }) {
+      return api.ensureOllamaReady(input)
+    },
+    pullLocalModel(input: { modelTag: string; ollamaUrl?: string }) {
+      return api.pullLocalModel(input)
+    },
+    deleteLocalOllamaModel(input: { modelTag: string; ollamaUrl?: string }) {
+      return api.deleteLocalOllamaModel(input)
+    },
+    getLocalAiTaskStatus() {
+      return api.getLocalAiTaskStatus()
+    },
+    cancelLocalAiTask() {
+      return api.cancelLocalAiTask()
+    },
+    writeLocalProviderConfig(input: { providerID: "ollama" | "lmstudio"; baseURL: string; defaultModel?: string }) {
+      return api.writeLocalProviderConfig(input)
     },
   }
 }

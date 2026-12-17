@@ -1101,6 +1101,9 @@ type PersistedEgress = {
   standby?: EgressProvider | null
   warpPoolSize?: number
   autoRotate429?: boolean
+  jitterMin?: number
+  jitterMax?: number
+  accountTokens?: string[]
 }
 
 const EGRESS_STATE_FILE = () => appNetworkDir("egress-last.json")
@@ -1119,6 +1122,9 @@ function loadPersistedEgress(): PersistedEgress | null {
       standby: parsed.standby === null || typeof parsed.standby === "string" ? (parsed.standby as EgressProvider | null) : undefined,
       warpPoolSize: typeof parsed.warpPoolSize === "number" ? parsed.warpPoolSize : undefined,
       autoRotate429: typeof parsed.autoRotate429 === "boolean" ? parsed.autoRotate429 : undefined,
+      jitterMin: typeof parsed.jitterMin === "number" ? parsed.jitterMin : undefined,
+      jitterMax: typeof parsed.jitterMax === "number" ? parsed.jitterMax : undefined,
+      accountTokens: Array.isArray(parsed.accountTokens) ? parsed.accountTokens : undefined,
     }
   } catch {
     return null
@@ -1152,6 +1158,9 @@ export class EgressPool {
   private pendingSelect: AbortController | null = null
   private lastCustomUrl: string | undefined
   private ipv6RotateCursor = 0
+  private jitterMin = 0
+  private jitterMax = 0
+  private accountTokens: string[] = []
   private router = sharedEgress()
 
   constructor() {
@@ -1190,6 +1199,20 @@ export class EgressPool {
     if (typeof saved.autoRotate429 === "boolean") {
       this.autoRotate429 = saved.autoRotate429
     }
+    if (typeof saved.jitterMin === "number") {
+      this.jitterMin = Math.max(0, saved.jitterMin)
+    }
+    if (typeof saved.jitterMax === "number") {
+      this.jitterMax = Math.max(this.jitterMin, saved.jitterMax)
+    }
+    if (Array.isArray(saved.accountTokens)) {
+      this.accountTokens = saved.accountTokens.filter((t) => typeof t === "string" && t.length > 0)
+    }
+    this.router.configure({
+      jitterMin: this.jitterMin,
+      jitterMax: this.jitterMax,
+      accountTokens: this.accountTokens,
+    })
     await this.select(saved.mode, saved.url, saved.bridges, saved.country, saved.standby)
   }
 
@@ -1207,6 +1230,9 @@ export class EgressPool {
       standby: this.standbyProvider,
       warpPoolSize: this.warpPoolSize,
       autoRotate429: this.autoRotate429,
+      jitterMin: this.jitterMin,
+      jitterMax: this.jitterMax,
+      accountTokens: this.accountTokens.length > 0 ? this.accountTokens : undefined,
     })
   }
 
@@ -1230,6 +1256,9 @@ export class EgressPool {
       spoof: snap.spoof,
       stickyTTL: snap.stickyTTL,
       maxAttempts: snap.maxAttempts,
+      jitterMin: this.jitterMin,
+      jitterMax: this.jitterMax,
+      accountTokens: this.accountTokens.length,
       stats: snap.stats,
     }
   }
@@ -1380,11 +1409,23 @@ export class EgressPool {
   }
 
   update(payload: EgressUpdatePayload): EgressState {
+    if (typeof payload.jitterMin === "number" && Number.isFinite(payload.jitterMin)) {
+      this.jitterMin = Math.max(0, payload.jitterMin)
+    }
+    if (typeof payload.jitterMax === "number" && Number.isFinite(payload.jitterMax)) {
+      this.jitterMax = Math.max(this.jitterMin, payload.jitterMax)
+    }
+    if (Array.isArray(payload.accountTokens)) {
+      this.accountTokens = payload.accountTokens.filter((t) => typeof t === "string" && t.length > 0)
+    }
     this.router.configure({
       strategy: payload.strategy,
       stickyTTL: payload.stickyTTL,
       maxAttempts: payload.maxAttempts,
       spoof: payload.spoof,
+      jitterMin: this.jitterMin,
+      jitterMax: this.jitterMax,
+      accountTokens: this.accountTokens,
     })
     if (typeof payload.torBridges === "boolean") this.torBridges = payload.torBridges
     if (payload.country !== undefined) this.country = normalizeCountry(payload.country)

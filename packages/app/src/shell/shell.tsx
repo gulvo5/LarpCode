@@ -215,6 +215,12 @@ export default function Layout(props: ParentProps) {
       category: language.t("command.category.view"),
       onSelect: () => settings.open("analytics"),
     },
+    {
+      id: "localAi.open",
+      title: language.t("command.localAi"),
+      category: language.t("command.category.view"),
+      onSelect: () => settings.open("local-ai"),
+    },
   ])
   // Every surface has a palette: routes with their own register under the same key, and the newest wins.
   command.register("palette", () => [

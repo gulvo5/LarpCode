@@ -502,6 +502,25 @@ export const serverSettings: Entry<SettingsServerTab | "servers">[] = [
   { tab: "workspaces", label: "settings.tab.workspaces", keywords: "workspaces disk usage cleanup delete" },
   { tab: "providers", label: "settings.providers.title", keywords: "connect api key credentials" },
   { tab: "models", label: "settings.models.title", keywords: "model picker visibility" },
+  {
+    tab: "local-ai",
+    label: "settings.localAi.title",
+    description: "settings.localAi.description",
+    target: "settings-local-ai-hardware",
+    keywords: "local ai ollama lm studio gpu vram hardware ram cpu install pull offline qwen llama deepseek",
+  },
+  {
+    tab: "local-ai",
+    label: "settings.localAi.catalog.title",
+    target: "settings-local-ai-catalog",
+    keywords: "recommend model build vram download qwen coder deepseek phi gemma",
+  },
+  {
+    tab: "local-ai",
+    label: "settings.localAi.runtimes.title",
+    target: "settings-local-ai-runtimes",
+    keywords: "ollama lm studio server radar port localhost 11434 1234",
+  },
   { tab: "extensions", label: "settings.tab.extensions" },
   {
     tab: "extensions",

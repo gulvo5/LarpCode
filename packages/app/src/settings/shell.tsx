@@ -17,6 +17,7 @@ import { SettingsKeybinds } from "./keybinds/keybinds"
 import { SettingsNotifications } from "./notifications/notifications"
 import { SettingsProviders } from "./providers/providers"
 import { SettingsModels } from "./models/models"
+import { SettingsLocalAi } from "./local-ai-view"
 import { SettingsServerGeneral, SettingsServerList } from "./servers/servers"
 import { SettingsServerSwitcher } from "./servers/switcher"
 import { SettingsServerUnavailable } from "./servers/unavailable"
@@ -50,6 +51,7 @@ const serverTabs = [
   { value: "ivy", icon: pageIcons.ivy, label: "settings.tab.ivy" },
   { value: "providers", icon: pageIcons.providers, label: "settings.providers.title" },
   { value: "models", icon: pageIcons.models, label: "settings.models.title" },
+  { value: "local-ai", icon: pageIcons["local-ai"], label: "settings.tab.localAi" },
   { value: "extensions", icon: pageIcons.extensions, label: "settings.tab.extensions" },
   { value: "projects", icon: pageIcons.projects, label: "settings.tab.projects" },
   { value: "workspaces", icon: pageIcons.workspaces, label: "settings.tab.workspaces" },
@@ -60,6 +62,7 @@ const serverPages = {
   ivy: { title: "settings.tab.ivy", description: "settings.ivy.description" },
   providers: { title: "settings.providers.title", description: "settings.providers.description" },
   models: { title: "settings.models.title", description: "settings.models.description" },
+  "local-ai": { title: "settings.localAi.title", description: "settings.localAi.description" },
   extensions: { title: "settings.tab.extensions", description: "settings.extensions.description" },
   projects: { title: "settings.projects.title", description: "settings.projects.description" },
   workspaces: { title: "settings.tab.workspaces", description: "settings.workspaces.description" },
@@ -333,6 +336,7 @@ function RootSettings() {
                   setState("modelProvider", providerID)
                   surface.select("models")
                 }}
+                onOpenLocalAi={() => surface.select("local-ai")}
               />
             </SettingsPanel>
             <SettingsPanel value="models">
@@ -342,6 +346,9 @@ function RootSettings() {
                 headerAction={<SettingsServerSwitcher />}
                 onConsumeTarget={() => setState("modelProvider", undefined)}
               />
+            </SettingsPanel>
+            <SettingsPanel value="local-ai">
+              <SettingsLocalAi directory={activeDirectory()} headerAction={<SettingsServerSwitcher />} />
             </SettingsPanel>
             <SettingsPanel value="extensions">
               <SettingsExtensions

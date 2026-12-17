@@ -42,7 +42,7 @@ export function createLocalProviderPlugin<Discovered>(input: {
   const discoveryLocks = new Map<string, Semaphore.Semaphore>()
   const suffix = input.stripPathSuffix ?? /\/v1$/
 
-  return function make(origin?: string, interval: Duration.Input = "30 seconds") {
+  return function make(origin?: string, interval: Duration.Input = "10 seconds") {
     return define({
       id: input.id,
       effect: Effect.fn(function* (ctx) {
@@ -157,13 +157,17 @@ export function createLocalProviderPlugin<Discovered>(input: {
         yield* ProviderRefresh.onSwitch(input.providerID, FiberSet.run(background, attempt))
         const reload = Effect.fn("LocalProviderPlugin.reload")(function* () {
           const next = configured(yield* config.entries(), input.providerID, defaultOrigin, suffix)
-          if (
+          const sameEndpoint =
             next.baseURL === source.current.baseURL &&
             next.apiKey === source.current.apiKey &&
             next.root === source.current.root
-          )
-            return
+          if (sameEndpoint && next.settingsHash === source.current.settingsHash) return
           source.current = next
+          if (next.root) discovery.delete(next.root)
+          if (sameEndpoint) {
+            yield* FiberSet.run(background, attempt)
+            return
+          }
           loaded.models = []
           loaded.connected = false
           loaded.hash = "[]"
@@ -216,6 +220,7 @@ function createClient(
 
 function configured(entries: readonly Entry[], providerID: string, origin: string | undefined, suffix: RegExp) {
   const settings = foldSettings(entries, providerID, undefined)
+  const settingsHash = JSON.stringify(settings ?? null)
   const baseURL = (
     typeof settings?.baseURL === "string"
       ? settings.baseURL
@@ -225,9 +230,9 @@ function configured(entries: readonly Entry[], providerID: string, origin: strin
   ).replace(/\/+$/, "")
   const apiKey = typeof settings?.apiKey === "string" ? settings.apiKey : undefined
   const explicit = typeof settings?.baseURL === "string"
-  if (!URL.canParse(baseURL)) return { baseURL, apiKey, explicit }
+  if (!URL.canParse(baseURL)) return { baseURL, apiKey, explicit, settingsHash }
   const url = new URL(baseURL)
-  if (url.protocol !== "http:" && url.protocol !== "https:") return { baseURL, apiKey, explicit }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return { baseURL, apiKey, explicit, settingsHash }
   const prefix = url.pathname.replace(/\/+$/, "").replace(suffix, "")
   const endpoint = (path: string) => {
     const next = new URL(url)
@@ -236,5 +241,5 @@ function configured(entries: readonly Entry[], providerID: string, origin: strin
     next.hash = ""
     return next.toString()
   }
-  return { baseURL, apiKey, explicit, root: endpoint(""), endpoint }
+  return { baseURL, apiKey, explicit, settingsHash, root: endpoint(""), endpoint }
 }

@@ -18,6 +18,7 @@ import { SettingsRow } from "@/settings/row"
 import "@/settings/settings.css"
 
 const strategies: ("sticky" | "rotate" | "random")[] = ["sticky", "rotate", "random"]
+const fingerprintPresets = ["chrome", "firefox", "safari", "edge", "chrome-android", "safari-ios"] as const
 
 /**
  * The LarpCode page controls the server's outbound requests and exit path. Changes apply to the running server.
@@ -41,6 +42,10 @@ export function SettingsIii(props: { controller?: EgressController }) {
     ttl: "",
     attempts: "",
     proxy: "",
+    jitterMin: "0",
+    jitterMax: "0",
+    accountTokens: "",
+    tokensEdited: false,
   })
 
   // The server is the truth: after every change, and whenever another window changes the pool, the fields read back
@@ -55,6 +60,8 @@ export function SettingsIii(props: { controller?: EgressController }) {
         agents: current.spoof.userAgents.join("\n"),
         ttl: String(Math.round(current.stickyTTL / 1000)),
         attempts: String(current.maxAttempts),
+        jitterMin: String(current.jitterMin ?? 0),
+        jitterMax: String(current.jitterMax ?? 0),
         proxy: draft.proxy,
       })
     }),
@@ -325,6 +332,111 @@ export function SettingsIii(props: { controller?: EgressController }) {
                 </div>
               </SettingsRow>
             </Show>
+          </SettingsList>
+        </div>
+
+        <div class="settings-section">
+          <h3 class="settings-section-title">{language.t("settings.iii.spoofing.fingerprints.title")}</h3>
+          <SettingsList>
+            <SettingsRow
+              title={language.t("settings.iii.spoofing.fingerprints.title")}
+              description={language.t("settings.iii.spoofing.fingerprints.description")}
+            >
+              <div data-action="settings-iii-fingerprints" class="flex flex-wrap gap-2">
+                <For each={fingerprintPresets}>
+                  {(preset) => {
+                    const selected = () => spoof()?.fingerprintPresets?.includes(preset) ?? false
+                    return (
+                      <Button
+                        size="small"
+                        variant={selected() ? "contrast" : "neutral"}
+                        onClick={() => {
+                          const current = spoof()?.fingerprintPresets ?? []
+                          const next = selected()
+                            ? current.filter((p) => p !== preset)
+                            : [...current, preset]
+                          apply({ spoof: { fingerprintPresets: next } })
+                        }}
+                      >
+                        {preset}
+                      </Button>
+                    )
+                  }}
+                </For>
+              </div>
+            </SettingsRow>
+          </SettingsList>
+        </div>
+
+        <div class="settings-section">
+          <h3 class="settings-section-title">{language.t("settings.iii.stealth.title")}</h3>
+          <SettingsList>
+            <SettingsRow
+              title={language.t("settings.iii.stealth.jitter.title")}
+              description={language.t("settings.iii.stealth.jitter.description")}
+            >
+              <div data-action="settings-iii-jitter" class="flex items-center gap-3">
+                <TextInput
+                  appearance="small"
+                  surface="layer-1"
+                  numeric
+                  inputMode="numeric"
+                  class="w-[80px]"
+                  value={draft.jitterMin}
+                  aria-label={language.t("settings.iii.stealth.jitter.min")}
+                  onInput={(event) => setDraft("jitterMin", event.currentTarget.value)}
+                  onBlur={() => apply({ jitterMin: Number(draft.jitterMin) || 0 })}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") event.currentTarget.blur()
+                  }}
+                />
+                <span class="text-11-regular text-v2-text-text-muted">–</span>
+                <TextInput
+                  appearance="small"
+                  surface="layer-1"
+                  numeric
+                  inputMode="numeric"
+                  class="w-[80px]"
+                  value={draft.jitterMax}
+                  aria-label={language.t("settings.iii.stealth.jitter.max")}
+                  onInput={(event) => setDraft("jitterMax", event.currentTarget.value)}
+                  onBlur={() => apply({ jitterMax: Number(draft.jitterMax) || 0 })}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") event.currentTarget.blur()
+                  }}
+                />
+                <span class="text-11-regular text-v2-text-text-muted">ms</span>
+              </div>
+            </SettingsRow>
+            <SettingsRow
+              title={language.t("settings.iii.stealth.tokens.title")}
+              description={language.t("settings.iii.stealth.tokens.description")}
+            >
+              <div data-action="settings-iii-tokens" class="w-full max-w-[420px]">
+                <Textarea
+                  surface="layer-1"
+                  class="!h-auto [&_[data-slot=textarea-v2-textarea]]:!h-auto"
+                  rows={4}
+                  value={draft.accountTokens}
+                  placeholder={language.t("settings.iii.stealth.tokens.stored", { count: String(pool()?.accountTokens ?? 0) })}
+                  aria-label={language.t("settings.iii.stealth.tokens.title")}
+                  onInput={(event) => {
+                    setDraft("accountTokens", event.currentTarget.value)
+                    setDraft("tokensEdited", true)
+                  }}
+                  onBlur={() => {
+                    if (!draft.tokensEdited) return
+                    setDraft("tokensEdited", false)
+                    apply({
+                      accountTokens: draft.accountTokens
+                        .split("\n")
+                        .map((line) => line.trim())
+                        .filter(Boolean),
+                    })
+                  }}
+                />
+              </div>
+            </SettingsRow>
           </SettingsList>
         </div>
 

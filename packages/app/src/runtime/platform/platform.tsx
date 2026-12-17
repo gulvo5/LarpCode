@@ -33,6 +33,88 @@ export type FatalRendererErrorLog = {
   os?: DesktopOS
 }
 
+export type LocalGpuInfo = {
+  name: string
+  vramBytes: number
+  vendor: "nvidia" | "amd" | "intel" | "apple" | "other"
+  dedicated: boolean
+}
+
+export type LocalHardwareProfile = {
+  platform: string
+  arch: string
+  cpuName: string
+  cpuCores: number
+  ramTotalBytes: number
+  ramFreeBytes: number
+  diskFreeBytes: number
+  diskPath: string
+  unifiedMemory: boolean
+  effectiveVramBytes: number
+  gpus: LocalGpuInfo[]
+}
+
+export type LocalOllamaModelInfo = {
+  name: string
+  model: string
+  sizeBytes: number
+  parameterSize?: string
+  quantization?: string
+  family?: string
+  modifiedAt?: string
+}
+
+export type LocalLmStudioModelInfo = {
+  id: string
+  name: string
+  architecture?: string
+  contextLength?: number
+  loaded?: boolean
+}
+
+export type LocalRuntimesProbe = {
+  ollama: {
+    status: "running" | "stopped" | "not_installed"
+    url: string
+    version?: string
+    binaryPath?: string
+    models: LocalOllamaModelInfo[]
+    runningModels: string[]
+    error?: string
+  }
+  lmstudio: {
+    status: "running" | "stopped" | "not_installed"
+    url: string
+    binaryPath?: string
+    models: LocalLmStudioModelInfo[]
+    error?: string
+  }
+}
+
+export type LocalAiTaskPhase =
+  | "idle"
+  | "checking"
+  | "downloading_runtime"
+  | "installing_runtime"
+  | "starting_runtime"
+  | "pulling_model"
+  | "configuring"
+  | "completed"
+  | "cancelled"
+  | "error"
+
+export type LocalAiTaskSnapshot = {
+  taskId: string
+  phase: LocalAiTaskPhase
+  modelTag?: string
+  percent?: number
+  downloadedBytes?: number
+  totalBytes?: number
+  detail?: string
+  error?: string
+  updatedAt: number
+}
+
 type PlatformBase = {
   requestMicrophone?(): Promise<boolean>
   setVoiceCallActive?(active: boolean): Promise<void>
@@ -161,6 +243,34 @@ type PlatformBase = {
 
   /** Send a JSON webhook payload without CORS limits via desktop main process */
   sendWebhook?(input: { url: string; body: string }): Promise<{ ok: boolean; status?: number; error?: string }>
+
+  /** Detect local CPU, RAM, GPU/VRAM and disk hardware profile (desktop only) */
+  detectLocalHardware?(): Promise<LocalHardwareProfile>
+
+  /** Probe local Ollama and LM Studio runtimes + installed models (desktop only) */
+  probeLocalRuntimes?(input?: { ollamaUrl?: string; lmstudioUrl?: string }): Promise<LocalRuntimesProbe>
+
+  /** Ensure Ollama is installed and running, installing silently on supported OS if needed (desktop only) */
+  ensureOllamaReady?(input?: { ollamaUrl?: string }): Promise<LocalAiTaskSnapshot>
+
+  /** Auto-install/start Ollama if needed and pull the specified model tag (desktop only) */
+  pullLocalModel?(input: { modelTag: string; ollamaUrl?: string }): Promise<LocalAiTaskSnapshot>
+
+  /** Delete a locally pulled Ollama model (desktop only) */
+  deleteLocalOllamaModel?(input: { modelTag: string; ollamaUrl?: string }): Promise<{ ok: boolean; error?: string }>
+
+  /** Read current background Local AI install/pull progress snapshot (desktop only) */
+  getLocalAiTaskStatus?(): Promise<LocalAiTaskSnapshot>
+
+  /** Cancel active Local AI runtime install or model download (desktop only) */
+  cancelLocalAiTask?(): Promise<{ cancelled: boolean }>
+
+  /** Persist local provider endpoint / optional default model in global config and trigger immediate rescan */
+  writeLocalProviderConfig?(input: {
+    providerID: "ollama" | "lmstudio"
+    baseURL: string
+    defaultModel?: string
+  }): Promise<{ path: string }>
 
   /** Export collected diagnostic logs (desktop only) */
   exportDebugLogs?(): Promise<string>

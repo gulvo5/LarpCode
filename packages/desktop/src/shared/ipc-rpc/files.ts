@@ -105,6 +105,140 @@ export const FilesSendWebhook = Rpc.make("FilesSendWebhook", {
   }),
 })
 
+const LocalGpuSchema = Schema.Struct({
+  name: Schema.String,
+  vramBytes: Schema.Number,
+  vendor: Schema.Literals(["nvidia", "amd", "intel", "apple", "other"]),
+  dedicated: Schema.Boolean,
+})
+
+const LocalHardwareSchema = Schema.Struct({
+  platform: Schema.String,
+  arch: Schema.String,
+  cpuName: Schema.String,
+  cpuCores: Schema.Number,
+  ramTotalBytes: Schema.Number,
+  ramFreeBytes: Schema.Number,
+  diskFreeBytes: Schema.Number,
+  diskPath: Schema.String,
+  unifiedMemory: Schema.Boolean,
+  effectiveVramBytes: Schema.Number,
+  gpus: Schema.Array(LocalGpuSchema),
+})
+
+const LocalOllamaModelSchema = Schema.Struct({
+  name: Schema.String,
+  model: Schema.String,
+  sizeBytes: Schema.Number,
+  parameterSize: Schema.optional(Schema.String),
+  quantization: Schema.optional(Schema.String),
+  family: Schema.optional(Schema.String),
+  modifiedAt: Schema.optional(Schema.String),
+})
+
+const LocalLmStudioModelSchema = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  architecture: Schema.optional(Schema.String),
+  contextLength: Schema.optional(Schema.Number),
+  loaded: Schema.optional(Schema.Boolean),
+})
+
+const LocalRuntimesProbeSchema = Schema.Struct({
+  ollama: Schema.Struct({
+    status: Schema.Literals(["running", "stopped", "not_installed"]),
+    url: Schema.String,
+    version: Schema.optional(Schema.String),
+    binaryPath: Schema.optional(Schema.String),
+    models: Schema.Array(LocalOllamaModelSchema),
+    runningModels: Schema.Array(Schema.String),
+    error: Schema.optional(Schema.String),
+  }),
+  lmstudio: Schema.Struct({
+    status: Schema.Literals(["running", "stopped", "not_installed"]),
+    url: Schema.String,
+    binaryPath: Schema.optional(Schema.String),
+    models: Schema.Array(LocalLmStudioModelSchema),
+    error: Schema.optional(Schema.String),
+  }),
+})
+
+const LocalAiTaskSchema = Schema.Struct({
+  taskId: Schema.String,
+  phase: Schema.Literals([
+    "idle",
+    "checking",
+    "downloading_runtime",
+    "installing_runtime",
+    "starting_runtime",
+    "pulling_model",
+    "configuring",
+    "completed",
+    "cancelled",
+    "error",
+  ]),
+  modelTag: Schema.optional(Schema.String),
+  percent: Schema.optional(Schema.Number),
+  downloadedBytes: Schema.optional(Schema.Number),
+  totalBytes: Schema.optional(Schema.Number),
+  detail: Schema.optional(Schema.String),
+  error: Schema.optional(Schema.String),
+  updatedAt: Schema.Number,
+})
+
+export const FilesDetectLocalHardware = Rpc.make("FilesDetectLocalHardware", {
+  success: LocalHardwareSchema,
+})
+
+export const FilesProbeLocalRuntimes = Rpc.make("FilesProbeLocalRuntimes", {
+  payload: {
+    ollamaUrl: Schema.optional(Schema.String),
+    lmstudioUrl: Schema.optional(Schema.String),
+  },
+  success: LocalRuntimesProbeSchema,
+})
+
+export const FilesEnsureOllamaReady = Rpc.make("FilesEnsureOllamaReady", {
+  payload: { ollamaUrl: Schema.optional(Schema.String) },
+  success: LocalAiTaskSchema,
+})
+
+export const FilesPullLocalModel = Rpc.make("FilesPullLocalModel", {
+  payload: {
+    modelTag: Schema.String,
+    ollamaUrl: Schema.optional(Schema.String),
+  },
+  success: LocalAiTaskSchema,
+})
+
+export const FilesDeleteLocalOllamaModel = Rpc.make("FilesDeleteLocalOllamaModel", {
+  payload: {
+    modelTag: Schema.String,
+    ollamaUrl: Schema.optional(Schema.String),
+  },
+  success: Schema.Struct({
+    ok: Schema.Boolean,
+    error: Schema.optional(Schema.String),
+  }),
+})
+
+export const FilesGetLocalAiTaskStatus = Rpc.make("FilesGetLocalAiTaskStatus", {
+  success: LocalAiTaskSchema,
+})
+
+export const FilesCancelLocalAiTask = Rpc.make("FilesCancelLocalAiTask", {
+  success: Schema.Struct({ cancelled: Schema.Boolean }),
+})
+
+export const FilesWriteLocalProviderConfig = Rpc.make("FilesWriteLocalProviderConfig", {
+  payload: {
+    providerID: Schema.Literals(["ollama", "lmstudio"]),
+    baseURL: Schema.String,
+    defaultModel: Schema.optional(Schema.String),
+  },
+  success: Schema.Struct({ path: Schema.String }),
+})
+
 export const FileRpcs = RpcGroup.make(
   FilesOpenDirectoryPicker,
   FilesOpenFilePicker,
@@ -120,4 +254,12 @@ export const FileRpcs = RpcGroup.make(
   FilesWriteClipboardText,
   FilesSyncTuiAppearance,
   FilesSendWebhook,
+  FilesDetectLocalHardware,
+  FilesProbeLocalRuntimes,
+  FilesEnsureOllamaReady,
+  FilesPullLocalModel,
+  FilesDeleteLocalOllamaModel,
+  FilesGetLocalAiTaskStatus,
+  FilesCancelLocalAiTask,
+  FilesWriteLocalProviderConfig,
 )

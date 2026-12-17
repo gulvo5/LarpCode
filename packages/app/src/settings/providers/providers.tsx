@@ -50,6 +50,7 @@ const PROVIDER_NOTES = [
 export const SettingsProviders: Component<{
   directory: string | undefined
   onSelectProvider?: (providerID: string) => void
+  onOpenLocalAi?: () => void
   headerAction?: JSX.Element
 }> = (props) => {
   const dialog = useDialog()
@@ -484,7 +485,16 @@ export const SettingsProviders: Component<{
             <h2 class="settings-tab-title">{language.t("settings.providers.title")}</h2>
             <span class="text-11-regular text-v2-text-text-muted">{language.t("settings.providers.description")}</span>
           </div>
-          <div class="settings-tab-header-actions">{props.headerAction}</div>
+          <div class="settings-tab-header-actions">
+            <Show when={props.onOpenLocalAi}>
+              {(openLocal) => (
+                <Button size="normal" variant="neutral" icon="brain" onClick={() => openLocal()()}>
+                  {language.t("settings.providers.openLocalAi")}
+                </Button>
+              )}
+            </Show>
+            {props.headerAction}
+          </div>
         </div>
       </div>
 

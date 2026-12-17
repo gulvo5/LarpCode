@@ -37,13 +37,15 @@ export type MemorySettings = {
   readonly enabled: boolean
   readonly autoCapture: boolean
   readonly maxInjectedChars: number
+  readonly prompted?: boolean
   readonly items: readonly MemoryItem[]
 }
 
 export const DEFAULT_MEMORY_SETTINGS: MemorySettings = {
-  enabled: true,
+  enabled: false,
   autoCapture: true,
   maxInjectedChars: MEMORY_DEFAULT_INJECT_CHARS,
+  prompted: false,
   items: [],
 }
 

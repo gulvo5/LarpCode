@@ -373,6 +373,7 @@ export type EgressSpoofState = {
   userAgent: string | null
   userAgents: Array<string>
   acceptLanguage: string
+  fingerprintPresets: Array<"chrome" | "firefox" | "safari" | "edge" | "chrome-android" | "safari-ios">
 }
 
 export type EgressProxyStats = {
@@ -1115,6 +1116,9 @@ export type EgressState = {
   spoof: EgressSpoofState
   stickyTTL: number
   maxAttempts: number
+  jitterMin: number
+  jitterMax: number
+  accountTokens: number
   stats: { attempts: number; failures: number; failovers: number; proxies: Array<EgressProxyStats> }
 }
 
@@ -5015,12 +5019,16 @@ export type ExperimentalEgressUpdateInput = {
   readonly standbyProvider?: "tor" | "warp" | "psiphon" | "lantern" | "i2p" | "vpngate" | "ipv6" | "custom" | null | undefined
   readonly warpPoolSize?: number | undefined
   readonly autoRotate429?: boolean | undefined
+  readonly jitterMin?: number | undefined
+  readonly jitterMax?: number | undefined
+  readonly accountTokens?: ReadonlyArray<string> | undefined
   readonly spoof?:
     | {
         readonly enabled?: boolean | undefined
         readonly userAgent?: string | null | undefined
         readonly acceptLanguage?: string | undefined
         readonly userAgents?: ReadonlyArray<string> | undefined
+        readonly fingerprintPresets?: ReadonlyArray<"chrome" | "firefox" | "safari" | "edge" | "chrome-android" | "safari-ios"> | undefined
       }
     | undefined
 }

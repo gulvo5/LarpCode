@@ -2624,9 +2624,13 @@ export type ExperimentalEgressSelectOutput = {
     readonly userAgent: string | null
     readonly userAgents: ReadonlyArray<string>
     readonly acceptLanguage: string
+    readonly fingerprintPresets: ReadonlyArray<"chrome" | "firefox" | "safari" | "edge" | "chrome-android" | "safari-ios">
   }
   readonly stickyTTL: number
   readonly maxAttempts: number
+  readonly jitterMin: number
+  readonly jitterMax: number
+  readonly accountTokens: number
   readonly stats: {
     readonly attempts: number
     readonly failures: number
@@ -2676,9 +2680,13 @@ export type ExperimentalEgressRefreshOutput = {
       readonly userAgent: string | null
       readonly userAgents: ReadonlyArray<string>
       readonly acceptLanguage: string
+      readonly fingerprintPresets: ReadonlyArray<"chrome" | "firefox" | "safari" | "edge" | "chrome-android" | "safari-ios">
     }
     readonly stickyTTL: number
     readonly maxAttempts: number
+    readonly jitterMin: number
+    readonly jitterMax: number
+    readonly accountTokens: number
     readonly stats: {
       readonly attempts: number
       readonly failures: number
@@ -2735,9 +2743,13 @@ export type ExperimentalEgressGetOutput = {
     readonly userAgent: string | null
     readonly userAgents: ReadonlyArray<string>
     readonly acceptLanguage: string
+    readonly fingerprintPresets: ReadonlyArray<"chrome" | "firefox" | "safari" | "edge" | "chrome-android" | "safari-ios">
   }
   readonly stickyTTL: number
   readonly maxAttempts: number
+  readonly jitterMin: number
+  readonly jitterMax: number
+  readonly accountTokens: number
   readonly stats: {
     readonly attempts: number
     readonly failures: number
@@ -2784,9 +2796,13 @@ export type ExperimentalEgressResetOutput = {
     readonly userAgent: string | null
     readonly userAgents: ReadonlyArray<string>
     readonly acceptLanguage: string
+    readonly fingerprintPresets: ReadonlyArray<"chrome" | "firefox" | "safari" | "edge" | "chrome-android" | "safari-ios">
   }
   readonly stickyTTL: number
   readonly maxAttempts: number
+  readonly jitterMin: number
+  readonly jitterMax: number
+  readonly accountTokens: number
   readonly stats: {
     readonly attempts: number
     readonly failures: number
@@ -2811,12 +2827,16 @@ export type ExperimentalEgressUpdateInput = {
   readonly standbyProvider?: "tor" | "warp" | "psiphon" | "lantern" | "i2p" | "vpngate" | "ipv6" | "custom" | null | undefined
   readonly warpPoolSize?: number | undefined
   readonly autoRotate429?: boolean | undefined
+  readonly jitterMin?: number | undefined
+  readonly jitterMax?: number | undefined
+  readonly accountTokens?: ReadonlyArray<string> | undefined
   readonly spoof?:
     | {
         readonly enabled?: boolean | undefined
         readonly userAgent?: string | null | undefined
         readonly acceptLanguage?: string | undefined
         readonly userAgents?: ReadonlyArray<string> | undefined
+        readonly fingerprintPresets?: ReadonlyArray<"chrome" | "firefox" | "safari" | "edge" | "chrome-android" | "safari-ios"> | undefined
       }
     | undefined
 }
@@ -2851,9 +2871,13 @@ export type ExperimentalEgressUpdateOutput = {
     readonly userAgent: string | null
     readonly userAgents: ReadonlyArray<string>
     readonly acceptLanguage: string
+    readonly fingerprintPresets: ReadonlyArray<"chrome" | "firefox" | "safari" | "edge" | "chrome-android" | "safari-ios">
   }
   readonly stickyTTL: number
   readonly maxAttempts: number
+  readonly jitterMin: number
+  readonly jitterMax: number
+  readonly accountTokens: number
   readonly stats: {
     readonly attempts: number
     readonly failures: number
@@ -2903,9 +2927,13 @@ export type ExperimentalEgressProxyOutput = {
     readonly userAgent: string | null
     readonly userAgents: ReadonlyArray<string>
     readonly acceptLanguage: string
+    readonly fingerprintPresets: ReadonlyArray<"chrome" | "firefox" | "safari" | "edge" | "chrome-android" | "safari-ios">
   }
   readonly stickyTTL: number
   readonly maxAttempts: number
+  readonly jitterMin: number
+  readonly jitterMax: number
+  readonly accountTokens: number
   readonly stats: {
     readonly attempts: number
     readonly failures: number
@@ -2955,9 +2983,13 @@ export type ExperimentalEgressDisconnectOutput = {
     readonly userAgent: string | null
     readonly userAgents: ReadonlyArray<string>
     readonly acceptLanguage: string
+    readonly fingerprintPresets: ReadonlyArray<"chrome" | "firefox" | "safari" | "edge" | "chrome-android" | "safari-ios">
   }
   readonly stickyTTL: number
   readonly maxAttempts: number
+  readonly jitterMin: number
+  readonly jitterMax: number
+  readonly accountTokens: number
   readonly stats: {
     readonly attempts: number
     readonly failures: number
@@ -3010,9 +3042,13 @@ export type ExperimentalEgressPublicFeedOutput = {
     readonly userAgent: string | null
     readonly userAgents: ReadonlyArray<string>
     readonly acceptLanguage: string
+    readonly fingerprintPresets: ReadonlyArray<"chrome" | "firefox" | "safari" | "edge" | "chrome-android" | "safari-ios">
   }
   readonly stickyTTL: number
   readonly maxAttempts: number
+  readonly jitterMin: number
+  readonly jitterMax: number
+  readonly accountTokens: number
   readonly stats: {
     readonly attempts: number
     readonly failures: number

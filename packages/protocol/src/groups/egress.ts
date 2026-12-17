@@ -46,11 +46,22 @@ export const EgressProxyStats = Schema.Struct({
 }).annotate({ identifier: "Egress.ProxyStats" })
 export type EgressProxyStats = typeof EgressProxyStats.Type
 
+export const EgressFingerprintPreset = Schema.Literals([
+  "chrome",
+  "firefox",
+  "safari",
+  "edge",
+  "chrome-android",
+  "safari-ios",
+])
+export type EgressFingerprintPreset = typeof EgressFingerprintPreset.Type
+
 export const EgressSpoofState = Schema.Struct({
   enabled: Schema.Boolean,
   userAgent: Schema.NullOr(Schema.String),
   userAgents: Schema.Array(Schema.String),
   acceptLanguage: Schema.String,
+  fingerprintPresets: Schema.Array(EgressFingerprintPreset),
 }).annotate({ identifier: "Egress.SpoofState" })
 export type EgressSpoofState = typeof EgressSpoofState.Type
 
@@ -79,6 +90,9 @@ export const EgressState = Schema.Struct({
   spoof: EgressSpoofState,
   stickyTTL: Schema.Number,
   maxAttempts: Schema.Number,
+  jitterMin: Schema.Number,
+  jitterMax: Schema.Number,
+  accountTokens: Schema.Number,
   stats: Schema.Struct({
     attempts: Schema.Number,
     failures: Schema.Number,
@@ -97,12 +111,16 @@ export const EgressUpdatePayload = Schema.Struct({
   standbyProvider: Schema.optional(Schema.NullOr(EgressProvider)),
   warpPoolSize: Schema.optional(Schema.Number),
   autoRotate429: Schema.optional(Schema.Boolean),
+  jitterMin: Schema.optional(Schema.Number),
+  jitterMax: Schema.optional(Schema.Number),
+  accountTokens: Schema.optional(Schema.Array(Schema.String)),
   spoof: Schema.optional(
     Schema.Struct({
       enabled: Schema.optional(Schema.Boolean),
       userAgent: Schema.optional(Schema.NullOr(Schema.String)),
       acceptLanguage: Schema.optional(Schema.String),
       userAgents: Schema.optional(Schema.Array(Schema.String)),
+      fingerprintPresets: Schema.optional(Schema.Array(EgressFingerprintPreset)),
     }),
   ),
 }).annotate({ identifier: "Egress.UpdatePayload" })

@@ -24,9 +24,137 @@ export interface EgressSpoofState {
   readonly userAgent: string | null
   readonly userAgents: readonly string[]
   readonly acceptLanguage: string
+  readonly fingerprintPresets: readonly EgressFingerprintPreset[]
 }
 
 export type EgressQuotaState = "ok" | "cooling" | "spent"
+
+/** A fingerprint preset: a browser family + OS to emulate when rotating identity headers. */
+export type EgressFingerprintPreset = "chrome" | "firefox" | "safari" | "edge" | "chrome-android" | "safari-ios"
+
+export interface EgressFingerprint {
+  readonly userAgent: string
+  readonly accept: string
+  readonly acceptLanguage: string
+  readonly acceptEncoding: string
+  readonly secChUa: string
+  readonly secChUaMobile: string
+  readonly secChUaPlatform: string
+  readonly secFetchSite: string
+  readonly secFetchMode: string
+  readonly secFetchDest: string
+}
+
+export const FINGERPRINT_PRESETS: Record<EgressFingerprintPreset, EgressFingerprint[]> = {
+  chrome: [
+    {
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+      acceptLanguage: "en-US,en;q=0.9",
+      acceptEncoding: "gzip, deflate, br",
+      secChUa: '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+      secChUaMobile: "?0",
+      secChUaPlatform: '"Windows"',
+      secFetchSite: "none",
+      secFetchMode: "navigate",
+      secFetchDest: "document",
+    },
+    {
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+      accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+      acceptLanguage: "en-US,en;q=0.9",
+      acceptEncoding: "gzip, deflate, br",
+      secChUa: '"Google Chrome";v="130", "Chromium";v="130", "Not_A Brand";v="24"',
+      secChUaMobile: "?0",
+      secChUaPlatform: '"Windows"',
+      secFetchSite: "none",
+      secFetchMode: "navigate",
+      secFetchDest: "document",
+    },
+  ],
+  firefox: [
+    {
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
+      accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      acceptLanguage: "en-US,en;q=0.5",
+      acceptEncoding: "gzip, deflate, br",
+      secChUa: "",
+      secChUaMobile: "",
+      secChUaPlatform: "",
+      secFetchSite: "none",
+      secFetchMode: "navigate",
+      secFetchDest: "document",
+    },
+    {
+      userAgent: "Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0",
+      accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      acceptLanguage: "en-US,en;q=0.5",
+      acceptEncoding: "gzip, deflate, br",
+      secChUa: "",
+      secChUaMobile: "",
+      secChUaPlatform: "",
+      secFetchSite: "none",
+      secFetchMode: "navigate",
+      secFetchDest: "document",
+    },
+  ],
+  safari: [
+    {
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
+      accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      acceptLanguage: "en-US,en;q=0.9",
+      acceptEncoding: "gzip, deflate, br",
+      secChUa: "",
+      secChUaMobile: "",
+      secChUaPlatform: "",
+      secFetchSite: "none",
+      secFetchMode: "navigate",
+      secFetchDest: "document",
+    },
+  ],
+  edge: [
+    {
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
+      accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+      acceptLanguage: "en-US,en;q=0.9",
+      acceptEncoding: "gzip, deflate, br",
+      secChUa: '"Microsoft Edge";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+      secChUaMobile: "?0",
+      secChUaPlatform: '"Windows"',
+      secFetchSite: "none",
+      secFetchMode: "navigate",
+      secFetchDest: "document",
+    },
+  ],
+  "chrome-android": [
+    {
+      userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+      accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+      acceptLanguage: "en-US,en;q=0.9",
+      acceptEncoding: "gzip, deflate, br",
+      secChUa: '"Chromium";v="131", "Android WebView";v="131", "Not:A-Brand";v="24"',
+      secChUaMobile: "?1",
+      secChUaPlatform: '"Android"',
+      secFetchSite: "none",
+      secFetchMode: "navigate",
+      secFetchDest: "document",
+    },
+  ],
+  "safari-ios": [
+    {
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+      accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      acceptLanguage: "en-US,en;q=0.9",
+      acceptEncoding: "gzip, deflate, br",
+      secChUa: "",
+      secChUaMobile: "",
+      secChUaPlatform: "",
+      secFetchSite: "none",
+      secFetchMode: "navigate",
+      secFetchDest: "document",
+    },
+  ],
+}
 
 export interface EgressProxyStats {
   readonly label: string
@@ -60,11 +188,15 @@ export interface EgressConfig {
   readonly strategy?: EgressStrategy
   readonly stickyTTL?: number
   readonly maxAttempts?: number
+  readonly jitterMin?: number
+  readonly jitterMax?: number
+  readonly accountTokens?: readonly string[]
   readonly spoof?: {
     readonly enabled?: boolean
     readonly userAgent?: string | null
     readonly acceptLanguage?: string
     readonly userAgents?: readonly string[]
+    readonly fingerprintPresets?: readonly EgressFingerprintPreset[]
   }
 }
 
@@ -120,6 +252,8 @@ export class EgressRouter {
   private maxAttempts = 3
   private rotateCursor = 0
   private uaCursor = 0
+  private fpCursor = 0
+  private sessionCounter = 0
   private totalAttempts = 0
   private totalFailures = 0
   private totalFailovers = 0
@@ -129,7 +263,12 @@ export class EgressRouter {
     userAgent: null,
     userAgents: DEFAULT_USER_AGENTS,
     acceptLanguage: "en-US,en;q=0.9",
+    fingerprintPresets: ["chrome", "firefox", "safari", "edge"],
   }
+  private jitterMin = 0
+  private jitterMax = 0
+  private accountTokens: string[] = []
+  private accountIndex = 0
 
   setOnFailover(listener: ((info: { from: EgressProxy; to?: EgressProxy; status: number }) => void) | undefined) {
     this.onFailover = listener
@@ -212,7 +351,21 @@ export class EgressRouter {
         userAgent: config.spoof.userAgent === undefined ? this.spoof.userAgent : config.spoof.userAgent,
         userAgents: config.spoof.userAgents ?? this.spoof.userAgents,
         acceptLanguage: config.spoof.acceptLanguage ?? this.spoof.acceptLanguage,
+        fingerprintPresets: config.spoof.fingerprintPresets ?? this.spoof.fingerprintPresets,
       }
+    }
+    if (typeof config.jitterMin === "number" && Number.isFinite(config.jitterMin) && config.jitterMin >= 0) {
+      this.jitterMin = config.jitterMin
+    }
+    if (typeof config.jitterMax === "number" && Number.isFinite(config.jitterMax) && config.jitterMax >= 0) {
+      this.jitterMax = config.jitterMax
+    }
+    if (this.jitterMax < this.jitterMin) {
+      this.jitterMax = this.jitterMin
+    }
+    if (config.accountTokens !== undefined) {
+      this.accountTokens = [...config.accountTokens]
+      this.accountIndex = 0
     }
   }
 
@@ -293,6 +446,55 @@ export class EgressRouter {
     const headers = new Headers(init?.headers)
     if (!this.spoof.enabled) return headers
     for (const key of HOP_ADDRESS_HEADERS) headers.delete(key)
+
+    // Check if fingerprint presets are enabled and available
+    const presets = this.spoof.fingerprintPresets ?? []
+    const hasPresets = presets.length > 0
+
+    if (hasPresets) {
+      // Rotate through fingerprints using fpCursor
+      const presetList = presets.flatMap((name) => FINGERPRINT_PRESETS[name] ?? [])
+      if (presetList.length > 0) {
+        const fingerprint = presetList[this.fpCursor++ % presetList.length]
+
+        // Apply all fingerprint headers
+        if (fingerprint?.userAgent && !headers.has("user-agent")) {
+          headers.set("user-agent", fingerprint.userAgent)
+        }
+        if (fingerprint?.accept && !headers.has("accept")) {
+          headers.set("accept", fingerprint.accept)
+        }
+        if (fingerprint?.acceptLanguage && !headers.has("accept-language")) {
+          headers.set("accept-language", fingerprint.acceptLanguage)
+        }
+        if (fingerprint?.acceptEncoding && !headers.has("accept-encoding")) {
+          headers.set("accept-encoding", fingerprint.acceptEncoding)
+        }
+        if (fingerprint?.secChUa && !headers.has("sec-ch-ua")) {
+          headers.set("sec-ch-ua", fingerprint.secChUa)
+        }
+        if (fingerprint?.secChUaMobile && !headers.has("sec-ch-ua-mobile")) {
+          headers.set("sec-ch-ua-mobile", fingerprint.secChUaMobile)
+        }
+        if (fingerprint?.secChUaPlatform && !headers.has("sec-ch-ua-platform")) {
+          headers.set("sec-ch-ua-platform", fingerprint.secChUaPlatform)
+        }
+        if (fingerprint?.secFetchSite && !headers.has("sec-fetch-site")) {
+          headers.set("sec-fetch-site", fingerprint.secFetchSite)
+        }
+        if (fingerprint?.secFetchMode && !headers.has("sec-fetch-mode")) {
+          headers.set("sec-fetch-mode", fingerprint.secFetchMode)
+        }
+        if (fingerprint?.secFetchDest && !headers.has("sec-fetch-dest")) {
+          headers.set("sec-fetch-dest", fingerprint.secFetchDest)
+        }
+
+        // Skip legacy UA rotation when using fingerprints
+        return headers
+      }
+    }
+
+    // Fallback to legacy UA rotation
     const ua =
       this.spoof.userAgent ??
       this.spoof.userAgents[this.uaCursor++ % Math.max(1, this.spoof.userAgents.length)] ??
@@ -328,6 +530,32 @@ export class EgressRouter {
     return until - Date.now() > 60_000 ? "spent" : "cooling"
   }
 
+  // Generate a fresh session ID for each chat (UUID v4-like)
+  private rotateSession(): string {
+    this.sessionCounter++
+    const ts = Date.now().toString(36)
+    const rnd = Math.random().toString(36).slice(2, 10)
+    return `ses_${ts}_${rnd}_${this.sessionCounter}`
+  }
+
+  // Apply jitter delay before sending a request
+  private async applyJitter(): Promise<void> {
+    const min = Math.min(this.jitterMin, this.jitterMax)
+    const max = Math.max(this.jitterMin, this.jitterMax)
+    if (max <= 0) return
+    const delay = min + Math.random() * (max - min)
+    if (delay <= 0) return
+    await new Promise<void>((resolve) => setTimeout(resolve, delay))
+  }
+
+  // Get the next account token in rotation
+  private nextAccountToken(): string | null {
+    if (this.accountTokens.length === 0) return null
+    const token = this.accountTokens[this.accountIndex % this.accountTokens.length]!
+    this.accountIndex++
+    return token
+  }
+
   fetch(base: Fetch): Fetch {
     return async (input, init) => {
       if (!this.activeUrl || !this.activeTier) {
@@ -358,7 +586,20 @@ export class EgressRouter {
         this.counters.set(exit.url, stat)
 
         try {
+          // Apply jitter before request
+          await this.applyJitter()
+
           const headers = this.applySpoofHeaders(init)
+
+          // Rotate session ID and account token
+          const sessionId = this.rotateSession()
+          const accountToken = this.nextAccountToken()
+
+          headers.set("x-opencode-session", sessionId)
+          if (accountToken) {
+            headers.set("authorization", `Bearer ${accountToken}`)
+          }
+
           const proxyUrl = this.isolateUrl(exit, headers)
           const response = await base(input, {
             ...init,
