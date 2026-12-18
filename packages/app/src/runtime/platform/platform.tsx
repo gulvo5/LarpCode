@@ -162,7 +162,7 @@ export type LocalImageDownloadedFile = {
 }
 
 export type LocalImageRuntimeProbe = {
-  activeEngine: "forge" | "comfyui" | "ollama" | "none"
+  activeEngine: "forge" | "comfyui" | "ollama" | "sdcpp" | "none"
   forgeUrl: string
   forgeRunning: boolean
   forgeModels: string[]
@@ -172,6 +172,8 @@ export type LocalImageRuntimeProbe = {
   ollamaUrl: string
   ollamaRunning: boolean
   ollamaImageModels: string[]
+  sdcppReady: boolean
+  sdcppModels: string[]
   modelsDir: string
   downloadedFiles: LocalImageDownloadedFile[]
 }
@@ -191,8 +193,9 @@ export type LocalImageDownloadSnapshot = {
 export type LocalImageGenerateInput = {
   prompt: string
   negativePrompt?: string
-  engine?: "auto" | "forge" | "comfyui" | "ollama"
+  engine?: "auto" | "sdcpp" | "forge" | "comfyui" | "ollama"
   model?: string
+  modelsDir?: string
   width?: number
   height?: number
   steps?: number
@@ -205,7 +208,7 @@ export type LocalImageGenerateInput = {
 
 export type LocalImageGenerateResult = {
   ok: boolean
-  engine?: "forge" | "comfyui" | "ollama"
+  engine?: "sdcpp" | "forge" | "comfyui" | "ollama"
   dataUrl?: string
   seed?: number
   savedPath?: string

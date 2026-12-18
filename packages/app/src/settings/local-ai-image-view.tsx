@@ -75,8 +75,10 @@ function imageFitLabelKey(fit: ImageVramFit) {
   }
 }
 
-function engineBadgeText(engine: "forge" | "comfyui" | "ollama" | "none" | undefined) {
+function engineBadgeText(engine: "sdcpp" | "forge" | "comfyui" | "ollama" | "none" | undefined) {
   switch (engine) {
+    case "sdcpp":
+      return "Built-in (sd.cpp)"
     case "forge":
       return "Forge / A1111"
     case "comfyui":
@@ -89,7 +91,7 @@ function engineBadgeText(engine: "forge" | "comfyui" | "ollama" | "none" | undef
 }
 
 function parseImageEngine(value: string): LocalImageEngineChoice {
-  if (value === "forge" || value === "comfyui" || value === "ollama") return value
+  if (value === "sdcpp" || value === "forge" || value === "comfyui" || value === "ollama") return value
   return "auto"
 }
 
@@ -237,19 +239,21 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
       .map((file) => file.name)
 
     const engineList =
-      chosen === "forge"
-        ? rt.forgeModels
-        : chosen === "comfyui"
-          ? rt.comfyModels
-          : chosen === "ollama"
-            ? rt.ollamaImageModels
-            : rt.activeEngine === "forge"
-              ? rt.forgeModels
-              : rt.activeEngine === "comfyui"
-                ? rt.comfyModels
-                : rt.activeEngine === "ollama"
-                  ? rt.ollamaImageModels
-                  : [...rt.forgeModels, ...rt.comfyModels, ...rt.ollamaImageModels]
+      chosen === "sdcpp"
+        ? rt.sdcppModels
+        : chosen === "forge"
+          ? rt.forgeModels
+          : chosen === "comfyui"
+            ? rt.comfyModels
+            : chosen === "ollama"
+              ? rt.ollamaImageModels
+              : rt.activeEngine === "forge"
+                ? rt.forgeModels
+                : rt.activeEngine === "comfyui"
+                  ? rt.comfyModels
+                  : rt.activeEngine === "ollama"
+                    ? rt.ollamaImageModels
+                    : [...rt.sdcppModels, ...rt.forgeModels, ...rt.comfyModels, ...rt.ollamaImageModels]
 
     return [...new Set([...engineList, ...downloadedCheckpoints])]
   })
@@ -470,6 +474,7 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
               onChange={(event) => setEngine(parseImageEngine(event.currentTarget.value))}
             >
               <option value="auto">{language.t("settings.localAi.image.engine.auto")}</option>
+              <option value="sdcpp">{language.t("settings.localAi.image.engine.sdcpp")}</option>
               <option value="forge">Forge / Automatic1111</option>
               <option value="comfyui">ComfyUI</option>
               <option value="ollama">Ollama Image</option>
@@ -547,6 +552,22 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
       <div class="settings-section">
         <h3 class="settings-section-title">{language.t("settings.localAi.image.engines.title")}</h3>
         <div class="local-ai-image-engines-grid">
+          <div class="local-ai-card">
+            <div class="local-ai-card-header">
+              <div class="local-ai-card-title-row">
+                <Icon name="photo" size="small" />
+                <span class="local-ai-card-title">Built-in Engine (sd.cpp)</span>
+                <Badge>
+                  {runtimeProbe()?.sdcppReady
+                    ? language.t("settings.localAi.runtime.running")
+                    : language.t("settings.localAi.image.runtime.autoInstall")}
+                </Badge>
+              </div>
+              <span class="local-ai-tag-mono">{runtimeProbe()?.sdcppModels.length ?? 0}</span>
+            </div>
+            <p class="text-11-regular text-v2-text-text-muted">Vulkan GPU / CPU · DreamShaper / SDXL / LoRA</p>
+          </div>
+
           <div class="local-ai-card">
             <div class="local-ai-card-header">
               <div class="local-ai-card-title-row">

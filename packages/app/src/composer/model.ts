@@ -384,12 +384,35 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
       const stored = readStoredImageSettings()
       const fullPrompt = applyActiveLoraToPrompt(intent.prompt, stored.activeLora)
 
-      const toastId = showToast({
+      let toastId = showToast({
         variant: "loading",
         title: language.t("settings.localAi.image.chat.generating"),
         description: intent.prompt.slice(0, 96),
         persistent: true,
       })
+
+      let lastDlStamp = ""
+      const dlPoll = platform.getImageGenDownloadStatus
+        ? window.setInterval(() => {
+            void platform
+              .getImageGenDownloadStatus?.()
+              .then((snap) => {
+                if (snap.phase !== "downloading" || !snap.fileName) return
+                const pct = typeof snap.percent === "number" ? `${snap.percent}%` : ""
+                const stamp = `${snap.fileName}:${pct}`
+                if (stamp === lastDlStamp) return
+                lastDlStamp = stamp
+                toaster.dismiss(toastId)
+                toastId = showToast({
+                  variant: "loading",
+                  title: language.t("settings.localAi.image.chat.downloading"),
+                  description: `${snap.fileName} ${pct}`.trim(),
+                  persistent: true,
+                })
+              })
+              .catch(() => undefined)
+          }, 900)
+        : undefined
 
       try {
         const preset =
@@ -398,6 +421,7 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
           prompt: fullPrompt,
           engine: stored.engine,
           model: stored.model.trim() || undefined,
+          modelsDir: stored.modelsDir.trim() || undefined,
           width: preset.width,
           height: preset.height,
           steps: stored.steps,
@@ -416,6 +440,7 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
           ...(typeof res.seed === "number" ? { seed: res.seed } : {}),
         }
       } finally {
+        if (dlPoll !== undefined) window.clearInterval(dlPoll)
         toaster.dismiss(toastId)
       }
     },

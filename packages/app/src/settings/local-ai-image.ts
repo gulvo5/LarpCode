@@ -8,7 +8,7 @@ const STORAGE_ENDPOINTS_KEY = "larpcode.localAi.endpoints.v1"
 const STORAGE_CHAT_IMAGE_MODE_KEY = "larpcode.localAi.chatImageMode.v1"
 export const CHAT_IMAGE_MODE_EVENT = "larpcode:chat-image-mode"
 
-export type LocalImageEngineChoice = "auto" | "forge" | "comfyui" | "ollama"
+export type LocalImageEngineChoice = "auto" | "sdcpp" | "forge" | "comfyui" | "ollama"
 
 export type LocalImageStoredSettings = {
   readonly forgeUrl: string
@@ -57,7 +57,9 @@ export function readStoredImageSettings(): LocalImageStoredSettings {
   if (!raw) return DEFAULT_IMAGE_STORED_SETTINGS
   const engineRaw = readJsonStringField(raw, "engine")
   const engine: LocalImageEngineChoice =
-    engineRaw === "forge" || engineRaw === "comfyui" || engineRaw === "ollama" ? engineRaw : "auto"
+    engineRaw === "sdcpp" || engineRaw === "forge" || engineRaw === "comfyui" || engineRaw === "ollama"
+      ? engineRaw
+      : "auto"
   const stepsRaw = readJsonNumberField(raw, "steps")
   const cfgRaw = readJsonNumberField(raw, "cfgScale")
   return {

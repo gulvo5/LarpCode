@@ -8,6 +8,7 @@ import type {
   LocalImageModel,
   LocalImageRuntimeProbe,
 } from "@opencode/app/desktop"
+import { execFile } from "node:child_process"
 import fsSync from "node:fs"
 import fs from "node:fs/promises"
 import os from "node:os"
@@ -18,6 +19,9 @@ import { normalizeHttpRoot } from "./config-file"
 const DEFAULT_FORGE_URL = "http://127.0.0.1:7860"
 const DEFAULT_COMFYUI_URL = "http://127.0.0.1:8188"
 const DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
+const SDCPP_LATEST_RELEASE_API = "https://api.github.com/repos/leejet/stable-diffusion.cpp/releases/latest"
+const STARTER_CHECKPOINT_URL = "https://huggingface.co/Lykon/DreamShaper/resolve/main/DreamShaper_8_pruned.safetensors"
+const STARTER_CHECKPOINT_NAME = "DreamShaper_8_pruned.safetensors"
 const PROBE_TIMEOUT_MS = 2_500
 
 const BLOCKED_MINOR_TERMS_RE =
@@ -175,7 +179,17 @@ const CivitaiErrorSchema = Schema.Struct({
   message: Schema.optionalKey(Schema.String),
 })
 
+const GitHubReleaseAssetSchema = Schema.Struct({
+  name: Schema.String,
+  browser_download_url: Schema.String,
+})
+
+const GitHubReleaseSchema = Schema.Struct({
+  assets: Schema.Array(GitHubReleaseAssetSchema),
+})
+
 const decodeCivitaiError = Schema.decodeUnknownOption(Schema.fromJsonString(CivitaiErrorSchema))
+const decodeGitHubRelease = Schema.decodeUnknownOption(Schema.fromJsonString(GitHubReleaseSchema))
 
 const decodeHfImageList = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(HfImageItemSchema)))
 const decodeCivitaiResponse = Schema.decodeUnknownOption(Schema.fromJsonString(CivitaiResponseSchema))
@@ -211,6 +225,10 @@ function defaultImageModelsDir(): string {
 
 function defaultGeneratedImagesDir(): string {
   return path.join(os.homedir(), ".larpcode", "generated-images")
+}
+
+function defaultSdCppDir(variant: "vulkan" | "cpu" = "vulkan"): string {
+  return path.join(os.homedir(), ".larpcode", "bin", variant === "cpu" ? "sdcpp-cpu" : "sdcpp")
 }
 
 function hasBlockedMinorContent(...parts: (string | undefined)[]): boolean {
@@ -648,7 +666,7 @@ export const probeImageGenRuntimes = (input?: {
     const ollamaUrl = normalizeHttpRoot(input?.ollamaUrl, DEFAULT_OLLAMA_URL)
     const modelsDir = input?.modelsDir?.trim() || defaultImageModelsDir()
 
-    const [forgeRes, comfyStatsRes, comfyInfoRes, ollamaRes, downloadedFiles] = await Promise.all([
+    const [forgeRes, comfyStatsRes, comfyInfoRes, ollamaRes, downloadedFiles, sdCliVulkan, sdCliCpu] = await Promise.all([
       fetch(`${forgeUrl}/sdapi/v1/sd-models`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) }).catch(() => undefined),
       fetch(`${comfyUrl}/system_stats`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) }).catch(() => undefined),
       fetch(`${comfyUrl}/object_info/CheckpointLoaderSimple`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) }).catch(
@@ -656,6 +674,8 @@ export const probeImageGenRuntimes = (input?: {
       ),
       fetch(`${ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) }).catch(() => undefined),
       listDownloadedWeights(modelsDir),
+      findSdCppBinary(defaultSdCppDir("vulkan")),
+      findSdCppBinary(defaultSdCppDir("cpu")),
     ])
 
     let forgeModels: string[] = []
@@ -686,6 +706,8 @@ export const probeImageGenRuntimes = (input?: {
       }
     }
 
+    const sdcppReady = Boolean(sdCliVulkan || sdCliCpu)
+    const sdcppModels = downloadedFiles.filter((file) => file.kind !== "lora").map((file) => file.name)
     const forgeRunning = Boolean(forgeRes?.ok)
     const comfyRunning = Boolean(comfyStatsRes?.ok || comfyInfoRes?.ok)
     const ollamaRunning = Boolean(ollamaRes?.ok)
@@ -695,7 +717,9 @@ export const probeImageGenRuntimes = (input?: {
         ? "comfyui"
         : ollamaRunning && ollamaImageModels.length > 0
           ? "ollama"
-          : "none"
+          : sdcppReady || sdcppModels.length > 0
+            ? "sdcpp"
+            : "none"
 
     return {
       activeEngine,
@@ -708,10 +732,102 @@ export const probeImageGenRuntimes = (input?: {
       ollamaUrl,
       ollamaRunning,
       ollamaImageModels,
+      sdcppReady,
+      sdcppModels,
       modelsDir,
       downloadedFiles,
     }
   })
+
+async function downloadBinaryStreamToFile(input: {
+  readonly url: string
+  readonly destPath: string
+  readonly label: string
+  readonly token: string
+}): Promise<LocalImageDownloadSnapshot> {
+  const targetDir = path.dirname(input.destPath)
+  await fs.mkdir(targetDir, { recursive: true })
+  const partPath = `${input.destPath}.part`
+  const safeFileName = path.basename(input.label)
+
+  const taskId = `imgdl-${Date.now()}`
+  activeDownloadAbort?.abort()
+  const controller = new AbortController()
+  activeDownloadAbort = controller
+  setDownloadState({ taskId, phase: "downloading", fileName: safeFileName, percent: 0, downloadedBytes: 0 })
+
+  const res = await fetchModelBinaryWithRedirects(input.url, input.token, controller.signal)
+
+  if (res instanceof Error || !res.ok || !res.body) {
+    const rawErrBody = !(res instanceof Error) ? await res.text().catch(() => "") : ""
+    await fs.rm(partPath, { force: true }).catch(() => undefined)
+    if (controller.signal.aborted) {
+      return setDownloadState({ taskId, phase: "cancelled", fileName: safeFileName })
+    }
+    if (res instanceof Error) {
+      return setDownloadState({ taskId, phase: "error", fileName: safeFileName, error: res.message })
+    }
+    const parsedErr = decodeCivitaiError(rawErrBody)
+    const apiMessage = Option.isSome(parsedErr) ? parsedErr.value.message?.trim() : undefined
+    const errText =
+      res.status === 401
+        ? `HTTP 401 (Civitai API token required): ${apiMessage || "Creator requires login to download this asset."}`
+        : apiMessage
+          ? `HTTP ${res.status}: ${apiMessage}`
+          : `HTTP ${res.status}`
+    return setDownloadState({
+      taskId,
+      phase: "error",
+      fileName: safeFileName,
+      error: errText,
+    })
+  }
+
+  const totalBytes = Number(res.headers.get("content-length") || "0") || undefined
+  const reader = res.body.getReader()
+  const stream = fsSync.createWriteStream(partPath)
+  let downloadedBytes = 0
+
+  const outcome = await (async () => {
+    for (;;) {
+      if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError")
+      const chunk = await reader.read()
+      if (chunk.done) break
+      stream.write(Buffer.from(chunk.value))
+      downloadedBytes += chunk.value.byteLength
+      const percent = totalBytes && totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : undefined
+      setDownloadState({ taskId, phase: "downloading", fileName: safeFileName, downloadedBytes, totalBytes, percent })
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      stream.end(() => resolve())
+      stream.on("error", reject)
+    })
+    await fs.rename(partPath, input.destPath)
+    return true
+  })().catch((error) => (error instanceof Error ? error : new Error(String(error))))
+
+  if (activeDownloadAbort === controller) activeDownloadAbort = undefined
+
+  if (outcome instanceof Error) {
+    stream.destroy()
+    await fs.rm(partPath, { force: true }).catch(() => undefined)
+    if (controller.signal.aborted) {
+      return setDownloadState({ taskId, phase: "cancelled", fileName: safeFileName })
+    }
+    return setDownloadState({ taskId, phase: "error", fileName: safeFileName, error: outcome.message })
+  }
+
+  return setDownloadState({
+    taskId,
+    phase: "completed",
+    fileName: safeFileName,
+    downloadedBytes,
+    totalBytes: totalBytes ?? downloadedBytes,
+    percent: 100,
+    savedPath: input.destPath,
+  })
+}
 
 /** Downloads a remote HuggingFace / Civitai / Civitai Red image model file to disk with progress tracking. */
 export const downloadImageGenModel = (input: {
@@ -736,88 +852,13 @@ export const downloadImageGenModel = (input: {
     const safeFileName = path.basename(input.fileName.trim() || "model.safetensors").replace(/[^\w.\-+() ]+/g, "_")
     const subFolder = input.kind === "lora" ? "loras" : input.kind === "diffusion" ? "diffusion" : "checkpoints"
     const baseDir = input.modelsDir?.trim() || defaultImageModelsDir()
-    const targetDir = path.join(baseDir, subFolder)
-    await fs.mkdir(targetDir, { recursive: true })
-    const destPath = path.join(targetDir, safeFileName)
-    const partPath = `${destPath}.part`
+    const destPath = path.join(baseDir, subFolder, safeFileName)
 
-    const taskId = `imgdl-${Date.now()}`
-    activeDownloadAbort?.abort()
-    const controller = new AbortController()
-    activeDownloadAbort = controller
-    setDownloadState({ taskId, phase: "downloading", fileName: safeFileName, percent: 0, downloadedBytes: 0 })
-
-    const token = input.civitaiToken?.trim() ?? ""
-    const res = await fetchModelBinaryWithRedirects(cleanUrl, token, controller.signal)
-
-    if (res instanceof Error || !res.ok || !res.body) {
-      const rawErrBody = !(res instanceof Error) ? await res.text().catch(() => "") : ""
-      await fs.rm(partPath, { force: true }).catch(() => undefined)
-      if (controller.signal.aborted) {
-        return setDownloadState({ taskId, phase: "cancelled", fileName: safeFileName })
-      }
-      if (res instanceof Error) {
-        return setDownloadState({ taskId, phase: "error", fileName: safeFileName, error: res.message })
-      }
-      const parsedErr = decodeCivitaiError(rawErrBody)
-      const apiMessage = Option.isSome(parsedErr) ? parsedErr.value.message?.trim() : undefined
-      const errText =
-        res.status === 401
-          ? `HTTP 401 (Civitai API token required): ${apiMessage || "Creator requires login to download this asset."}`
-          : apiMessage
-            ? `HTTP ${res.status}: ${apiMessage}`
-            : `HTTP ${res.status}`
-      return setDownloadState({
-        taskId,
-        phase: "error",
-        fileName: safeFileName,
-        error: errText,
-      })
-    }
-
-    const totalBytes = Number(res.headers.get("content-length") || "0") || undefined
-    const reader = res.body.getReader()
-    const stream = fsSync.createWriteStream(partPath)
-    let downloadedBytes = 0
-
-    const outcome = await (async () => {
-      for (;;) {
-        if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError")
-        const chunk = await reader.read()
-        if (chunk.done) break
-        stream.write(Buffer.from(chunk.value))
-        downloadedBytes += chunk.value.byteLength
-        const percent = totalBytes && totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : undefined
-        setDownloadState({ taskId, phase: "downloading", fileName: safeFileName, downloadedBytes, totalBytes, percent })
-      }
-
-      await new Promise<void>((resolve, reject) => {
-        stream.end(() => resolve())
-        stream.on("error", reject)
-      })
-      await fs.rename(partPath, destPath)
-      return true
-    })().catch((error) => (error instanceof Error ? error : new Error(String(error))))
-
-    if (activeDownloadAbort === controller) activeDownloadAbort = undefined
-
-    if (outcome instanceof Error) {
-      stream.destroy()
-      await fs.rm(partPath, { force: true }).catch(() => undefined)
-      if (controller.signal.aborted) {
-        return setDownloadState({ taskId, phase: "cancelled", fileName: safeFileName })
-      }
-      return setDownloadState({ taskId, phase: "error", fileName: safeFileName, error: outcome.message })
-    }
-
-    return setDownloadState({
-      taskId,
-      phase: "completed",
-      fileName: safeFileName,
-      downloadedBytes,
-      totalBytes: totalBytes ?? downloadedBytes,
-      percent: 100,
-      savedPath: destPath,
+    return downloadBinaryStreamToFile({
+      url: cleanUrl,
+      destPath,
+      label: safeFileName,
+      token: input.civitaiToken?.trim() ?? "",
     })
   })
 
@@ -1012,7 +1053,295 @@ async function runOllamaImageGen(
   }
 }
 
-/** Generates an image locally via Forge / Automatic1111, ComfyUI, or native Ollama image models. */
+async function findSdCppBinary(rootDir: string): Promise<string | undefined> {
+  const exeNames = process.platform === "win32" ? new Set(["sd-cli.exe", "sd.exe"]) : new Set(["sd-cli", "sd"])
+  const entries = await fs.readdir(rootDir, { withFileTypes: true }).catch(() => [])
+
+  for (const entry of entries) {
+    const full = path.join(rootDir, entry.name)
+    if (entry.isFile() && exeNames.has(entry.name.toLowerCase())) return full
+    if (entry.isDirectory()) {
+      const nested = await findSdCppBinary(full)
+      if (nested) return nested
+    }
+  }
+
+  return undefined
+}
+
+function runChildCommand(
+  cmd: string,
+  args: string[],
+  options: { readonly cwd?: string; readonly timeoutMs: number },
+): Promise<{ readonly ok: boolean; readonly stderr: string; readonly stdout: string }> {
+  return new Promise((resolve) => {
+    execFile(
+      cmd,
+      args,
+      {
+        cwd: options.cwd,
+        timeout: options.timeoutMs,
+        windowsHide: true,
+        maxBuffer: 8 * 1024 * 1024,
+      },
+      (err, stdout, stderr) => {
+        resolve({
+          ok: !err,
+          stdout: String(stdout || ""),
+          stderr: String(stderr || (err instanceof Error ? err.message : "")),
+        })
+      },
+    )
+  })
+}
+
+async function extractZipArchive(zipPath: string, destDir: string): Promise<{ readonly ok: boolean; readonly error?: string }> {
+  await fs.mkdir(destDir, { recursive: true })
+
+  if (process.platform === "win32") {
+    const escapedZip = zipPath.replace(/'/g, "''")
+    const escapedDest = destDir.replace(/'/g, "''")
+    const res = await runChildCommand(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        `Expand-Archive -LiteralPath '${escapedZip}' -DestinationPath '${escapedDest}' -Force`,
+      ],
+      { timeoutMs: 120_000 },
+    )
+    if (!res.ok) return { ok: false, error: res.stderr || "Expand-Archive failed" }
+    return { ok: true }
+  }
+
+  const res = await runChildCommand("unzip", ["-o", zipPath, "-d", destDir], { timeoutMs: 120_000 })
+  if (!res.ok) return { ok: false, error: res.stderr || "unzip failed" }
+  return { ok: true }
+}
+
+async function selectSdCppAssetUrl(variant: "vulkan" | "cpu"): Promise<string | undefined> {
+  const res = await fetch(SDCPP_LATEST_RELEASE_API, {
+    headers: { Accept: "application/vnd.github+json", "User-Agent": "LarpCode-Desktop" },
+    signal: AbortSignal.timeout(10_000),
+  }).catch(() => undefined)
+  if (!res?.ok) return undefined
+
+  const parsed = decodeGitHubRelease(await res.text().catch(() => ""))
+  if (Option.isNone(parsed)) return undefined
+
+  const assets = parsed.value.assets
+  if (process.platform === "win32") {
+    const want = variant === "cpu" ? /bin-win-cpu-x64\.zip$/i : /bin-win-vulkan-x64\.zip$/i
+    return (
+      assets.find((item) => want.test(item.name))?.browser_download_url ??
+      assets.find((item) => /bin-win-cpu-x64\.zip$/i.test(item.name))?.browser_download_url
+    )
+  }
+
+  if (process.platform === "darwin") {
+    return assets.find((item) => /bin-darwin-macos.*arm64\.zip$/i.test(item.name))?.browser_download_url
+  }
+
+  return assets.find((item) => /bin-linux.*x64.*\.zip$/i.test(item.name))?.browser_download_url
+}
+
+async function ensureSdCppBinary(variant: "vulkan" | "cpu"): Promise<{ readonly binPath?: string; readonly error?: string }> {
+  const targetDir = defaultSdCppDir(variant)
+  const existing = await findSdCppBinary(targetDir)
+  if (existing) return { binPath: existing }
+
+  const assetUrl = await selectSdCppAssetUrl(variant)
+  if (!assetUrl) return { error: `Failed to resolve stable-diffusion.cpp (${variant}) release URL` }
+
+  const zipPath = path.join(os.tmpdir(), `larpcode-sdcpp-${variant}-${Date.now()}.zip`)
+  try {
+    const dl = await downloadBinaryStreamToFile({
+      url: assetUrl,
+      destPath: zipPath,
+      label: `sd-cli (${variant})`,
+      token: "",
+    })
+    if (dl.phase !== "completed") return { error: dl.error || "Failed to download sd.cpp runtime" }
+
+    const extracted = await extractZipArchive(zipPath, targetDir)
+    if (!extracted.ok) return { error: extracted.error }
+
+    const binPath = await findSdCppBinary(targetDir)
+    if (!binPath) return { error: "sd-cli binary missing after extraction" }
+    if (process.platform !== "win32") {
+      await fs.chmod(binPath, 0o755).catch(() => undefined)
+    }
+    return { binPath }
+  } finally {
+    await fs.rm(zipPath, { force: true }).catch(() => undefined)
+  }
+}
+
+async function findOrProvisionCheckpoint(
+  modelsDir: string,
+  requestedModel?: string,
+): Promise<{ readonly checkpointPath?: string; readonly error?: string }> {
+  const files = await listDownloadedWeights(modelsDir)
+  const checkpoints = files.filter((file) => file.kind !== "lora")
+  const cleanReq = requestedModel?.trim()
+
+  if (cleanReq) {
+    if (path.isAbsolute(cleanReq) && fsSync.existsSync(cleanReq)) {
+      return { checkpointPath: cleanReq }
+    }
+    const matched = checkpoints.find(
+      (file) => file.name === cleanReq || file.name.toLowerCase().includes(cleanReq.toLowerCase()),
+    )
+    if (matched) return { checkpointPath: matched.path }
+  }
+
+  if (checkpoints.length > 0) return { checkpointPath: checkpoints[0].path }
+
+  const starterPath = path.join(modelsDir, "checkpoints", STARTER_CHECKPOINT_NAME)
+  const dl = await downloadBinaryStreamToFile({
+    url: STARTER_CHECKPOINT_URL,
+    destPath: starterPath,
+    label: STARTER_CHECKPOINT_NAME,
+    token: "",
+  })
+  if (dl.phase !== "completed") {
+    return { error: dl.error || `Failed to download starter model ${STARTER_CHECKPOINT_NAME}` }
+  }
+  return { checkpointPath: starterPath }
+}
+
+function isSd15CheckpointFile(filePath: string): boolean {
+  const name = path.basename(filePath).toLowerCase()
+  if (/(sdxl|xl|pony|illustrious|flux|sd3)/.test(name)) return false
+  return /(dreamshaper_[0-9]|sd15|sd1\.5|chillout|urpm|v1-5|hassaku\(sd1\.5\)|realistic_?vision)/.test(name)
+}
+
+async function executeSdCppOnce(input: {
+  readonly binPath: string
+  readonly checkpointPath: string
+  readonly lorasDir: string
+  readonly prompt: string
+  readonly negativePrompt?: string
+  readonly width: number
+  readonly height: number
+  readonly steps: number
+  readonly cfgScale: number
+  readonly seed: number
+  readonly outPath: string
+}): Promise<{ readonly ok: boolean; readonly stderr: string }> {
+  const args = [
+    "-m",
+    input.checkpointPath,
+    "-p",
+    input.prompt,
+    "-W",
+    String(input.width),
+    "-H",
+    String(input.height),
+    "--steps",
+    String(input.steps),
+    "--cfg-scale",
+    String(input.cfgScale),
+    "-s",
+    String(input.seed),
+    "--vae-tiling",
+    "-o",
+    input.outPath,
+  ]
+
+  if (input.negativePrompt?.trim()) {
+    args.push("-n", input.negativePrompt.trim())
+  }
+  if (fsSync.existsSync(input.lorasDir)) {
+    args.push("--lora-model-dir", input.lorasDir)
+  }
+
+  const run = await runChildCommand(input.binPath, args, {
+    cwd: path.dirname(input.binPath),
+    timeoutMs: 360_000,
+  })
+  return { ok: run.ok && fsSync.existsSync(input.outPath), stderr: run.stderr }
+}
+
+async function runSdCppTxt2Img(input: LocalImageGenerateInput, modelsDir: string): Promise<LocalImageGenerateResult> {
+  const seed =
+    typeof input.seed === "number" && input.seed >= 0 ? Math.round(input.seed) : Math.floor(Math.random() * 1_000_000_000)
+
+  const ckpt = await findOrProvisionCheckpoint(modelsDir, input.model)
+  if (!ckpt.checkpointPath) {
+    return { ok: false, error: ckpt.error || "No checkpoint available for built-in image engine" }
+  }
+
+  const rawWidth = Math.max(256, Math.min(2048, Math.round(input.width ?? 1024)))
+  const rawHeight = Math.max(256, Math.min(2048, Math.round(input.height ?? 1024)))
+  const isSd15Default = rawWidth === 1024 && rawHeight === 1024 && isSd15CheckpointFile(ckpt.checkpointPath)
+  const width = isSd15Default ? 512 : rawWidth
+  const height = isSd15Default ? 512 : rawHeight
+  const steps = Math.max(1, Math.min(80, Math.round(input.steps ?? 20)))
+  const cfgScale = Math.max(1, Math.min(25, input.cfgScale ?? 7))
+
+  const outDir = defaultGeneratedImagesDir()
+  await fs.mkdir(outDir, { recursive: true })
+  const outPath = path.join(outDir, `sdcpp-${Date.now()}.png`)
+  const lorasDir = path.join(modelsDir, "loras")
+
+  const primary = await ensureSdCppBinary("vulkan")
+  if (!primary.binPath) {
+    return { ok: false, error: primary.error || "Failed to initialize built-in image engine" }
+  }
+
+  let run = await executeSdCppOnce({
+    binPath: primary.binPath,
+    checkpointPath: ckpt.checkpointPath,
+    lorasDir,
+    prompt: input.prompt.trim(),
+    negativePrompt: input.negativePrompt,
+    width,
+    height,
+    steps,
+    cfgScale,
+    seed,
+    outPath,
+  })
+
+  if (!run.ok && process.platform === "win32") {
+    const cpu = await ensureSdCppBinary("cpu")
+    if (cpu.binPath) {
+      run = await executeSdCppOnce({
+        binPath: cpu.binPath,
+        checkpointPath: ckpt.checkpointPath,
+        lorasDir,
+        prompt: input.prompt.trim(),
+        negativePrompt: input.negativePrompt,
+        width,
+        height,
+        steps,
+        cfgScale,
+        seed,
+        outPath,
+      })
+    }
+  }
+
+  if (!run.ok) {
+    return {
+      ok: false,
+      error: run.stderr.trim().split(/\r?\n/).slice(-3).join(" ") || "Built-in sd.cpp failed to generate image",
+    }
+  }
+
+  const pngBytes = await fs.readFile(outPath)
+  return {
+    ok: true,
+    engine: "sdcpp",
+    seed,
+    dataUrl: `data:image/png;base64,${pngBytes.toString("base64")}`,
+    savedPath: outPath,
+  }
+}
+
+/** Generates an image locally via Forge, ComfyUI, Ollama Image, or built-in auto-installed sd.cpp engine. */
 export const generateLocalImage = (input: LocalImageGenerateInput): Effect.Effect<LocalImageGenerateResult> =>
   Effect.promise(async () => {
     const prompt = input.prompt.trim()
@@ -1026,8 +1355,9 @@ export const generateLocalImage = (input: LocalImageGenerateInput): Effect.Effec
     const forgeUrl = normalizeHttpRoot(input.forgeUrl, DEFAULT_FORGE_URL)
     const comfyUrl = normalizeHttpRoot(input.comfyUrl, DEFAULT_COMFYUI_URL)
     const ollamaUrl = normalizeHttpRoot(input.ollamaUrl, DEFAULT_OLLAMA_URL)
+    const modelsDir = input.modelsDir?.trim() || defaultImageModelsDir()
 
-    const probe = await Effect.runPromise(probeImageGenRuntimes({ forgeUrl, comfyUrl, ollamaUrl }))
+    const probe = await Effect.runPromise(probeImageGenRuntimes({ forgeUrl, comfyUrl, ollamaUrl, modelsDir }))
     const preferred = input.engine && input.engine !== "auto" ? input.engine : probe.activeEngine
 
     if (preferred === "forge") {
@@ -1060,8 +1390,5 @@ export const generateLocalImage = (input: LocalImageGenerateInput): Effect.Effec
       return runOllamaImageGen(input, ollamaUrl, model)
     }
 
-    return {
-      ok: false,
-      error: "No local image engine is running. Start Forge WebUI (port 7860), ComfyUI (port 8188), or pull x/z-image-turbo in Ollama.",
-    }
+    return runSdCppTxt2Img(input, modelsDir)
   })

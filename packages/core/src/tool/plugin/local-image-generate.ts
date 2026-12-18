@@ -2,6 +2,8 @@ export * as LocalImageGenerateTool from "./local-image-generate.js"
 
 import { ToolFailure } from "@opencode/ai/effect"
 import type { Context } from "@opencode/plugin/effect/plugin"
+import { execFile } from "node:child_process"
+import fsSync from "node:fs"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -99,7 +101,7 @@ export const Input = Schema.Struct({
   negativePrompt: Schema.optionalKey(Schema.String).annotate({
     description: "Optional negative prompt terms to exclude",
   }),
-  engine: Schema.optionalKey(Schema.Literals(["auto", "forge", "comfyui", "ollama"])),
+  engine: Schema.optionalKey(Schema.Literals(["auto", "sdcpp", "forge", "comfyui", "ollama"])),
   model: Schema.optionalKey(Schema.String),
   width: Schema.optionalKey(Schema.Number),
   height: Schema.optionalKey(Schema.Number),
@@ -245,6 +247,80 @@ async function generateViaOllama(input: typeof Input.Type, model: string): Promi
   return { path: savedPath, engine: "ollama" }
 }
 
+async function findSdCli(dir: string): Promise<string | undefined> {
+  const names = process.platform === "win32" ? new Set(["sd-cli.exe", "sd.exe"]) : new Set(["sd-cli", "sd"])
+  const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => [])
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name)
+    if (entry.isFile() && names.has(entry.name.toLowerCase())) return full
+    if (entry.isDirectory()) {
+      const sub = await findSdCli(full)
+      if (sub) return sub
+    }
+  }
+  return undefined
+}
+
+async function generateViaSdCpp(input: typeof Input.Type): Promise<{ readonly path: string; readonly engine: string; readonly seed: number }> {
+  const binPath =
+    (await findSdCli(path.join(os.homedir(), ".larpcode", "bin", "sdcpp"))) ??
+    (await findSdCli(path.join(os.homedir(), ".larpcode", "bin", "sdcpp-cpu")))
+  if (!binPath) {
+    throw new ToolFailure({
+      message: "Built-in sd-cli engine is not installed yet. Send one photo request in chat first to auto-install it.",
+    })
+  }
+
+  const ckptDir = path.join(os.homedir(), ".larpcode", "image-models", "checkpoints")
+  const ckpts = (await fs.readdir(ckptDir).catch(() => [])).filter((name) => /\.(safetensors|ckpt|gguf)$/i.test(name))
+  const req = input.model?.trim().toLowerCase()
+  const chosen = (req ? ckpts.find((c) => c.toLowerCase().includes(req)) : undefined) ?? ckpts[0]
+  if (!chosen) {
+    throw new ToolFailure({
+      message: "No local checkpoint downloaded yet in ~/.larpcode/image-models/checkpoints.",
+    })
+  }
+
+  const seed = Math.floor(Math.random() * 1_000_000_000)
+  const dir = path.join(os.homedir(), ".larpcode", "generated-images")
+  await fs.mkdir(dir, { recursive: true })
+  const outPath = path.join(dir, `chat-sdcpp-${Date.now()}.png`)
+  const lorasDir = path.join(os.homedir(), ".larpcode", "image-models", "loras")
+  const args = [
+    "-m",
+    path.join(ckptDir, chosen),
+    "-p",
+    input.prompt.trim(),
+    "-W",
+    String(Math.max(256, Math.min(2048, Math.round(input.width ?? 512)))),
+    "-H",
+    String(Math.max(256, Math.min(2048, Math.round(input.height ?? 512)))),
+    "--steps",
+    String(Math.max(1, Math.min(80, Math.round(input.steps ?? 20)))),
+    "--cfg-scale",
+    String(Math.max(1, Math.min(25, input.cfgScale ?? 7))),
+    "-s",
+    String(seed),
+    "--vae-tiling",
+    "-o",
+    outPath,
+  ]
+  if (input.negativePrompt?.trim()) args.push("-n", input.negativePrompt.trim())
+  if (fsSync.existsSync(lorasDir)) args.push("--lora-model-dir", lorasDir)
+
+  await new Promise<void>((resolve, reject) => {
+    execFile(binPath, args, { cwd: path.dirname(binPath), windowsHide: true, timeout: 360_000 }, (err, _stdout, stderr) => {
+      if (err || !fsSync.existsSync(outPath)) {
+        reject(new ToolFailure({ message: String(stderr || err?.message || "sd-cli failed") }))
+        return
+      }
+      resolve()
+    })
+  })
+
+  return { path: outPath, engine: "sdcpp", seed }
+}
+
 async function executeLocalImage(input: typeof Input.Type): Promise<{ readonly path: string; readonly engine: string; readonly seed?: number }> {
   if (BLOCKED_MINOR_TERMS_RE.test(input.prompt) || (input.negativePrompt && BLOCKED_MINOR_TERMS_RE.test(input.negativePrompt))) {
     throw new ToolFailure({ message: "Prompt blocked by safety policy" })
@@ -277,7 +353,7 @@ async function executeLocalImage(input: typeof Input.Type): Promise<{ readonly p
         ? "comfyui"
         : ollamaRes?.ok && ollamaImages.length > 0
           ? "ollama"
-          : "none"
+          : "sdcpp"
 
   if (engine === "forge") {
     if (!forgeRes?.ok) throw new ToolFailure({ message: "Forge WebUI is not running on port 7860" })
@@ -294,9 +370,7 @@ async function executeLocalImage(input: typeof Input.Type): Promise<{ readonly p
     return generateViaOllama(input, model)
   }
 
-  throw new ToolFailure({
-    message: "No local image engine is running. Start Forge WebUI (7860), ComfyUI (8188), or pull x/z-image-turbo in Ollama.",
-  })
+  return generateViaSdCpp(input)
 }
 
 export const Plugin = {

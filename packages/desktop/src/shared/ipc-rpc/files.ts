@@ -321,7 +321,7 @@ const LocalImageDownloadedFileSchema = Schema.Struct({
 })
 
 const LocalImageRuntimeProbeSchema = Schema.Struct({
-  activeEngine: Schema.Literals(["forge", "comfyui", "ollama", "none"]),
+  activeEngine: Schema.Literals(["forge", "comfyui", "ollama", "sdcpp", "none"]),
   forgeUrl: Schema.String,
   forgeRunning: Schema.Boolean,
   forgeModels: Schema.Array(Schema.String),
@@ -331,6 +331,8 @@ const LocalImageRuntimeProbeSchema = Schema.Struct({
   ollamaUrl: Schema.String,
   ollamaRunning: Schema.Boolean,
   ollamaImageModels: Schema.Array(Schema.String),
+  sdcppReady: Schema.Boolean,
+  sdcppModels: Schema.Array(Schema.String),
   modelsDir: Schema.String,
   downloadedFiles: Schema.Array(LocalImageDownloadedFileSchema),
 })
@@ -396,8 +398,9 @@ export const FilesGenerateLocalImage = Rpc.make("FilesGenerateLocalImage", {
   payload: {
     prompt: Schema.String,
     negativePrompt: Schema.optional(Schema.String),
-    engine: Schema.optional(Schema.Literals(["auto", "forge", "comfyui", "ollama"])),
+    engine: Schema.optional(Schema.Literals(["auto", "sdcpp", "forge", "comfyui", "ollama"])),
     model: Schema.optional(Schema.String),
+    modelsDir: Schema.optional(Schema.String),
     width: Schema.optional(Schema.Number),
     height: Schema.optional(Schema.Number),
     steps: Schema.optional(Schema.Number),
@@ -409,7 +412,7 @@ export const FilesGenerateLocalImage = Rpc.make("FilesGenerateLocalImage", {
   },
   success: Schema.Struct({
     ok: Schema.Boolean,
-    engine: Schema.optional(Schema.Literals(["forge", "comfyui", "ollama"])),
+    engine: Schema.optional(Schema.Literals(["sdcpp", "forge", "comfyui", "ollama"])),
     dataUrl: Schema.optional(Schema.String),
     seed: Schema.optional(Schema.Number),
     savedPath: Schema.optional(Schema.String),
