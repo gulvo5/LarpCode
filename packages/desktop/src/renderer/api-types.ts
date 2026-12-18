@@ -1,4 +1,10 @@
-import type { LocalAiTaskSnapshot, LocalHardwareProfile, LocalRuntimesProbe } from "@opencode/app/desktop"
+import type {
+  GitHubVerifyResult,
+  LocalAiTaskSnapshot,
+  LocalHardwareProfile,
+  LocalHuggingFaceModel,
+  LocalRuntimesProbe,
+} from "@opencode/app/desktop"
 import type { DesktopMenuAction, DesktopZoomLevel } from "@opencode/app/desktop-menu"
 import type { DesktopNativeBundle } from "@opencode/app/i18n/desktop-native"
 import type { StorageSnapshot } from "../shared/ipc-transport"
@@ -64,6 +70,11 @@ export type ElectronAPI = {
   }): Promise<{ path: string }>
   sendWebhook(input: { url: string; body: string }): Promise<{ ok: boolean; status?: number; error?: string }>
   detectLocalHardware(): Promise<LocalHardwareProfile>
+  fetchHuggingFaceModels(input?: {
+    search?: string
+    sort?: "trending" | "downloads"
+    limit?: number
+  }): Promise<LocalHuggingFaceModel[]>
   probeLocalRuntimes(input?: { ollamaUrl?: string; lmstudioUrl?: string }): Promise<LocalRuntimesProbe>
   ensureOllamaReady(input?: { ollamaUrl?: string }): Promise<LocalAiTaskSnapshot>
   pullLocalModel(input: { modelTag: string; ollamaUrl?: string }): Promise<LocalAiTaskSnapshot>
@@ -74,6 +85,12 @@ export type ElectronAPI = {
     providerID: "ollama" | "lmstudio"
     baseURL: string
     defaultModel?: string
+  }): Promise<{ path: string }>
+  verifyGitHubToken(input: { token: string }): Promise<GitHubVerifyResult>
+  writeUserProfileConfig(input: {
+    nickname?: string
+    githubToken?: string
+    githubConnected: boolean
   }): Promise<{ path: string }>
   getWindowFocused(): Promise<boolean>
   requestAttention(): Promise<void>

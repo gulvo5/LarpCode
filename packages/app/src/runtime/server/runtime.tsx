@@ -43,6 +43,7 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { showToast } from "@/shell/notifications/toast"
 import { formatServerError } from "./errors"
 import { createPluginStorePersistence, syncPersistedStoreServers } from "@/settings/providers/plugin-store"
+import { useProfileGitHubMcpSync } from "@/settings/profile-mcp"
 import { useSettings } from "@/settings/model"
 import { timelinePreset } from "@opencode/session-ui/timeline/detail"
 import type { SessionInfo } from "@opencode/client/promise"
@@ -287,6 +288,14 @@ function createServerController(
         }),
       )
       .catch(() => undefined)
+  })
+  useProfileGitHubMcpSync({
+    ready: () => settings.ready() && sdk.connection.status() === "connected",
+    location: () => data.location.default(),
+    api: () => sdk.api,
+    data: () => data,
+    connected: settings.profile.githubConnected,
+    token: settings.profile.githubToken,
   })
   onCleanup(data.on("session.deleted", (event) => sessionPreferences.forget(connKey, event.data.sessionID)))
 

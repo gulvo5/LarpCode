@@ -16,6 +16,52 @@ type Entry<Tab> = {
 }
 
 export const clientSettings: Entry<SettingsRootTab>[] = [
+  {
+    tab: "profile",
+    label: "settings.tab.profile",
+    keywords: "profile account avatar nickname bio github mcp token",
+  },
+  {
+    tab: "profile",
+    label: "settings.profile.nickname.title",
+    target: "settings-profile-nickname",
+    description: "settings.profile.nickname.description",
+    keywords: "name nickname handle user identity",
+  },
+  {
+    tab: "profile",
+    label: "settings.profile.github.title",
+    target: "settings-profile-github",
+    description: "settings.profile.github.description",
+    keywords: "github pat token mcp global integration repository",
+  },
+  {
+    tab: "profile",
+    label: "settings.profile.banner.title",
+    target: "settings-profile-banner",
+    description: "settings.profile.banner.description",
+    keywords: "profile banner cover theme image",
+  },
+  {
+    tab: "profile",
+    label: "settings.profile.status.title",
+    target: "settings-profile-status",
+    description: "settings.profile.status.description",
+    keywords: "status coding review focus afk availability",
+  },
+  {
+    tab: "profile",
+    label: "settings.profile.stats.title",
+    target: "settings-profile-stats",
+    keywords: "stats activity streak sessions tokens heatmap model",
+  },
+  {
+    tab: "profile",
+    label: "settings.profile.backup.title",
+    target: "settings-profile-backup",
+    description: "settings.profile.backup.rowDescription",
+    keywords: "export import backup json profile",
+  },
   { tab: "general", label: "settings.tab.preferences" },
   {
     tab: "general",
@@ -359,11 +405,11 @@ export const clientSettings: Entry<SettingsRootTab>[] = [
   },
   {
     tab: "appearance",
-    label: "settings.appearance.liquidGlass.preset.title",
-    description: "settings.appearance.liquidGlass.preset.description",
+    label: "settings.appearance.liquidGlass.enable.title",
+    description: "settings.appearance.liquidGlass.enable.description",
     target: "settings-liquid-glass",
     section: "settings.appearance.liquidGlass.section",
-    keywords: "liquid glass blur vibrancy dispersion lens frosted crystal ios android",
+    keywords: "liquid glass blur vibrancy dispersion lens refraction android",
   },
   {
     tab: "appearance",
@@ -547,13 +593,13 @@ export const serverSettings: Entry<SettingsServerTab | "servers">[] = [
     label: "settings.localAi.title",
     description: "settings.localAi.description",
     target: "settings-local-ai-hardware",
-    keywords: "local ai ollama lm studio gpu vram hardware ram cpu install pull offline qwen llama deepseek",
+    keywords: "local ai ollama lm studio gpu vram hardware ram cpu install pull offline qwen qwen3.8 qwen4 deepseek huggingface hf.co",
   },
   {
     tab: "local-ai",
     label: "settings.localAi.catalog.title",
     target: "settings-local-ai-catalog",
-    keywords: "recommend model build vram download qwen coder deepseek phi gemma",
+    keywords: "recommend model build vram download huggingface qwen3.8 qwen4 qwen3.5 deepseek gemma4",
   },
   {
     tab: "local-ai",

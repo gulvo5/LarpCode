@@ -28,6 +28,7 @@ import { LanguageProvider, UiI18nBridge, type Locale } from "@/runtime/i18n/lang
 import { ServerConnection, ServersProvider } from "@/runtime/server/registry"
 import { CustomAppearanceEffect } from "@/settings/custom-appearance"
 import { MemoryOnboardingEffect } from "@/settings/memory-dialog"
+import { ProfileOnboardingEffect } from "@/settings/profile-dialog"
 import { SettingsProvider } from "@/settings/model"
 import { TabsProvider } from "@/shell/tabs/tabs"
 import { ErrorPage } from "@/shell/errors/error"
@@ -108,6 +109,7 @@ export function AppInterface(props: {
         <ProjectIconsProvider>
           <BodyTypography />
           <CustomAppearanceEffect />
+          <ProfileOnboardingEffect />
           <MemoryOnboardingEffect />
           <CommandProvider>
             <DesktopCommands />

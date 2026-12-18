@@ -6,7 +6,13 @@ import type { ComposerStateTarget } from "@/composer/submission-state"
 import type { ImageAttachmentPart, Prompt } from "@/composer/state"
 import { clonePrompt, promptLength } from "@/composer/prompt-parts"
 import { combineSystemPrompts } from "@/settings/memory"
-import { captureActivePromptMemories, getActiveMemorySystem, getActiveRulesSystem, recordActiveMemoryHits } from "@/settings/model"
+import {
+  captureActivePromptMemories,
+  getActiveMemorySystem,
+  getActiveProfileSystem,
+  getActiveRulesSystem,
+  recordActiveMemoryHits,
+} from "@/settings/model"
 import { buildPromptRequest } from "@/composer/request"
 import { type BlobReference, blobDataUrl } from "@/runtime/persistence/drafts"
 import { pinPromptMedia } from "@/composer/media"
@@ -586,7 +592,7 @@ async function editedPromptInput(
     projectDirectory: directory,
     query: nextText,
   })
-  const system = combineSystemPrompts(getActiveRulesSystem(), memoryInjection.text)
+  const system = combineSystemPrompts(getActiveProfileSystem(), getActiveRulesSystem(), memoryInjection.text)
 
   if (memoryInjection.usedIds.length > 0) recordActiveMemoryHits(memoryInjection.usedIds)
 

@@ -10,6 +10,7 @@ import { ExternalLink } from "@/runtime/platform/external-link"
 import {
   type LocalAiTaskSnapshot,
   type LocalHardwareProfile,
+  type LocalHuggingFaceModel,
   type LocalRuntimesProbe,
   usePlatform,
 } from "@/runtime/platform/platform"
@@ -26,6 +27,7 @@ import {
   type EvaluatedLocalModel,
   evaluateLocalHardwareCatalog,
   formatBytesGiB,
+  formatDownloadCount,
   isValidModelTag,
   type LocalExecutionMode,
   type LocalHardwareTier,
@@ -148,8 +150,12 @@ export const SettingsLocalAi: Component<{
   const [lmstudioUrl, setLmstudioUrl] = createSignal(stored.lmstudioUrl)
   const [hardware, setHardware] = createSignal<LocalHardwareProfile | undefined>()
   const [probe, setProbe] = createSignal<LocalRuntimesProbe | undefined>()
+  const [hfModels, setHfModels] = createSignal<LocalHuggingFaceModel[] | undefined>()
+  const [hfLoading, setHfLoading] = createSignal(false)
+  const [hfLive, setHfLive] = createSignal(false)
+  const [hfSearch, setHfSearch] = createSignal("")
   const [scanning, setScanning] = createSignal(false)
-  const [category, setCategory] = createSignal<"all" | LocalModelCategory>("all")
+  const [category, setCategory] = createSignal<LocalModelCategory>("all")
   const [showTooHeavy, setShowTooHeavy] = createSignal(false)
   const [customTag, setCustomTag] = createSignal("")
   const [syncingProvider, setSyncingProvider] = createSignal<string | undefined>()
@@ -179,6 +185,27 @@ export const SettingsLocalAi: Component<{
 
   const taskBusy = createMemo(() => ACTIVE_PHASES.has(task().phase))
 
+  const loadHuggingFaceModels = async (query?: string) => {
+    if (!platform.fetchHuggingFaceModels) return
+    setHfLoading(true)
+    try {
+      const clean = query?.trim() || undefined
+      const items = await platform.fetchHuggingFaceModels({
+        search: clean,
+        sort: clean ? "downloads" : "trending",
+        limit: 28,
+      })
+      if (items.length > 0 || clean) {
+        setHfModels(items)
+        setHfLive(true)
+      }
+    } catch {
+      if (!query?.trim()) setHfLive(false)
+    } finally {
+      setHfLoading(false)
+    }
+  }
+
   const scanSystem = async () => {
     if (scanning()) return
     setScanning(true)
@@ -188,6 +215,7 @@ export const SettingsLocalAi: Component<{
         platform.detectLocalHardware?.(),
         platform.probeLocalRuntimes?.({ ollamaUrl: ollamaUrl(), lmstudioUrl: lmstudioUrl() }),
         platform.getLocalAiTaskStatus?.(),
+        loadHuggingFaceModels(hfSearch()),
       ])
       if (hw) setHardware(hw)
       if (rt) setProbe(rt)
@@ -340,7 +368,7 @@ export const SettingsLocalAi: Component<{
   const advice = createMemo(() => {
     const hw = hardware()
     if (!hw) return undefined
-    return evaluateLocalHardwareCatalog(hw, installedTags())
+    return evaluateLocalHardwareCatalog(hw, installedTags(), hfModels())
   })
 
   const larpRegisteredIds = createMemo(
@@ -354,12 +382,26 @@ export const SettingsLocalAi: Component<{
     const includeHeavy = showTooHeavy()
     return current.evaluations.filter((item) => {
       if (!includeHeavy && item.fit === "too_heavy") return false
-      if (cat !== "all" && item.entry.category !== cat) return false
+      if (cat === "qwen" && item.entry.family !== "qwen") return false
+      if (cat === "deepseek" && item.entry.family !== "deepseek") return false
+      if (cat === "coding" && !item.entry.capabilities.coding) return false
+      if (cat === "reasoning" && !item.entry.capabilities.reasoning) return false
       return true
     })
   })
 
   const topPick = createMemo(() => advice()?.topPick)
+
+  const modelSummary = (item: EvaluatedLocalModel) => {
+    if (item.entry.descriptionKey) return language.t(item.entry.descriptionKey)
+
+    const ctxK = Math.round(item.entry.contextLength / 1024)
+    return language.t("settings.localAi.hf.stats", {
+      author: item.entry.author,
+      downloads: formatDownloadCount(item.entry.downloads),
+      context: `${ctxK}K`,
+    })
+  }
 
   const progressText = createMemo(() => {
     const snap = task()
@@ -498,13 +540,29 @@ export const SettingsLocalAi: Component<{
                     <div class="local-ai-card-title-row">
                       <Badge>{language.t("settings.localAi.topPick.badge")}</Badge>
                       <span class="local-ai-card-title">{pick().entry.name}</span>
-                      <span class="local-ai-tag-mono">{pick().entry.id}</span>
+                      <span class="local-ai-tag-mono">{pick().entry.quantization}</span>
+                      <Show when={pick().entry.hfRepo}>
+                        {(repo) => (
+                          <ExternalLink
+                            class="text-11-regular text-v2-text-text-accent hover:underline"
+                            href={`https://huggingface.co/${repo()}`}
+                          >
+                            HuggingFace ↗
+                          </ExternalLink>
+                        )}
+                      </Show>
                     </div>
-                    <p class="local-ai-card-desc">{language.t(pick().entry.descriptionKey)}</p>
+                    <p class="local-ai-card-desc">{modelSummary(pick())}</p>
                     <div class="local-ai-badges mt-1">
                       <Badge>{language.t(fitLabelKey(pick().fit))}</Badge>
                       <Badge>{language.t(modeLabelKey(pick().executionMode))}</Badge>
                       <Badge>~{formatBytesGiB(pick().entry.downloadBytes)}</Badge>
+                      <Badge>↓ {formatDownloadCount(pick().entry.downloads)}</Badge>
+                      <Show when={pick().entry.isMoe}>
+                        <Badge>
+                          MoE {pick().entry.activeParamsB}B act.
+                        </Badge>
+                      </Show>
                       <Show when={pick().entry.capabilities.tools}>
                         <Badge>Tools</Badge>
                       </Show>
@@ -734,37 +792,68 @@ export const SettingsLocalAi: Component<{
           </div>
 
           <div class="settings-section" data-settings-target="settings-local-ai-catalog">
-            <h3 class="settings-section-title">{language.t("settings.localAi.catalog.title")}</h3>
+            <div class="local-ai-card-header">
+              <div class="local-ai-card-title-row">
+                <h3 class="settings-section-title">{language.t("settings.localAi.catalog.title")}</h3>
+                <Badge>
+                  {language.t(hfLive() ? "settings.localAi.hf.liveBadge" : "settings.localAi.hf.fallbackBadge")}
+                </Badge>
+              </div>
+              <ExternalLink class="text-11-regular text-v2-text-text-muted hover:underline" href="https://huggingface.co/models?library=gguf">
+                huggingface.co ↗
+              </ExternalLink>
+            </div>
+
+            <form
+              class="local-ai-custom-row"
+              data-action="local-ai-hf-search"
+              onSubmit={(event) => {
+                event.preventDefault()
+                void loadHuggingFaceModels(hfSearch())
+              }}
+            >
+              <TextInput
+                class="local-ai-custom-input"
+                appearance="small"
+                surface="layer-1"
+                value={hfSearch()}
+                showClearButton={hfSearch().length > 0}
+                clearLabel={language.t("common.cancel")}
+                onClearClick={() => {
+                  setHfSearch("")
+                  void loadHuggingFaceModels(undefined)
+                }}
+                onInput={(e) => setHfSearch(e.currentTarget.value)}
+                placeholder={language.t("settings.localAi.hf.searchPlaceholder")}
+              />
+              <Button type="submit" size="small" variant="neutral" disabled={hfLoading()}>
+                {language.t(hfLoading() ? "settings.localAi.hf.searching" : "settings.localAi.hf.searchButton")}
+              </Button>
+            </form>
 
             <div class="local-ai-filters">
               <div class="local-ai-tabs" role="tablist">
-                <button
-                  type="button"
-                  role="tab"
-                  class="local-ai-tab"
-                  data-active={category() === "all"}
-                  onClick={() => setCategory("all")}
+                <For
+                  each={[
+                    { id: "all" as const, label: "settings.localAi.filter.all" as const },
+                    { id: "qwen" as const, label: "settings.localAi.filter.qwen" as const },
+                    { id: "deepseek" as const, label: "settings.localAi.filter.deepseek" as const },
+                    { id: "coding" as const, label: "settings.localAi.filter.coding" as const },
+                    { id: "reasoning" as const, label: "settings.localAi.filter.reasoning" as const },
+                  ]}
                 >
-                  {language.t("settings.localAi.filter.all")}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  class="local-ai-tab"
-                  data-active={category() === "coding"}
-                  onClick={() => setCategory("coding")}
-                >
-                  {language.t("settings.localAi.filter.coding")}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  class="local-ai-tab"
-                  data-active={category() === "reasoning"}
-                  onClick={() => setCategory("reasoning")}
-                >
-                  {language.t("settings.localAi.filter.reasoning")}
-                </button>
+                  {(tab) => (
+                    <button
+                      type="button"
+                      role="tab"
+                      class="local-ai-tab"
+                      data-active={category() === tab.id}
+                      onClick={() => setCategory(tab.id)}
+                    >
+                      {language.t(tab.label)}
+                    </button>
+                  )}
+                </For>
               </div>
 
               <label class="flex items-center gap-2 text-12-regular text-v2-text-text-muted">
@@ -776,19 +865,32 @@ export const SettingsLocalAi: Component<{
             </div>
 
             <div class="local-ai-model-list">
-              <For each={filteredEvaluations()}>
+              <For
+                each={filteredEvaluations()}
+                fallback={<div class="local-ai-card-desc py-3">{language.t("settings.localAi.hf.empty")}</div>}
+              >
                 {(item) => (
                   <div class="local-ai-model-row" data-fit={item.fit}>
                     <div class="local-ai-model-info">
                       <div class="local-ai-card-title-row">
                         <span class="local-ai-card-title">{item.entry.name}</span>
-                        <span class="local-ai-tag-mono">{item.entry.id}</span>
+                        <span class="local-ai-tag-mono">{item.entry.quantization}</span>
                         <Badge>{language.t(fitLabelKey(item.fit))}</Badge>
                         <Show when={item.installed}>
                           <Badge>{language.t("settings.localAi.badge.installed")}</Badge>
                         </Show>
+                        <Show when={item.entry.hfRepo}>
+                          {(repo) => (
+                            <ExternalLink
+                              class="text-11-regular text-v2-text-text-muted hover:underline"
+                              href={`https://huggingface.co/${repo()}`}
+                            >
+                              HF ↗
+                            </ExternalLink>
+                          )}
+                        </Show>
                       </div>
-                      <p class="local-ai-card-desc">{language.t(item.entry.descriptionKey)}</p>
+                      <p class="local-ai-card-desc">{modelSummary(item)}</p>
                       <div class="local-ai-badges">
                         <Badge>{formatBytesGiB(item.entry.downloadBytes)}</Badge>
                         <Badge>{language.t(modeLabelKey(item.executionMode))}</Badge>
@@ -797,6 +899,10 @@ export const SettingsLocalAi: Component<{
                             size: formatBytesGiB(item.entry.requiredVramBytes),
                           })}
                         </Badge>
+                        <Badge>↓ {formatDownloadCount(item.entry.downloads)}</Badge>
+                        <Show when={item.entry.isMoe}>
+                          <Badge>MoE {item.entry.activeParamsB}B</Badge>
+                        </Show>
                         <Show when={!item.hasDiskSpace}>
                           <Badge>{language.t("settings.localAi.badge.lowDisk")}</Badge>
                         </Show>

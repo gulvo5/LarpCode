@@ -41,6 +41,8 @@ import { useSessionTabAvatarState } from "@/shell/layout/project-avatar-state"
 import { ActivityRing } from "@opencode/ui/activity-ring"
 import { RecentlyClosedTabsMenu } from "./recently-closed-tabs-menu"
 import { useSettingsCommand, useSettingsDialog } from "@/settings/command"
+import { useSettingsSurface } from "@/settings/surface"
+import { profileInitials } from "@/settings/profile"
 import { TitlebarItems, useTitlebarItems } from "@/runtime/plugin/titlebar-items"
 import { createRouteTabSync } from "./route-sync"
 import {
@@ -81,6 +83,97 @@ const macTrafficLightsTopClearance = 28
 // iOS blurs page content just below the status bar in Home Screen web apps, so with a top safe area the phone
 // titlebar row stays 16px clear of it, as ChatGPT's phone header does. Without one, 8px matches the content gap below.
 const mobileTopClearance = "max(8px, min(16px, env(safe-area-inset-top, 0px) * 1000))"
+
+function ProfileTitlebarChip(props: { vertical?: boolean }) {
+  const language = useLanguage()
+  const settings = useSettings()
+  const layout = useLayout()
+  const settingsSurface = useSettingsSurface()
+
+  const avatar = createMemo(() => settings.profile.effectiveAvatar())
+  const status = createMemo(() => settings.profile.status())
+  const statusText = createMemo(() => settings.profile.statusText())
+  const account = createMemo(() => settings.profile.githubAccount())
+  const connected = createMemo(() => settings.profile.githubConnected())
+  const label = createMemo(
+    () =>
+      settings.profile.nickname() ??
+      account()?.name ??
+      account()?.login ??
+      language.t("settings.tab.profile"),
+  )
+  const initials = createMemo(() => profileInitials(settings.profile.nickname(), account()?.login))
+  const current = createMemo(
+    () => layout.route().type === "settings" && settingsSurface.view().tab === "profile",
+  )
+  const statusLabel = createMemo(() => {
+    const preset = status()
+    const custom = statusText()
+    if (preset === "none" && !custom) return undefined
+    if (preset === "none") return custom
+    const text = language.t(`settings.profile.status.preset.${preset}`)
+    return custom ? `${text}: ${custom}` : text
+  })
+  const dotStatus = createMemo(() => {
+    if (status() !== "none") return status()
+    return connected() ? "connected" : undefined
+  })
+  const tooltipLabel = createMemo(() => {
+    const parts = [label()]
+    const st = statusLabel()
+    const login = account()?.login
+    if (st) parts.push(st)
+    if (connected() && login) parts.push(`@${login}`)
+    return parts.join(" · ")
+  })
+  const verticalSub = createMemo(() => {
+    const st = statusLabel()
+    const login = account()?.login
+    if (st && connected() && login) return `${st} · @${login}`
+    if (st) return st
+    if (connected() && login) return `@${login}`
+    return undefined
+  })
+
+  const button = () => (
+    <button
+      type="button"
+      data-slot="titlebar-profile-chip"
+      data-variant={props.vertical ? "vertical" : "horizontal"}
+      data-connected={connected() ? "true" : undefined}
+      data-state={current() ? "pressed" : undefined}
+      aria-label={tooltipLabel()}
+      class="[app-region:no-drag]"
+      onClick={() => settingsSurface.open("profile")}
+    >
+      <span class="titlebar-profile-chip-avatar">
+        <Show when={avatar()} fallback={<span>{initials()}</span>}>
+          {(src) => <img src={src()} alt={label()} class="titlebar-profile-chip-img" />}
+        </Show>
+        <Show when={dotStatus()}>
+          {(tone) => <span class="titlebar-profile-chip-dot" data-status={tone()} aria-hidden="true" />}
+        </Show>
+      </span>
+      <Show when={props.vertical}>
+        <span class="titlebar-profile-chip-text">
+          <span class="titlebar-profile-chip-name">{label()}</span>
+          <Show when={verticalSub()}>
+            {(sub) => <span class="titlebar-profile-chip-sub">{sub()}</span>}
+          </Show>
+        </span>
+      </Show>
+      <Show when={!props.vertical && settings.profile.nickname()}>
+        <span class="titlebar-profile-chip-name">{label()}</span>
+      </Show>
+    </button>
+  )
+
+  return (
+    <Show when={props.vertical} fallback={<Tooltip value={tooltipLabel()}>{button()}</Tooltip>}>
+      {button()}
+    </Show>
+  )
+}
 
 function SidebarAction(props: {
   action: string
@@ -1039,8 +1132,9 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                                       </Match>
                                     </Switch>
                                   </div>
-                                  <div data-slot="vertical-tabs-footer" class="mt-2 flex w-full shrink-0 flex-col">
+                                  <div data-slot="vertical-tabs-footer" class="mt-2 flex w-full shrink-0 flex-col gap-1">
                                     <TitlebarActivityHud compact />
+                                    <ProfileTitlebarChip vertical />
                                     <Show when={!windows() && titlebarItems.ids().length > 0}>
                                       <TitlebarItems items={titlebarItems} vertical />
                                     </Show>
@@ -1055,9 +1149,12 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                         <div class="flex-1" />
                       </Show>
                       <Show when={!props.verticalTabs || windows()}>
-                        <div class="relative z-20 flex shrink-0 items-center justify-end gap-0 overflow-visible">
+                        <div class="relative z-20 flex shrink-0 items-center justify-end gap-1 overflow-visible">
                           <Show when={!props.verticalTabs}>
                             <TitlebarActivityHud />
+                          </Show>
+                          <Show when={!props.verticalTabs && !mobile()}>
+                            <ProfileTitlebarChip />
                           </Show>
                           <TitlebarItems items={titlebarItems} />
                         </div>

@@ -8,10 +8,13 @@ export { loadLocaleDict, normalizeLocale, type Locale, useLanguage } from "./run
 
 export {
   type FatalRendererErrorLog,
+  type GitHubProfileUser,
+  type GitHubVerifyResult,
   type LocalAiTaskPhase,
   type LocalAiTaskSnapshot,
   type LocalGpuInfo,
   type LocalHardwareProfile,
+  type LocalHuggingFaceModel,
   type LocalLmStudioModelInfo,
   type LocalOllamaModelInfo,
   type LocalRuntimesProbe,

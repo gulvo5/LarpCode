@@ -2,6 +2,7 @@ import type {
   LocalAiTaskSnapshot,
   LocalGpuInfo,
   LocalHardwareProfile,
+  LocalHuggingFaceModel,
   LocalLmStudioModelInfo,
   LocalOllamaModelInfo,
   LocalRuntimesProbe,
@@ -12,7 +13,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Option, Schema } from "effect"
-import { resolveOpencodeConfigDir } from "./tui-sync"
+import { toJsonMap, updateGlobalOpencodeConfig } from "./config-file"
 
 const DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 const DEFAULT_LMSTUDIO_URL = "http://127.0.0.1:1234"
@@ -100,6 +101,29 @@ const decodePullChunk = Schema.decodeUnknownOption(Schema.fromJsonString(OllamaP
 const decodeWinGpuArray = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(WinGpuRowSchema)))
 const decodeWinGpuSingle = Schema.decodeUnknownOption(Schema.fromJsonString(WinGpuRowSchema))
 const decodeMacDisplays = Schema.decodeUnknownOption(Schema.fromJsonString(MacDisplayOutputSchema))
+
+const HfModelItemSchema = Schema.Struct({
+  id: Schema.optionalKey(Schema.String),
+  downloads: Schema.optionalKey(Schema.Number),
+  likes: Schema.optionalKey(Schema.Number),
+  tags: Schema.optionalKey(Schema.Array(Schema.String)),
+  gguf: Schema.optionalKey(
+    Schema.Struct({
+      total: Schema.optionalKey(Schema.Number),
+      architecture: Schema.optionalKey(Schema.String),
+      context_length: Schema.optionalKey(Schema.Number),
+    }),
+  ),
+  siblings: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        rfilename: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  ),
+})
+
+const decodeHfModelsText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(HfModelItemSchema)))
 
 const ACTIVE_PHASES = new Set<LocalAiTaskSnapshot["phase"]>([
   "checking",
@@ -200,14 +224,31 @@ async function detectWindowsGpus(): Promise<LocalGpuInfo[]> {
 
   const psScript = [
     "$reg = @{}",
+    "$regId = @{}",
     "Get-ChildItem 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0*' -ErrorAction SilentlyContinue | ForEach-Object {",
     "  $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue",
-    "  if ($p.'DriverDesc' -and $p.'HardwareInformation.qwMemorySize') { $reg[$p.'DriverDesc'] = [double]$p.'HardwareInformation.qwMemorySize' }",
+    "  $desc = $p.'DriverDesc'",
+    "  $matchId = $p.'MatchingDeviceId'",
+    "  $qw = $p.'HardwareInformation.qwMemorySize'",
+    "  if ($null -ne $qw) {",
+    "    $bytes = [double]0",
+    "    if ($qw -is [byte[]] -and $qw.Length -ge 8) { $bytes = [double][BitConverter]::ToUInt64($qw, 0) }",
+    "    if ($bytes -le 0 -and $qw -is [byte[]] -and $qw.Length -eq 4) { $bytes = [double][BitConverter]::ToUInt32($qw, 0) }",
+    "    if ($bytes -le 0 -and $qw -isnot [byte[]]) { try { $bytes = [double]$qw } catch {} }",
+    "    if ($bytes -gt 0 -and $desc) { $reg[$desc.Trim().ToLowerInvariant()] = $bytes }",
+    "    if ($bytes -gt 0 -and $matchId) { $regId[$matchId.Trim().ToLowerInvariant()] = $bytes }",
+    "  }",
     "}",
     "$items = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | ForEach-Object {",
     "  $vram = [double]0",
-    "  if ($_.Name -and $reg.ContainsKey($_.Name)) { $vram = $reg[$_.Name] }",
-    "  elseif ($_.AdapterRAM) { $vram = [double]$_.AdapterRAM }",
+    "  $key = ''",
+    "  if ($_.Name) { $key = $_.Name.Trim().ToLowerInvariant() }",
+    "  if ($key -and $reg.ContainsKey($key)) { $vram = $reg[$key] }",
+    "  if ($vram -le 0 -and $_.PNPDeviceID) {",
+    "    $pnp = $_.PNPDeviceID.ToLowerInvariant()",
+    "    foreach ($k in $regId.Keys) { if ($pnp.Contains($k)) { $vram = $regId[$k]; break } }",
+    "  }",
+    "  if ($vram -le 0 -and $_.AdapterRAM) { $vram = [double]$_.AdapterRAM }",
     "  [pscustomobject]@{ name = [string]$_.Name; vramBytes = $vram }",
     "}",
     "$items | ConvertTo-Json -Compress",
@@ -539,6 +580,183 @@ export const probeLocalRuntimes = (input?: {
     }
   })
 
+const HF_TRUSTED_AUTHORS = new Set([
+  "unsloth",
+  "qwen",
+  "deepseek-ai",
+  "bartowski",
+  "lmstudio-community",
+  "ggml-org",
+  "google",
+  "meta-llama",
+  "mistralai",
+  "nanbeige",
+  "microsoft",
+  "zai-org",
+])
+
+const HF_NOISY_REPO_RE =
+  /(abliterated|heretic|uncensored|obliterat|lora\b|-asr\b|-tts\b|whisper|embed|rerank|bge-|medgemma|-qat-gguf$|-mtp-gguf$|prism-ml\/ternary)/i
+const HF_NON_LLM_ARCH_RE = /(whisper|wav2vec|clap|clip|bert|t5encoder)/i
+const HF_QUANT_RE = /(UD-IQ\d_[A-Z0-9]+|UD-Q\d_K_[A-Z0-9]+|UD-Q\d_[0-9A-Z]+|IQ\d_[A-Z0-9]+|Q\d_K_[A-Z0-9]+|Q\d_K|Q\d_[01]|MXFP4_MOE|MXFP4)/i
+
+let cachedHfDefault: { expiresAt: number; items: LocalHuggingFaceModel[] } | undefined
+
+function parseParamsFromRepoName(repoId: string): number {
+  const match = repoId.match(/(?:^|[-_/.])(\d+(?:\.\d+)?)b(?:[-_.]|$)/i)
+  if (!match) return 0
+  const num = Number(match[1])
+  if (!Number.isFinite(num) || num <= 0) return 0
+  return Math.round(num * 1e9)
+}
+
+function parseActiveParamsFromRepoName(repoId: string): number | undefined {
+  const match = repoId.match(/[-_](?:A|E)(\d+(?:\.\d+)?)B(?:[-_.]|$)/i)
+  if (!match) return undefined
+  const num = Number(match[1])
+  if (!Number.isFinite(num) || num <= 0) return undefined
+  return Math.round(num * 1e9)
+}
+
+function extractQuantsFromSiblings(
+  siblings: readonly { readonly rfilename?: string }[] | undefined,
+): string[] {
+  if (!siblings) return []
+  const seen = new Set<string>()
+  const result: string[] = []
+
+  for (const item of siblings) {
+    const file = item.rfilename?.trim() ?? ""
+    if (!file || !/\.gguf$/i.test(file)) continue
+    if (/mmproj|imatrix|\bmtp\b|lora|bf16|fp16|f16|f32/i.test(file)) continue
+    const match = HF_QUANT_RE.exec(file)
+    if (!match) continue
+    const quant = match[1].toUpperCase()
+    if (seen.has(quant)) continue
+    seen.add(quant)
+    result.push(quant)
+  }
+
+  return result
+}
+
+function baseRepoKey(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/-gguf$/i, "")
+    .replace(/^[^/]+\//, "")
+    .replace(/^(qwen|meta-llama|nvidia|google|zai-org)_/i, "")
+    .replace(/[^a-z0-9.]+/g, "")
+}
+
+async function fetchHfApiList(url: string): Promise<LocalHuggingFaceModel[]> {
+  const raw = await fetchText(url, 7_500)
+  if (!raw) return []
+  const decoded = decodeHfModelsText(raw)
+  if (Option.isNone(decoded)) return []
+
+  const parsed: LocalHuggingFaceModel[] = []
+  for (const item of decoded.value) {
+    const id = item.id?.trim() ?? ""
+    if (!id || !id.includes("/")) continue
+    const slash = id.indexOf("/")
+    const author = id.slice(0, slash)
+    const name = id.slice(slash + 1)
+    const arch = item.gguf?.architecture?.trim()
+    if (arch && HF_NON_LLM_ARCH_RE.test(arch)) continue
+    const quants = extractQuantsFromSiblings(item.siblings)
+    if (quants.length === 0) continue
+    const paramsTotal =
+      typeof item.gguf?.total === "number" && item.gguf.total > 0
+        ? item.gguf.total
+        : parseParamsFromRepoName(name)
+    if (paramsTotal <= 0) continue
+
+    parsed.push({
+      id,
+      author,
+      name,
+      downloads: typeof item.downloads === "number" ? item.downloads : 0,
+      likes: typeof item.likes === "number" ? item.likes : 0,
+      paramsTotal,
+      activeParamsTotal: parseActiveParamsFromRepoName(name),
+      architecture: arch,
+      contextLength:
+        typeof item.gguf?.context_length === "number" && item.gguf.context_length > 0
+          ? item.gguf.context_length
+          : undefined,
+      tags: [...(item.tags ?? [])].slice(0, 12),
+      quants,
+    })
+  }
+
+  return parsed
+}
+
+/** Fetches popular or searched GGUF LLM repositories from HuggingFace Hub. */
+export const fetchHuggingFaceModels = (input?: {
+  readonly search?: string
+  readonly sort?: "trending" | "downloads"
+  readonly limit?: number
+}): Effect.Effect<LocalHuggingFaceModel[]> =>
+  Effect.promise(async () => {
+    const expand = "expand[]=downloads&expand[]=likes&expand[]=tags&expand[]=gguf&expand[]=siblings"
+    const search = input?.search?.trim() ?? ""
+    const limit = Math.max(8, Math.min(48, input?.limit ?? 36))
+
+    if (search) {
+      const sortParam = input?.sort === "trending" ? "trendingScore" : "downloads"
+      const url = `https://huggingface.co/api/models?search=${encodeURIComponent(search)}&filter=gguf&sort=${sortParam}&direction=-1&limit=${limit}&${expand}`
+      const rows = await fetchHfApiList(url)
+      return rows.toSorted((a, b) => b.downloads - a.downloads)
+    }
+
+    if (cachedHfDefault && cachedHfDefault.expiresAt > Date.now()) {
+      return cachedHfDefault.items
+    }
+
+    const urls = [
+      `https://huggingface.co/api/models?author=unsloth&filter=gguf,conversational&sort=trendingScore&direction=-1&limit=24&${expand}`,
+      `https://huggingface.co/api/models?filter=gguf,conversational&sort=downloads&direction=-1&limit=20&${expand}`,
+      `https://huggingface.co/api/models?author=unsloth&search=qwen3&filter=gguf,conversational&sort=downloads&direction=-1&limit=16&${expand}`,
+      `https://huggingface.co/api/models?author=unsloth&search=deepseek&filter=gguf,conversational&sort=downloads&direction=-1&limit=14&${expand}`,
+    ]
+
+    const batches = await Promise.all(urls.map((u) => fetchHfApiList(u)))
+    const byId = new Map<string, LocalHuggingFaceModel>()
+
+    for (const batch of batches) {
+      for (const item of batch) {
+        if (HF_NOISY_REPO_RE.test(item.id)) continue
+        const trusted = HF_TRUSTED_AUTHORS.has(item.author.toLowerCase())
+        if (!trusted && item.downloads < 500_000) continue
+        const existing = byId.get(item.id)
+        if (!existing || item.downloads > existing.downloads) {
+          byId.set(item.id, item)
+        }
+      }
+    }
+
+    // Deduplicate overlapping mirror repos of the same model while prioritizing official/trusted quantizers.
+    const bestByModel = new Map<string, LocalHuggingFaceModel>()
+    const scoreAuthor = (m: LocalHuggingFaceModel) =>
+      (HF_TRUSTED_AUTHORS.has(m.author.toLowerCase()) ? 1_000_000_000 : 0) + m.downloads + m.likes * 150
+
+    for (const item of byId.values()) {
+      const key = baseRepoKey(item.id)
+      const prev = bestByModel.get(key)
+      if (!prev || scoreAuthor(item) > scoreAuthor(prev)) {
+        bestByModel.set(key, item)
+      }
+    }
+
+    const items = [...bestByModel.values()].toSorted((a, b) => scoreAuthor(b) - scoreAuthor(a)).slice(0, limit)
+    if (items.length > 0) {
+      cachedHfDefault = { expiresAt: Date.now() + 5 * 60_000, items }
+    }
+    return items
+  })
+
 async function downloadFileWithProgress(
   url: string,
   destPath: string,
@@ -807,134 +1025,29 @@ export const cancelLocalAiTask = (): Effect.Effect<{ readonly cancelled: boolean
     return { cancelled: true }
   })
 
-function stripJsoncToJson(input: string) {
-  let out = ""
-  let inString = false
-  let escaped = false
-  let i = 0
-  while (i < input.length) {
-    const ch = input[i]
-    const next = input[i + 1]
-    if (inString) {
-      out += ch
-      if (escaped) {
-        escaped = false
-        i++
-        continue
-      }
-      if (ch === "\\") {
-        escaped = true
-        i++
-        continue
-      }
-      if (ch === '"') inString = false
-      i++
-      continue
-    }
-    if (ch === '"') {
-      inString = true
-      out += ch
-      i++
-      continue
-    }
-    if (ch === "/" && next === "/") {
-      while (i < input.length && input[i] !== "\n") i++
-      continue
-    }
-    if (ch === "/" && next === "*") {
-      i += 2
-      while (i < input.length && !(input[i] === "*" && input[i + 1] === "/")) i++
-      i += 2
-      continue
-    }
-    out += ch
-    i++
-  }
-
-  let noTrailing = ""
-  inString = false
-  escaped = false
-  for (let j = 0; j < out.length; j++) {
-    const ch = out[j]
-    if (inString) {
-      noTrailing += ch
-      if (escaped) {
-        escaped = false
-        continue
-      }
-      if (ch === "\\") {
-        escaped = true
-        continue
-      }
-      if (ch === '"') inString = false
-      continue
-    }
-    if (ch === '"') {
-      inString = true
-      noTrailing += ch
-      continue
-    }
-    if (ch === ",") {
-      let k = j + 1
-      while (k < out.length && /\s/.test(out[k])) k++
-      if (out[k] === "}" || out[k] === "]") continue
-    }
-    noTrailing += ch
-  }
-  return noTrailing.trim() || "{}"
-}
-
-const decodeJsonConfigText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)))
-const decodeJsonObject = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Json))
-
-function toJsonMap(value: Schema.Json | undefined) {
-  if (value === undefined) return new Map<string, Schema.Json>()
-  const decoded = decodeJsonObject(value)
-  return Option.isSome(decoded) ? new Map(Object.entries(decoded.value)) : new Map<string, Schema.Json>()
-}
-
 /** Updates global opencode config for a local provider endpoint (and optional default model) cleanly. */
 export const writeLocalProviderConfig = (input: {
   readonly providerID: "ollama" | "lmstudio"
   readonly baseURL: string
   readonly defaultModel?: string
 }): Effect.Effect<{ readonly path: string }, Error> =>
-  Effect.tryPromise({
-    try: async () => {
-      const configDir = resolveOpencodeConfigDir()
-      await fs.mkdir(configDir, { recursive: true })
-      const jsoncPath = path.join(configDir, "opencode.jsonc")
-      const jsonPath = path.join(configDir, "opencode.json")
-      const targetPath = fsSync.existsSync(jsoncPath) ? jsoncPath : fsSync.existsSync(jsonPath) ? jsonPath : jsoncPath
+  updateGlobalOpencodeConfig((rootMap) => {
+    const providersMap = toJsonMap(rootMap.get("providers"))
+    const entryMap = toJsonMap(providersMap.get(input.providerID))
+    const settingsMap = toJsonMap(entryMap.get("settings"))
 
-      const raw = await fs.readFile(targetPath, "utf8").catch(() => "{}")
-      const cleaned = stripJsoncToJson(raw)
-      const decoded = decodeJsonConfigText(cleaned)
-      const rootMap = new Map<string, Schema.Json>(Option.isSome(decoded) ? Object.entries(decoded.value) : [])
+    const normalizedRoot = normalizeHttpRoot(
+      input.baseURL,
+      input.providerID === "lmstudio" ? DEFAULT_LMSTUDIO_URL : DEFAULT_OLLAMA_URL,
+    )
+    settingsMap.set("baseURL", `${normalizedRoot}/v1`)
+    settingsMap.set("syncSeq", String(Date.now()))
 
-      const providersMap = toJsonMap(rootMap.get("providers"))
-      const entryMap = toJsonMap(providersMap.get(input.providerID))
-      const settingsMap = toJsonMap(entryMap.get("settings"))
+    entryMap.set("settings", Object.fromEntries(settingsMap))
+    providersMap.set(input.providerID, Object.fromEntries(entryMap))
+    rootMap.set("providers", Object.fromEntries(providersMap))
 
-      const normalizedRoot = normalizeHttpRoot(
-        input.baseURL,
-        input.providerID === "lmstudio" ? DEFAULT_LMSTUDIO_URL : DEFAULT_OLLAMA_URL,
-      )
-      settingsMap.set("baseURL", `${normalizedRoot}/v1`)
-      settingsMap.set("syncSeq", String(Date.now()))
-
-      entryMap.set("settings", Object.fromEntries(settingsMap))
-      providersMap.set(input.providerID, Object.fromEntries(entryMap))
-      rootMap.set("providers", Object.fromEntries(providersMap))
-
-      if (input.defaultModel?.trim()) {
-        rootMap.set("model", input.defaultModel.trim())
-      }
-
-      const tmpPath = `${targetPath}.tmp`
-      await fs.writeFile(tmpPath, JSON.stringify(Object.fromEntries(rootMap), null, 2) + "\n", "utf8")
-      await fs.rename(tmpPath, targetPath)
-      return { path: targetPath }
-    },
-    catch: (error) => new Error(error instanceof Error ? error.message : String(error)),
+    if (input.defaultModel?.trim()) {
+      rootMap.set("model", input.defaultModel.trim())
+    }
   })

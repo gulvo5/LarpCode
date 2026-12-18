@@ -1,6 +1,7 @@
 import { canHoldProjectRoute, type SettingsServerAvailability } from "./servers/machine"
 
 export type SettingsRootTab =
+  | "profile"
   | "general"
   | "appearance"
   | "notifications"
@@ -49,6 +50,7 @@ export type SettingsHostView = ({ type: "root"; tab: SettingsRootTab; server?: s
 export type SettingsTransientView = Pick<SettingsView, "target" | "searchActivation">
 
 const rootTabs: Record<SettingsRootTab, true> = {
+  profile: true,
   general: true,
   appearance: true,
   notifications: true,

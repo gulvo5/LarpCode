@@ -51,9 +51,33 @@ import {
   type MemorySource,
 } from "@/settings/memory"
 
+import {
+  buildUserProfileSystem,
+  DEFAULT_USER_PROFILE,
+  PROFILE_BANNER_PRESETS,
+  PROFILE_STATUSES,
+  sanitizeBannerPreset,
+  sanitizeGitHubToken,
+  sanitizeNickname,
+  sanitizeProfileBio,
+  sanitizeProfileStatus,
+  sanitizeProfileStatusText,
+  sanitizeSafeImageSource,
+  type GitHubProfileAccount,
+  type ProfileBackupBundle,
+  type ProfileBannerPreset,
+  type ProfileStatus,
+  type UserProfileSettings,
+} from "@/settings/profile"
+
 let activeRulesSystemText: string | undefined
 export function getActiveRulesSystem(): string | undefined {
   return activeRulesSystemText
+}
+
+let activeProfileSystemText: string | undefined
+export function getActiveProfileSystem(): string | undefined {
+  return activeProfileSystemText
 }
 
 type MemorySystemResult = { readonly text: string | undefined; readonly usedIds: readonly string[] }
@@ -397,17 +421,7 @@ const asciiLayoutSchema = Persistence.struct({
 })
 
 export function sanitizeSendButtonImage(value: string | undefined): string | undefined {
-  if (!value) return undefined
-
-  const trimmed = value.trim()
-
-  if (!trimmed) return undefined
-
-  if (trimmed.startsWith("https://") || trimmed.startsWith("http://") || trimmed.startsWith("blob:")) return trimmed
-
-  if (/^data:image\/(?:png|jpeg|jpg|webp|gif|avif|bmp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) return trimmed
-
-  return undefined
+  return sanitizeSafeImageSource(value)
 }
 
 function sanitizeThemeHex(value: string | undefined): string | undefined {
@@ -424,27 +438,41 @@ function sanitizeThemeHex(value: string | undefined): string | undefined {
   return undefined
 }
 
-const liquidGlassPresetSchema = Schema.Literals(["off", "frosted", "clear", "crystal", "chromatic"])
-export type LiquidGlassPreset = typeof liquidGlassPresetSchema.Type
-
 const liquidGlassSchema = Persistence.struct({
-  preset: liquidGlassPresetSchema,
+  enabled: Persistence.optional(Schema.Boolean),
+  preset: Persistence.optional(Schema.String),
   blur: Schema.Number,
+  refraction: Persistence.optional(Schema.Number),
+  refractionHeight: Persistence.optional(Schema.Number),
+  depthEffect: Persistence.optional(Schema.Boolean),
   vibrancy: Schema.Number,
   highlight: Schema.Number,
   dispersion: Schema.Number,
   tintOpacity: Schema.Number,
 })
 
-export type LiquidGlassSetting = typeof liquidGlassSchema.Type
+export type LiquidGlassSetting = {
+  enabled: boolean
+  blur: number
+  refraction: number
+  refractionHeight?: number
+  depthEffect?: boolean
+  vibrancy: number
+  highlight: number
+  dispersion: number
+  tintOpacity: number
+}
 
 export const DEFAULT_LIQUID_GLASS: LiquidGlassSetting = {
-  preset: "off",
-  blur: 24,
+  enabled: false,
+  blur: 4,
+  refraction: 32,
+  refractionHeight: 16,
+  depthEffect: true,
   vibrancy: 1.5,
-  highlight: 0.55,
-  dispersion: 0.25,
-  tintOpacity: 0.52,
+  highlight: 0.5,
+  dispersion: 0.5,
+  tintOpacity: 0.32,
 }
 
 const chatBubbleStyleSchema = Schema.Literals(["default", "bubbles", "cards", "minimal"])
@@ -611,6 +639,30 @@ const memoryItemSchema = Persistence.struct({
   updatedAt: Schema.Number,
 })
 
+const githubAccountSchema = Persistence.struct({
+  login: Schema.String,
+  name: Persistence.optional(Schema.String),
+  avatarUrl: Schema.String,
+  htmlUrl: Schema.String,
+  bio: Persistence.optional(Schema.String),
+  scopes: Schema.Array(Schema.String),
+  verifiedAt: Persistence.optional(Schema.Number),
+})
+
+const userProfileSchema = Persistence.struct({
+  nickname: Persistence.optional(Schema.String),
+  avatar: Persistence.optional(Schema.String),
+  banner: Persistence.optional(Schema.Literals(PROFILE_BANNER_PRESETS)),
+  bannerImage: Persistence.optional(Schema.String),
+  status: Persistence.optional(Schema.Literals(PROFILE_STATUSES)),
+  statusText: Persistence.optional(Schema.String),
+  bio: Persistence.optional(Schema.String),
+  includeInPrompt: Persistence.optional(Schema.Boolean),
+  prompted: Persistence.optional(Schema.Boolean),
+  githubToken: Persistence.optional(Schema.String),
+  githubAccount: Persistence.optional(githubAccountSchema),
+})
+
 const memorySettingsSchema = Persistence.struct({
   enabled: Schema.Boolean,
   autoCapture: Schema.Boolean,
@@ -637,6 +689,7 @@ export const settingsSchema = Persistence.struct({
   scratchpad: Persistence.optional(Persistence.record(projectScratchpadSchema)),
   workflowProfiles: Persistence.optional(workflowProfilesSchema),
   memory: Persistence.optional(memorySettingsSchema),
+  profile: Persistence.optional(userProfileSchema),
 })
 
 function storedTimelineCategory(category: TimelineCategory) {
@@ -798,7 +851,8 @@ export const {
   init: () => {
     const [store, setStore, , ready] = persisted({ key: "settings.v3" }, settingsPersistence, defaultSettings)
 
-    const prototypes = recentSessionsAvailable(usePlatform().platform, import.meta.env.VITE_OPENCODE_CHANNEL)
+    const platform = usePlatform()
+    const prototypes = recentSessionsAvailable(platform.platform, import.meta.env.VITE_OPENCODE_CHANNEL)
 
     const sidebarOrganizeOptions: SidebarOrganize[] = prototypes
       ? ["list", "customize", "recent", "consolidated"]
@@ -855,6 +909,107 @@ export const {
     const memoryEnabled = withFallback(() => store.memory?.enabled, DEFAULT_MEMORY_SETTINGS.enabled)
     const memoryAutoCapture = withFallback(() => store.memory?.autoCapture, DEFAULT_MEMORY_SETTINGS.autoCapture)
     const memoryPrompted = withFallback(() => store.memory?.prompted, false)
+
+    const profileNickname = createMemo(() => sanitizeNickname(store.profile?.nickname))
+    const profileAvatar = createMemo(() => sanitizeSafeImageSource(store.profile?.avatar))
+    const profileBanner = createMemo(() => sanitizeBannerPreset(store.profile?.banner))
+    const profileBannerImage = createMemo(() => sanitizeSafeImageSource(store.profile?.bannerImage))
+    const profileStatus = createMemo(() => sanitizeProfileStatus(store.profile?.status))
+    const profileStatusText = createMemo(() => sanitizeProfileStatusText(store.profile?.statusText))
+    const profileBio = createMemo(() => sanitizeProfileBio(store.profile?.bio))
+    const profileIncludeInPrompt = withFallback(
+      () => store.profile?.includeInPrompt,
+      DEFAULT_USER_PROFILE.includeInPrompt,
+    )
+    const profilePrompted = withFallback(() => store.profile?.prompted, DEFAULT_USER_PROFILE.prompted)
+    const profileGitHubToken = createMemo(() => sanitizeGitHubToken(store.profile?.githubToken))
+    const profileGitHubAccount = createMemo(() => store.profile?.githubAccount)
+    const profileGitHubConnected = createMemo(() => Boolean(profileGitHubToken() && profileGitHubAccount()?.login))
+    const profileEffectiveAvatar = createMemo(
+      () => profileAvatar() ?? sanitizeSafeImageSource(profileGitHubAccount()?.avatarUrl),
+    )
+
+    const currentProfileState = (): UserProfileSettings => ({
+      nickname: profileNickname(),
+      avatar: profileAvatar(),
+      banner: profileBanner(),
+      bannerImage: profileBannerImage(),
+      status: profileStatus(),
+      statusText: profileStatusText(),
+      bio: profileBio(),
+      includeInPrompt: profileIncludeInPrompt(),
+      prompted: profilePrompted(),
+      githubToken: profileGitHubToken(),
+      githubAccount: profileGitHubAccount(),
+    })
+
+    const writeProfilePatch = (patch: {
+      nickname?: string | undefined
+      avatar?: string | undefined
+      banner?: ProfileBannerPreset
+      bannerImage?: string | undefined
+      status?: ProfileStatus
+      statusText?: string | undefined
+      bio?: string | undefined
+      includeInPrompt?: boolean
+      prompted?: boolean
+      githubToken?: string | undefined
+      githubAccount?: GitHubProfileAccount | undefined
+    }) => {
+      const current = currentProfileState()
+      const nickname = "nickname" in patch ? sanitizeNickname(patch.nickname) : current.nickname
+      const avatar = "avatar" in patch ? sanitizeSafeImageSource(patch.avatar) : current.avatar
+      const banner = "banner" in patch ? sanitizeBannerPreset(patch.banner) : current.banner
+      const bannerImage = "bannerImage" in patch ? sanitizeSafeImageSource(patch.bannerImage) : current.bannerImage
+      const status = "status" in patch ? sanitizeProfileStatus(patch.status) : current.status
+      const statusText = "statusText" in patch ? sanitizeProfileStatusText(patch.statusText) : current.statusText
+      const bio = "bio" in patch ? sanitizeProfileBio(patch.bio) : current.bio
+      const includeInPrompt = patch.includeInPrompt ?? current.includeInPrompt
+      const prompted = patch.prompted ?? current.prompted
+      const githubToken = "githubToken" in patch ? sanitizeGitHubToken(patch.githubToken) : current.githubToken
+      const githubAccount = "githubAccount" in patch ? patch.githubAccount : current.githubAccount
+
+      setStore("profile", {
+        nickname,
+        avatar,
+        banner,
+        bannerImage,
+        status,
+        statusText,
+        bio,
+        includeInPrompt,
+        prompted,
+        githubToken,
+        githubAccount,
+      })
+    }
+
+    createEffect(() => {
+      activeProfileSystemText = buildUserProfileSystem(currentProfileState())
+    })
+
+    let initializedProfileConfigSync = false
+    let lastProfileConfigKey = ""
+    createEffect(() => {
+      if (!ready() || !platform.writeUserProfileConfig) return
+
+      const nickname = profileNickname()
+      const githubToken = profileGitHubToken()
+      const githubConnected = profileGitHubConnected()
+      const key = JSON.stringify({ nickname, githubToken, githubConnected })
+
+      if (!initializedProfileConfigSync) {
+        initializedProfileConfigSync = true
+        if (!nickname && !githubConnected) {
+          lastProfileConfigKey = key
+          return
+        }
+      }
+
+      if (key === lastProfileConfigKey) return
+      lastProfileConfigKey = key
+      void platform.writeUserProfileConfig({ nickname, githubToken, githubConnected }).catch(() => undefined)
+    })
     const memoryMaxInjectedChars = withFallback(
       () => store.memory?.maxInjectedChars,
       DEFAULT_MEMORY_SETTINGS.maxInjectedChars,
@@ -1065,6 +1220,38 @@ export const {
         }),
       capture: captureMemoryFromPrompt,
       recordHits,
+    }
+
+    const applyCustomThemePatch = (patch: Partial<CustomThemeSetting>) => {
+      const prev = store.appearance?.customTheme ?? {}
+      const surface = "surface" in patch ? patch.surface || undefined : prev.surface
+      const text = "text" in patch ? patch.text || undefined : prev.text
+      const accent = "accent" in patch ? patch.accent || undefined : prev.accent
+      const secondary = "secondary" in patch ? patch.secondary || undefined : prev.secondary
+      const border = "border" in patch ? patch.border || undefined : prev.border
+      const radius =
+        "radius" in patch
+          ? patch.radius === undefined
+            ? undefined
+            : clampRange(patch.radius, 0, 20, 6)
+          : prev.radius
+
+      const merged: CustomThemeSetting = {}
+      if (surface !== undefined) merged.surface = surface
+      if (text !== undefined) merged.text = text
+      if (accent !== undefined) merged.accent = accent
+      if (secondary !== undefined) merged.secondary = secondary
+      if (border !== undefined) merged.border = border
+      if (radius !== undefined) merged.radius = radius
+
+      const hasValues =
+        surface !== undefined ||
+        text !== undefined ||
+        accent !== undefined ||
+        secondary !== undefined ||
+        border !== undefined ||
+        radius !== undefined
+      setStore("appearance", "customTheme", hasValues ? merged : undefined)
     }
 
     // A project's explicit choice, or undefined when it uses the default.
@@ -1306,37 +1493,7 @@ export const {
           setStore("appearance", "background", undefined)
         },
         customTheme: (): CustomThemeSetting => store.appearance?.customTheme ?? {},
-        setCustomTheme(patch: Partial<CustomThemeSetting>) {
-          const prev = store.appearance?.customTheme ?? {}
-          const surface = "surface" in patch ? patch.surface || undefined : prev.surface
-          const text = "text" in patch ? patch.text || undefined : prev.text
-          const accent = "accent" in patch ? patch.accent || undefined : prev.accent
-          const secondary = "secondary" in patch ? patch.secondary || undefined : prev.secondary
-          const border = "border" in patch ? patch.border || undefined : prev.border
-          const radius =
-            "radius" in patch
-              ? patch.radius === undefined
-                ? undefined
-                : clampRange(patch.radius, 0, 20, 6)
-              : prev.radius
-
-          const merged: CustomThemeSetting = {}
-          if (surface !== undefined) merged.surface = surface
-          if (text !== undefined) merged.text = text
-          if (accent !== undefined) merged.accent = accent
-          if (secondary !== undefined) merged.secondary = secondary
-          if (border !== undefined) merged.border = border
-          if (radius !== undefined) merged.radius = radius
-
-          const hasValues =
-            surface !== undefined ||
-            text !== undefined ||
-            accent !== undefined ||
-            secondary !== undefined ||
-            border !== undefined ||
-            radius !== undefined
-          setStore("appearance", "customTheme", hasValues ? merged : undefined)
-        },
+        setCustomTheme: applyCustomThemePatch,
         resetCustomTheme() {
           setStore("appearance", "customTheme", undefined)
         },
@@ -1373,25 +1530,39 @@ export const {
         },
         liquidGlass: (): LiquidGlassSetting => {
           const current = store.appearance?.liquidGlass
+          const legacyEnabled = current?.preset !== undefined ? current.preset !== "off" : DEFAULT_LIQUID_GLASS.enabled
 
           return {
-            preset: current?.preset ?? DEFAULT_LIQUID_GLASS.preset,
-            blur: clampRange(current?.blur, 0, 48, DEFAULT_LIQUID_GLASS.blur),
+            enabled: current?.enabled ?? legacyEnabled,
+            blur: clampRange(current?.blur, 0, 32, DEFAULT_LIQUID_GLASS.blur),
+            refraction: clampRange(current?.refraction, 0, 64, DEFAULT_LIQUID_GLASS.refraction),
+            refractionHeight: clampRange(current?.refractionHeight, 4, 48, DEFAULT_LIQUID_GLASS.refractionHeight ?? 16),
+            depthEffect: current?.depthEffect ?? DEFAULT_LIQUID_GLASS.depthEffect,
             vibrancy: clampRange(current?.vibrancy, 1, 2.4, DEFAULT_LIQUID_GLASS.vibrancy),
             highlight: clampRange(current?.highlight, 0, 1, DEFAULT_LIQUID_GLASS.highlight),
             dispersion: clampRange(current?.dispersion, 0, 1, DEFAULT_LIQUID_GLASS.dispersion),
-            tintOpacity: clampRange(current?.tintOpacity, 0.12, 0.92, DEFAULT_LIQUID_GLASS.tintOpacity),
+            tintOpacity: clampRange(current?.tintOpacity, 0.05, 0.65, DEFAULT_LIQUID_GLASS.tintOpacity),
           }
         },
         setLiquidGlass(patch: Partial<LiquidGlassSetting>) {
           const prev = store.appearance?.liquidGlass
+          const prevEnabled =
+            prev?.enabled ?? (prev?.preset !== undefined ? prev.preset !== "off" : DEFAULT_LIQUID_GLASS.enabled)
           const next: LiquidGlassSetting = {
-            preset: patch.preset ?? prev?.preset ?? DEFAULT_LIQUID_GLASS.preset,
-            blur: clampRange(patch.blur ?? prev?.blur, 0, 48, DEFAULT_LIQUID_GLASS.blur),
+            enabled: patch.enabled ?? prevEnabled,
+            blur: clampRange(patch.blur ?? prev?.blur, 0, 32, DEFAULT_LIQUID_GLASS.blur),
+            refraction: clampRange(patch.refraction ?? prev?.refraction, 0, 64, DEFAULT_LIQUID_GLASS.refraction),
+            refractionHeight: clampRange(
+              patch.refractionHeight ?? prev?.refractionHeight,
+              4,
+              48,
+              DEFAULT_LIQUID_GLASS.refractionHeight ?? 16,
+            ),
+            depthEffect: patch.depthEffect ?? prev?.depthEffect ?? DEFAULT_LIQUID_GLASS.depthEffect,
             vibrancy: clampRange(patch.vibrancy ?? prev?.vibrancy, 1, 2.4, DEFAULT_LIQUID_GLASS.vibrancy),
             highlight: clampRange(patch.highlight ?? prev?.highlight, 0, 1, DEFAULT_LIQUID_GLASS.highlight),
             dispersion: clampRange(patch.dispersion ?? prev?.dispersion, 0, 1, DEFAULT_LIQUID_GLASS.dispersion),
-            tintOpacity: clampRange(patch.tintOpacity ?? prev?.tintOpacity, 0.12, 0.92, DEFAULT_LIQUID_GLASS.tintOpacity),
+            tintOpacity: clampRange(patch.tintOpacity ?? prev?.tintOpacity, 0.05, 0.65, DEFAULT_LIQUID_GLASS.tintOpacity),
           }
 
           setStore("appearance", "liquidGlass", next)
@@ -1908,6 +2079,118 @@ export const {
         },
         captureFromPrompt: captureMemoryFromPrompt,
         recordHits,
+      },
+      profile: {
+        nickname: profileNickname,
+        avatar: profileAvatar,
+        effectiveAvatar: profileEffectiveAvatar,
+        banner: profileBanner,
+        bannerImage: profileBannerImage,
+        status: profileStatus,
+        statusText: profileStatusText,
+        bio: profileBio,
+        includeInPrompt: profileIncludeInPrompt,
+        prompted: profilePrompted,
+        githubToken: profileGitHubToken,
+        githubAccount: profileGitHubAccount,
+        githubConnected: profileGitHubConnected,
+        setNickname(value: string | undefined) {
+          writeProfilePatch({ nickname: value, prompted: true })
+        },
+        setAvatar(value: string | undefined) {
+          writeProfilePatch({ avatar: value })
+        },
+        resetAvatar() {
+          writeProfilePatch({ avatar: undefined })
+        },
+        setBanner(value: ProfileBannerPreset) {
+          writeProfilePatch({ banner: value })
+        },
+        setBannerImage(value: string | undefined) {
+          writeProfilePatch({ bannerImage: value })
+        },
+        resetBanner() {
+          writeProfilePatch({ banner: "none", bannerImage: undefined })
+        },
+        setStatus(value: ProfileStatus) {
+          writeProfilePatch({ status: value })
+        },
+        setStatusText(value: string | undefined) {
+          writeProfilePatch({ statusText: value })
+        },
+        useGitHubAvatar() {
+          const githubAvatar = sanitizeSafeImageSource(profileGitHubAccount()?.avatarUrl)
+          if (!githubAvatar) return
+          writeProfilePatch({ avatar: githubAvatar })
+        },
+        setBio(value: string | undefined) {
+          writeProfilePatch({ bio: value })
+        },
+        setIncludeInPrompt(value: boolean) {
+          writeProfilePatch({ includeInPrompt: value })
+        },
+        markPrompted() {
+          writeProfilePatch({ prompted: true })
+        },
+        answerOnboarding(input: {
+          nickname?: string
+          avatar?: string
+          githubToken?: string
+          githubAccount?: GitHubProfileAccount
+        }) {
+          const cleanNick = sanitizeNickname(input.nickname)
+          const cleanToken = sanitizeGitHubToken(input.githubToken)
+          const fallbackNick = cleanNick ?? sanitizeNickname(input.githubAccount?.name ?? input.githubAccount?.login)
+          const cleanAvatar = sanitizeSafeImageSource(input.avatar) ?? profileAvatar()
+          writeProfilePatch({
+            nickname: fallbackNick ?? profileNickname(),
+            avatar: cleanAvatar,
+            prompted: true,
+            ...(cleanToken && input.githubAccount
+              ? { githubToken: cleanToken, githubAccount: input.githubAccount }
+              : {}),
+          })
+        },
+        connectGitHub(input: { token: string; account: GitHubProfileAccount }) {
+          const cleanToken = sanitizeGitHubToken(input.token)
+          if (!cleanToken) return
+          const nextNick = profileNickname() ?? sanitizeNickname(input.account.name ?? input.account.login)
+          writeProfilePatch({
+            nickname: nextNick,
+            prompted: true,
+            githubToken: cleanToken,
+            githubAccount: input.account,
+          })
+        },
+        disconnectGitHub() {
+          writeProfilePatch({ githubToken: undefined, githubAccount: undefined })
+        },
+        importBundle(bundle: ProfileBackupBundle) {
+          writeProfilePatch({
+            nickname: bundle.profile.nickname,
+            bio: bundle.profile.bio,
+            avatar: bundle.profile.avatar,
+            banner: bundle.profile.banner,
+            bannerImage: bundle.profile.bannerImage,
+            status: bundle.profile.status,
+            statusText: bundle.profile.statusText,
+            includeInPrompt: bundle.profile.includeInPrompt,
+            prompted: true,
+          })
+          for (const item of bundle.memories) {
+            addMemoryItem({
+              content: item.content,
+              category: item.category,
+              scope: item.scope,
+              projectName: item.projectName,
+              pinned: item.pinned,
+              source: "manual",
+            })
+          }
+          if (bundle.customTheme) {
+            applyCustomThemePatch(bundle.customTheme)
+          }
+        },
       },
     }
   },

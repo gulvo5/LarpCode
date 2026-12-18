@@ -123,6 +123,9 @@ export function createDesktopFiles(api: DesktopFileAPI, os: DesktopOS) {
     detectLocalHardware() {
       return api.detectLocalHardware()
     },
+    fetchHuggingFaceModels(input?: { search?: string; sort?: "trending" | "downloads"; limit?: number }) {
+      return api.fetchHuggingFaceModels(input)
+    },
     probeLocalRuntimes(input?: { ollamaUrl?: string; lmstudioUrl?: string }) {
       return api.probeLocalRuntimes(input)
     },
@@ -143,6 +146,12 @@ export function createDesktopFiles(api: DesktopFileAPI, os: DesktopOS) {
     },
     writeLocalProviderConfig(input: { providerID: "ollama" | "lmstudio"; baseURL: string; defaultModel?: string }) {
       return api.writeLocalProviderConfig(input)
+    },
+    verifyGitHubToken(input: { token: string }) {
+      return api.verifyGitHubToken(input)
+    },
+    writeUserProfileConfig(input: { nickname?: string; githubToken?: string; githubConnected: boolean }) {
+      return api.writeUserProfileConfig(input)
     },
   }
 }

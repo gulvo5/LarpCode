@@ -91,6 +91,20 @@ export type LocalRuntimesProbe = {
   }
 }
 
+export type LocalHuggingFaceModel = {
+  id: string
+  author: string
+  name: string
+  downloads: number
+  likes: number
+  paramsTotal: number
+  activeParamsTotal?: number
+  architecture?: string
+  contextLength?: number
+  tags: string[]
+  quants: string[]
+}
+
 export type LocalAiTaskPhase =
   | "idle"
   | "checking"
@@ -113,6 +127,21 @@ export type LocalAiTaskSnapshot = {
   detail?: string
   error?: string
   updatedAt: number
+}
+
+export type GitHubProfileUser = {
+  login: string
+  name?: string
+  avatarUrl: string
+  htmlUrl: string
+  bio?: string
+  scopes: string[]
+}
+
+export type GitHubVerifyResult = {
+  ok: boolean
+  user?: GitHubProfileUser
+  error?: string
 }
 
 type PlatformBase = {
@@ -247,6 +276,11 @@ type PlatformBase = {
   /** Detect local CPU, RAM, GPU/VRAM and disk hardware profile (desktop only) */
   detectLocalHardware?(): Promise<LocalHardwareProfile>
 
+  /** Fetch popular or searched GGUF models directly from HuggingFace Hub (desktop only) */
+  fetchHuggingFaceModels?(input?: { search?: string; sort?: "trending" | "downloads"; limit?: number }): Promise<
+    LocalHuggingFaceModel[]
+  >
+
   /** Probe local Ollama and LM Studio runtimes + installed models (desktop only) */
   probeLocalRuntimes?(input?: { ollamaUrl?: string; lmstudioUrl?: string }): Promise<LocalRuntimesProbe>
 
@@ -270,6 +304,16 @@ type PlatformBase = {
     providerID: "ollama" | "lmstudio"
     baseURL: string
     defaultModel?: string
+  }): Promise<{ path: string }>
+
+  /** Verify a GitHub Personal Access Token via Desktop main process without CORS limits */
+  verifyGitHubToken?(input: { token: string }): Promise<GitHubVerifyResult>
+
+  /** Sync user profile nickname & global GitHub MCP server configuration to global opencode config */
+  writeUserProfileConfig?(input: {
+    nickname?: string
+    githubToken?: string
+    githubConnected: boolean
   }): Promise<{ path: string }>
 
   /** Export collected diagnostic logs (desktop only) */

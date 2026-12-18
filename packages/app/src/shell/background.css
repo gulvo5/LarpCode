@@ -87,60 +87,210 @@
   backdrop-filter: blur(14px);
 }
 
-/* Liquid Glass effect adapted from Kyant0/AndroidLiquidGlass (SDF rim highlight, vibrancy blur, prismatic dispersion). */
-:root[data-liquid-glass]:not([data-custom-bg="active"]) body,
-:root[data-liquid-glass]:not([data-custom-bg="active"]) #root {
-  background-image:
-    radial-gradient(ellipse 68% 52% at 14% 18%, color-mix(in srgb, var(--v2-background-bg-accent) 18%, transparent), transparent 64%),
-    radial-gradient(ellipse 56% 52% at 86% 24%, color-mix(in srgb, var(--v2-text-text-accent) 14%, transparent), transparent 66%),
-    radial-gradient(ellipse 64% 48% at 50% 88%, color-mix(in srgb, var(--v2-background-bg-accent) 12%, transparent), transparent 70%);
+/* Verbatim port of Kyant0/AndroidLiquidGlass applied exclusively to buttons and the composer panel. */
+:root[data-liquid-glass="active"] [data-component="composer"],
+:root[data-liquid-glass="active"] [data-component="session-composer-dock"] [data-component="composer"],
+:root[data-liquid-glass="active"] [data-component="new-session"] [data-component="composer"],
+:root[data-liquid-glass="active"][data-color-scheme="dark"] [data-component="composer"],
+:root[data-liquid-glass="active"][data-color-scheme="dark"] [data-component="session-composer-dock"] [data-component="composer"],
+:root[data-liquid-glass="active"][data-color-scheme="dark"] [data-component="new-session"] [data-component="composer"] {
+  position: relative;
+  isolation: isolate;
+  background: var(--lg-panel-surface, rgba(18, 18, 18, 0.32));
+  border-color: transparent;
+  backdrop-filter: blur(var(--lg-blur, 4px)) saturate(var(--lg-vibrancy, 1.5));
+  -webkit-backdrop-filter: blur(var(--lg-blur, 4px)) saturate(var(--lg-vibrancy, 1.5));
+  box-shadow: var(--lg-shadow, 0 4px 24px rgba(0, 0, 0, 0.22));
 }
 
-:root[data-liquid-glass]
-  :is(
-    [data-component="dialog-content"],
-    [data-component="select-content"],
-    [data-component="popover-content"],
-    [data-component="menu-v2-content"],
-    [data-slot="vertical-tabs-sidebar"] > [data-slot="vertical-tabs-panel"],
-    [data-slot="vertical-tabs-peek-surface"],
+:root[data-liquid-glass="active"] [data-component="composer"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  background: conic-gradient(
+    from 315deg at 50% 50%,
+    var(--lg-rim-peak, rgba(255, 255, 255, 0.5)) 0deg,
+    var(--lg-rim-mid, rgba(255, 255, 255, 0.11)) 62deg,
+    transparent 90deg,
+    var(--lg-rim-mid, rgba(255, 255, 255, 0.11)) 118deg,
+    var(--lg-rim-peak, rgba(255, 255, 255, 0.5)) 180deg,
+    var(--lg-rim-mid, rgba(255, 255, 255, 0.11)) 242deg,
+    transparent 270deg,
+    var(--lg-rim-mid, rgba(255, 255, 255, 0.11)) 298deg,
+    var(--lg-rim-peak, rgba(255, 255, 255, 0.5)) 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  mix-blend-mode: plus-lighter;
+}
+
+@supports (backdrop-filter: url(#oc-liquid-glass-panel)) {
+  :root[data-liquid-glass="active"][data-liquid-glass-lens="on"] [data-component="composer"],
+  :root[data-liquid-glass="active"][data-liquid-glass-lens="on"] [data-component="session-composer-dock"] [data-component="composer"],
+  :root[data-liquid-glass="active"][data-liquid-glass-lens="on"] [data-component="new-session"] [data-component="composer"],
+  :root[data-liquid-glass="active"][data-liquid-glass-lens="on"][data-color-scheme="dark"] [data-component="composer"],
+  :root[data-liquid-glass="active"][data-liquid-glass-lens="on"][data-color-scheme="dark"]
+    [data-component="session-composer-dock"]
     [data-component="composer"],
-    [data-component="dock-prompt"],
-    [data-dock-surface="shell"],
-    [data-component="card"],
-    .titlebar-activity-hud,
-    [data-slot="titlebar-v2"],
-    .settings[data-component="tabs-v2"][data-variant="settings"]
-  ) {
-  backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-vibrancy, 1.5)) contrast(var(--lg-contrast, 1.05))
-    brightness(var(--lg-brightness, 1.02));
-  -webkit-backdrop-filter: blur(var(--lg-blur, 24px)) saturate(var(--lg-vibrancy, 1.5))
-    contrast(var(--lg-contrast, 1.05)) brightness(var(--lg-brightness, 1.02));
-  background-image: linear-gradient(135deg, var(--lg-sheen, rgba(255, 255, 255, 0.08)) 0%, transparent 52%);
-  border-color: color-mix(in srgb, var(--lg-rim-top, rgba(255, 255, 255, 0.25)) 65%, var(--v2-border-border-base));
-  box-shadow:
-    inset 0 1px 0 0 var(--lg-rim-top, rgba(255, 255, 255, 0.3)),
-    inset 1px 0 0 0 var(--lg-rim-side, rgba(255, 255, 255, 0.16)),
-    inset 0 -1px 0 0 var(--lg-rim-bottom, rgba(255, 255, 255, 0.12)),
-    inset 2px 1.5px 4px 0 var(--lg-disp-a, transparent),
-    inset -2px -1.5px 4px 0 var(--lg-disp-b, transparent),
-    0 12px 32px -10px color-mix(in srgb, var(--v2-background-bg-base) 42%, rgba(0, 0, 0, 0.32));
+  :root[data-liquid-glass="active"][data-liquid-glass-lens="on"][data-color-scheme="dark"]
+    [data-component="new-session"]
+    [data-component="composer"] {
+    backdrop-filter: blur(var(--lg-blur, 4px)) url(#oc-liquid-glass-panel) saturate(var(--lg-vibrancy, 1.5));
+    -webkit-backdrop-filter: blur(var(--lg-blur, 4px)) url(#oc-liquid-glass-panel) saturate(var(--lg-vibrancy, 1.5));
+  }
 }
 
-:root[data-liquid-glass][data-chat-style="bubbles"] [data-component="user-message"] [data-slot="user-message-text"],
-:root[data-liquid-glass][data-chat-style="bubbles"] [data-component="text-part"]:not([data-footer-only]),
-:root[data-liquid-glass][data-chat-style="cards"] [data-component="user-message"] [data-slot="user-message-text"],
-:root[data-liquid-glass][data-chat-style="cards"] [data-component="text-part"]:not([data-footer-only]) {
-  backdrop-filter: blur(var(--lg-blur, 20px)) saturate(var(--lg-vibrancy, 1.5)) contrast(var(--lg-contrast, 1.04))
-    brightness(var(--lg-brightness, 1.02));
-  -webkit-backdrop-filter: blur(var(--lg-blur, 20px)) saturate(var(--lg-vibrancy, 1.5))
-    contrast(var(--lg-contrast, 1.04)) brightness(var(--lg-brightness, 1.02));
-  background-image: linear-gradient(135deg, var(--lg-sheen, rgba(255, 255, 255, 0.08)) 0%, transparent 55%);
-  box-shadow:
-    inset 0 1px 0 0 var(--lg-rim-top, rgba(255, 255, 255, 0.28)),
-    inset 1px 0 0 0 var(--lg-rim-side, rgba(255, 255, 255, 0.14)),
-    inset 0 -1px 0 0 var(--lg-rim-bottom, rgba(255, 255, 255, 0.1)),
-    inset 1.5px 1px 3px 0 var(--lg-disp-a, transparent),
-    inset -1.5px -1px 3px 0 var(--lg-disp-b, transparent),
-    0 8px 24px -8px rgba(0, 0, 0, 0.22);
+:root[data-liquid-glass="active"]
+  :is(
+    [data-component="button-v2"],
+    [data-component="icon-button-v2"]:not(.composer-submit-custom),
+    [data-component="split-button-v2"],
+    [data-composer-pill],
+    button.settings-preset-chip
+  ) {
+  position: relative;
+  isolation: isolate;
+  border-radius: 9999px;
+  background-color: var(--lg-button-surface, rgba(255, 255, 255, 0.08));
+  background-image: none;
+  border-color: transparent;
+  backdrop-filter: blur(var(--lg-button-blur, 2px)) saturate(var(--lg-vibrancy, 1.5));
+  -webkit-backdrop-filter: blur(var(--lg-button-blur, 2px)) saturate(var(--lg-vibrancy, 1.5));
+  box-shadow: var(--lg-shadow, 0 4px 24px rgba(0, 0, 0, 0.1));
+  transition:
+    transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    background-color 160ms ease;
+}
+
+:root[data-liquid-glass="active"]
+  :is(
+    [data-component="button-v2"][data-variant="submit"],
+    [data-component="button-v2"][data-variant="contrast"],
+    [data-component="icon-button-v2"]:is([data-variant="submit"], [data-variant="contrast"]):not(.composer-submit-custom)
+  ),
+:root[data-liquid-glass="active"][data-color-scheme="dark"]
+  :is(
+    [data-component="button-v2"][data-variant="submit"],
+    [data-component="button-v2"][data-variant="contrast"],
+    [data-component="icon-button-v2"]:is([data-variant="submit"], [data-variant="contrast"]):not(.composer-submit-custom)
+  ) {
+  background-color: color-mix(in srgb, var(--v2-background-bg-accent) 75%, transparent);
+  color: var(--v2-text-text-contrast);
+}
+
+:root[data-liquid-glass="active"]
+  [data-component="composer"]
+  :is([data-slot="composer-rules-toggle"][aria-pressed="true"], [data-slot="composer-workflow-trigger"])[aria-expanded="true"],
+:root[data-liquid-glass="active"]
+  [data-component="composer"]
+  [data-slot="composer-rules-toggle"][aria-pressed="true"],
+:root[data-liquid-glass="active"] button.settings-preset-chip[data-active] {
+  background-color: color-mix(in srgb, var(--v2-background-bg-accent) 42%, transparent) !important;
+}
+
+:root[data-liquid-glass="active"]
+  :is(
+    [data-component="button-v2"],
+    [data-component="icon-button-v2"]:not(.composer-submit-custom),
+    [data-component="split-button-v2"],
+    [data-composer-pill],
+    button.settings-preset-chip
+  )::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  background: conic-gradient(
+    from 315deg at 50% 50%,
+    var(--lg-rim-peak, rgba(255, 255, 255, 0.5)) 0deg,
+    var(--lg-rim-mid, rgba(255, 255, 255, 0.11)) 62deg,
+    transparent 90deg,
+    var(--lg-rim-mid, rgba(255, 255, 255, 0.11)) 118deg,
+    var(--lg-rim-peak, rgba(255, 255, 255, 0.5)) 180deg,
+    var(--lg-rim-mid, rgba(255, 255, 255, 0.11)) 242deg,
+    transparent 270deg,
+    var(--lg-rim-mid, rgba(255, 255, 255, 0.11)) 298deg,
+    var(--lg-rim-peak, rgba(255, 255, 255, 0.5)) 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  mix-blend-mode: plus-lighter;
+}
+
+/* InteractiveHighlight.kt press/hover light bloom + LiquidButton.kt spring deformation */
+:root[data-liquid-glass="active"]
+  :is(
+    [data-component="button-v2"],
+    [data-component="icon-button-v2"]:not(.composer-submit-custom),
+    [data-composer-pill],
+    button.settings-preset-chip
+  )::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.06) 65%);
+  mix-blend-mode: plus-lighter;
+  transition: opacity 150ms ease;
+}
+
+:root[data-liquid-glass="active"]
+  :is(
+    [data-component="button-v2"],
+    [data-component="icon-button-v2"]:not(.composer-submit-custom),
+    [data-composer-pill],
+    button.settings-preset-chip
+  ):is(:hover, [data-state="hover"]):not(:disabled)::after {
+  opacity: 0.6;
+}
+
+:root[data-liquid-glass="active"]
+  :is(
+    [data-component="button-v2"],
+    [data-component="icon-button-v2"]:not(.composer-submit-custom),
+    [data-composer-pill],
+    button.settings-preset-chip
+  ):is(:active, [data-state="pressed"]):not(:disabled) {
+  transform: scale(1.045);
+}
+
+:root[data-liquid-glass="active"]
+  :is(
+    [data-component="button-v2"],
+    [data-component="icon-button-v2"]:not(.composer-submit-custom),
+    [data-composer-pill],
+    button.settings-preset-chip
+  ):is(:active, [data-state="pressed"]):not(:disabled)::after {
+  opacity: 1;
+}
+
+@supports (backdrop-filter: url(#oc-liquid-glass-button)) {
+  :root[data-liquid-glass="active"][data-liquid-glass-lens="on"]
+    :is(
+      [data-component="button-v2"],
+      [data-component="icon-button-v2"]:not(.composer-submit-custom),
+      [data-component="split-button-v2"],
+      [data-composer-pill],
+      button.settings-preset-chip
+    ) {
+    backdrop-filter: blur(var(--lg-button-blur, 2px)) url(#oc-liquid-glass-button) saturate(var(--lg-vibrancy, 1.5));
+    -webkit-backdrop-filter: blur(var(--lg-button-blur, 2px)) url(#oc-liquid-glass-button)
+      saturate(var(--lg-vibrancy, 1.5));
+  }
 }

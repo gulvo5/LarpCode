@@ -186,8 +186,31 @@ const LocalAiTaskSchema = Schema.Struct({
   updatedAt: Schema.Number,
 })
 
+const LocalHuggingFaceModelSchema = Schema.Struct({
+  id: Schema.String,
+  author: Schema.String,
+  name: Schema.String,
+  downloads: Schema.Number,
+  likes: Schema.Number,
+  paramsTotal: Schema.Number,
+  activeParamsTotal: Schema.optional(Schema.Number),
+  architecture: Schema.optional(Schema.String),
+  contextLength: Schema.optional(Schema.Number),
+  tags: Schema.Array(Schema.String),
+  quants: Schema.Array(Schema.String),
+})
+
 export const FilesDetectLocalHardware = Rpc.make("FilesDetectLocalHardware", {
   success: LocalHardwareSchema,
+})
+
+export const FilesFetchHuggingFaceModels = Rpc.make("FilesFetchHuggingFaceModels", {
+  payload: {
+    search: Schema.optional(Schema.String),
+    sort: Schema.optional(Schema.Literals(["trending", "downloads"])),
+    limit: Schema.optional(Schema.Number),
+  },
+  success: Schema.Array(LocalHuggingFaceModelSchema),
 })
 
 export const FilesProbeLocalRuntimes = Rpc.make("FilesProbeLocalRuntimes", {
@@ -239,6 +262,33 @@ export const FilesWriteLocalProviderConfig = Rpc.make("FilesWriteLocalProviderCo
   success: Schema.Struct({ path: Schema.String }),
 })
 
+const GitHubProfileUserSchema = Schema.Struct({
+  login: Schema.String,
+  name: Schema.optional(Schema.String),
+  avatarUrl: Schema.String,
+  htmlUrl: Schema.String,
+  bio: Schema.optional(Schema.String),
+  scopes: Schema.Array(Schema.String),
+})
+
+export const FilesVerifyGitHubToken = Rpc.make("FilesVerifyGitHubToken", {
+  payload: { token: Schema.String },
+  success: Schema.Struct({
+    ok: Schema.Boolean,
+    user: Schema.optional(GitHubProfileUserSchema),
+    error: Schema.optional(Schema.String),
+  }),
+})
+
+export const FilesWriteUserProfileConfig = Rpc.make("FilesWriteUserProfileConfig", {
+  payload: {
+    nickname: Schema.optional(Schema.String),
+    githubToken: Schema.optional(Schema.String),
+    githubConnected: Schema.Boolean,
+  },
+  success: Schema.Struct({ path: Schema.String }),
+})
+
 export const FileRpcs = RpcGroup.make(
   FilesOpenDirectoryPicker,
   FilesOpenFilePicker,
@@ -255,6 +305,7 @@ export const FileRpcs = RpcGroup.make(
   FilesSyncTuiAppearance,
   FilesSendWebhook,
   FilesDetectLocalHardware,
+  FilesFetchHuggingFaceModels,
   FilesProbeLocalRuntimes,
   FilesEnsureOllamaReady,
   FilesPullLocalModel,
@@ -262,4 +313,6 @@ export const FileRpcs = RpcGroup.make(
   FilesGetLocalAiTaskStatus,
   FilesCancelLocalAiTask,
   FilesWriteLocalProviderConfig,
+  FilesVerifyGitHubToken,
+  FilesWriteUserProfileConfig,
 )

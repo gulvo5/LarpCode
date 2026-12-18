@@ -3,7 +3,7 @@ import { isActiveAsciiBackgroundPieceId } from "@opencode/ui/ascii-background"
 import { useTheme } from "@opencode/ui/theme/context"
 import { useGlobalActivity } from "@/shell/global-activity"
 import { computeCustomAppearanceCss, isScheduledDaytime } from "./custom-theme-css"
-import { isLiquidGlassEnabled } from "./liquid-glass"
+import { isLiquidGlassEnabled, removeLiquidGlassSvgFilter, syncLiquidGlassSvgFilter } from "./liquid-glass"
 import { useSettings } from "./model"
 
 export {
@@ -99,11 +99,15 @@ export function CustomAppearanceEffect() {
     }
 
     if (liquidGlassActive) {
-      document.documentElement.dataset.liquidGlass = liquidGlass.preset
+      document.documentElement.dataset.liquidGlass = "active"
+      document.documentElement.dataset.liquidGlassLens = liquidGlass.refraction > 0 ? "on" : "off"
     }
     if (!liquidGlassActive) {
       delete document.documentElement.dataset.liquidGlass
+      delete document.documentElement.dataset.liquidGlassLens
     }
+
+    syncLiquidGlassSvgFilter(liquidGlass)
 
     if (chatStyle.bubbleStyle !== "default") {
       document.documentElement.dataset.chatStyle = chatStyle.bubbleStyle
@@ -127,8 +131,10 @@ export function CustomAppearanceEffect() {
     if (typeof document === "undefined") return
     delete document.documentElement.dataset.customBg
     delete document.documentElement.dataset.liquidGlass
+    delete document.documentElement.dataset.liquidGlassLens
     delete document.documentElement.dataset.chatStyle
     delete document.documentElement.dataset.zen
+    removeLiquidGlassSvgFilter()
     const existing = document.getElementById(CUSTOM_STYLE_ID)
     if (existing) existing.textContent = ""
   })

@@ -284,13 +284,10 @@ export function computeCustomAppearanceCss(input: CustomAppearanceCssInput): str
     }
   }
 
-  if (input.hasBackground || liquidGlassActive) {
-    const baseOpacityRatio = liquidGlassActive && input.liquidGlass ? input.liquidGlass.tintOpacity : input.panelOpacity
-    const baseOpacity = Math.round(Math.max(0.12, Math.min(1, baseOpacityRatio)) * 100)
-    const deepOpacity = Math.round(Math.max(8, baseOpacity * 0.42))
-    const layerOpacity = liquidGlassActive
-      ? Math.round(Math.max(18, Math.min(92, baseOpacity + 10)))
-      : Math.round(Math.min(96, Math.max(84, baseOpacity + 14)))
+  if (input.hasBackground) {
+    const baseOpacity = Math.round(Math.max(0.15, Math.min(1, input.panelOpacity)) * 100)
+    const deepOpacity = Math.round(Math.max(10, baseOpacity * 0.45))
+    const layerOpacity = Math.round(Math.min(96, Math.max(84, baseOpacity + 14)))
 
     const baseColor = surface ?? resolveCssRef(v2Tokens["v2-background-bg-base"], v2Tokens, v1Tokens["background-base"])
     const deepColor = surface

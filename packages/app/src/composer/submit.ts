@@ -19,6 +19,7 @@ import { blobDataUrl, resolveBlobUrl } from "@/runtime/persistence/drafts"
 import {
   captureActivePromptMemories,
   getActiveMemorySystem,
+  getActiveProfileSystem,
   getActiveRulesSystem,
   recordActiveMemoryHits,
 } from "@/settings/model"
@@ -998,7 +999,7 @@ async function admitPrompt(
     projectDirectory: session.directory,
     query: request.text,
   })
-  const system = combineSystemPrompts(getActiveRulesSystem(), memoryInjection.text)
+  const system = combineSystemPrompts(getActiveProfileSystem(), getActiveRulesSystem(), memoryInjection.text)
   if (memoryInjection.usedIds.length > 0) recordActiveMemoryHits(memoryInjection.usedIds)
   const admission = {
     id: value.id,

@@ -20,10 +20,12 @@ import { combineSystemPrompts } from "@/settings/memory"
 import {
   captureActivePromptMemories,
   getActiveMemorySystem,
+  getActiveProfileSystem,
   getActiveRulesSystem,
   recordActiveMemoryHits,
   useSettings,
 } from "@/settings/model"
+import { useProfileGitHubMcpSync } from "@/settings/profile-mcp"
 import {
   INITIAL_SESSION_UI_NAVIGATE_STATE,
   transitionSessionUINavigate,
@@ -52,6 +54,18 @@ export function SessionUIProvider(
   const language = useLanguage()
   const settings = useSettings()
   const directory = () => props.directory
+
+  useProfileGitHubMcpSync({
+    ready: () => settings.ready(),
+    location: () => {
+      const dir = directory()
+      return dir ? { directory: dir } : undefined
+    },
+    api: () => serverSDK.api,
+    data: () => data,
+    connected: settings.profile.githubConnected,
+    token: settings.profile.githubToken,
+  })
 
   const readImage = createMemo<ReadMarkdownImage>(() => {
     const dir = directory()
@@ -254,7 +268,7 @@ export function SessionUIProvider(
       projectDirectory: directory(),
       query: trimmed,
     })
-    const system = combineSystemPrompts(getActiveRulesSystem(), memoryInjection.text)
+    const system = combineSystemPrompts(getActiveProfileSystem(), getActiveRulesSystem(), memoryInjection.text)
 
     if (memoryInjection.usedIds.length > 0) recordActiveMemoryHits(memoryInjection.usedIds)
 
@@ -273,7 +287,7 @@ export function SessionUIProvider(
         sessionID={params.id}
         agents={settings.visibility.customAgents()}
         bubbleStyle={settings.appearance.chatStyle().bubbleStyle}
-        userAvatar={settings.appearance.chatStyle().userAvatar}
+        userAvatar={settings.appearance.chatStyle().userAvatar ?? settings.profile.effectiveAvatar()}
         assistantAvatar={settings.appearance.chatStyle().assistantAvatar}
         shellRunning={(id) => !!data.shell.get(id)}
         shellOutput={(input) => serverSDK.api.shell.output(input)}

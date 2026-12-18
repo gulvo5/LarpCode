@@ -9,6 +9,8 @@ import type { LocalProject } from "@/shell/state/layout"
 import { DialogServer } from "@/servers/connect/dialog"
 import { LocationProvider } from "@/workspaces/location"
 import { SettingsGeneral } from "./general/general"
+import { ProfileStatsSection } from "./profile-stats"
+import { SettingsProfile } from "./profile-view"
 import { LocalUsageSection } from "./general/local-usage"
 import { SettingsAppearance } from "./appearance/appearance"
 import { experimentalSettingsAvailable, SettingsExperimental } from "./experimental/experimental"
@@ -40,6 +42,7 @@ import { PluginSettingsPages } from "@/runtime/plugin/settings-page-view"
 import "@/settings/settings.css"
 
 const rootClientTabs = [
+  { value: "profile", icon: pageIcons.profile, label: "settings.tab.profile" },
   { value: "general", icon: pageIcons.general, label: "settings.tab.preferences" },
   { value: "appearance", icon: pageIcons.appearance, label: "settings.general.section.appearance" },
   { value: "notifications", icon: pageIcons.notifications, label: "settings.tab.notifications" },
@@ -258,6 +261,26 @@ function RootSettings() {
       onBack={() => surface.close()}
       onChange={change}
     >
+      <SettingsPanel value="profile">
+        <SettingsProfile />
+        <Show
+          when={reachable()}
+          keyed
+          fallback={
+            <div class="settings-tab-body pt-0">
+              <ProfileStatsSection active={surface.view().tab === "profile"} offline />
+            </div>
+          }
+        >
+          {(server) => (
+            <SettingsServerDataScope server={server}>
+              <div class="settings-tab-body pt-0">
+                <ProfileStatsSection active={surface.view().tab === "profile"} />
+              </div>
+            </SettingsServerDataScope>
+          )}
+        </Show>
+      </SettingsPanel>
       <SettingsPanel value="general">
         <SettingsGeneral />
         <Show when={reachable()} keyed>
@@ -430,7 +453,27 @@ function ProjectSettings(props: { server: ServerConnection.Any; project: LocalPr
           onBack={() => surface.back()}
           onChange={(value) => surface.select(value)}
         >
-          <SettingsPanel value="general">
+          <SettingsPanel value="profile">
+        <SettingsProfile />
+        <Show
+          when={reachable()}
+          keyed
+          fallback={
+            <div class="settings-tab-body pt-0">
+              <ProfileStatsSection active={surface.view().tab === "profile"} offline />
+            </div>
+          }
+        >
+          {(server) => (
+            <SettingsServerDataScope server={server}>
+              <div class="settings-tab-body pt-0">
+                <ProfileStatsSection active={surface.view().tab === "profile"} />
+              </div>
+            </SettingsServerDataScope>
+          )}
+        </Show>
+      </SettingsPanel>
+      <SettingsPanel value="general">
             <SettingsProjectGeneral
               server={props.server}
               project={props.project}

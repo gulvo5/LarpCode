@@ -6,12 +6,14 @@ import {
   deleteLocalOllamaModel,
   detectLocalHardware,
   ensureOllamaReady,
+  fetchHuggingFaceModels,
   getLocalAiTaskStatus,
   probeLocalRuntimes,
   pullLocalModel,
   writeLocalProviderConfig,
 } from "../local-ai"
 import { syncTuiAppearance } from "../tui-sync"
+import { verifyGitHubToken, writeUserProfileConfig } from "../user-profile"
 import { sendWebhookPayload } from "../webhooks"
 import { IpcPortHandoff } from "../ipc-transport"
 import { sender } from "./context"
@@ -52,6 +54,7 @@ export const fileHandlers = FileRpcs.toLayer(
         syncTuiAppearance({ themeJson, themeMode, asciiWordmark }).pipe(Effect.orDie),
       FilesSendWebhook: ({ url, body }) => sendWebhookPayload({ url, body }),
       FilesDetectLocalHardware: () => detectLocalHardware(),
+      FilesFetchHuggingFaceModels: (input) => fetchHuggingFaceModels(input),
       FilesProbeLocalRuntimes: (input) => probeLocalRuntimes(input),
       FilesEnsureOllamaReady: (input) => ensureOllamaReady(input),
       FilesPullLocalModel: (input) => pullLocalModel(input),
@@ -59,6 +62,8 @@ export const fileHandlers = FileRpcs.toLayer(
       FilesGetLocalAiTaskStatus: () => getLocalAiTaskStatus(),
       FilesCancelLocalAiTask: () => cancelLocalAiTask(),
       FilesWriteLocalProviderConfig: (input) => writeLocalProviderConfig(input).pipe(Effect.orDie),
+      FilesVerifyGitHubToken: (input) => verifyGitHubToken(input),
+      FilesWriteUserProfileConfig: (input) => writeUserProfileConfig(input).pipe(Effect.orDie),
     })
   }),
 )

@@ -9,7 +9,8 @@ import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
 import { usePlatform } from "@/runtime/platform/platform"
 import { CUSTOM_THEME_PRESETS, parseHexColor } from "@/settings/custom-appearance"
-import { getLiquidGlassPresetValues, isLiquidGlassEnabled, LIQUID_GLASS_PRESETS } from "@/settings/liquid-glass"
+import { isLiquidGlassEnabled } from "@/settings/liquid-glass"
+import { downloadTextFile, resizeImageFileToDataUrl } from "@/settings/profile"
 import { parseThemeBundle, serializeThemeBundle } from "@/settings/custom-theme-bundle"
 import { buildTuiCustomThemeJson } from "@/settings/custom-theme-tui"
 import {
@@ -20,7 +21,6 @@ import {
   type AutoThemeMode,
   type ChatBubbleStyle,
   type CustomThemeSetting,
-  type LiquidGlassPreset,
 } from "@/settings/model"
 import { SettingsList } from "@/settings/list"
 import { SettingsRow } from "@/settings/row"
@@ -100,16 +100,6 @@ function resizeBackgroundImageFile(file: File): Promise<string | undefined> {
   })
 }
 
-function downloadTextFile(filename: string, content: string) {
-  const blob = new Blob([content], { type: "application/json;charset=utf-8" })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement("a")
-  link.href = url
-  link.download = filename
-  link.click()
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
-
 type ColorControlProps = {
   action: string
   value?: string
@@ -185,18 +175,6 @@ const SEND_BUTTON_IMAGE_MAX_EDGE = 192
 const SEND_BUTTON_GIF_MAX_BYTES = 768 * 1024
 const CHAT_BUBBLE_STYLES: readonly ChatBubbleStyle[] = ["default", "bubbles", "cards", "minimal"]
 
-function getLiquidGlassPresetLabelKey(preset: LiquidGlassPreset) {
-  if (preset === "frosted") return "settings.appearance.liquidGlass.preset.frosted" as const
-
-  if (preset === "clear") return "settings.appearance.liquidGlass.preset.clear" as const
-
-  if (preset === "crystal") return "settings.appearance.liquidGlass.preset.crystal" as const
-
-  if (preset === "chromatic") return "settings.appearance.liquidGlass.preset.chromatic" as const
-
-  return "settings.appearance.liquidGlass.preset.off" as const
-}
-
 function getChatStyleLabelKey(style: ChatBubbleStyle) {
   if (style === "bubbles") return "settings.appearance.chatStyle.style.bubbles" as const
 
@@ -205,75 +183,6 @@ function getChatStyleLabelKey(style: ChatBubbleStyle) {
   if (style === "minimal") return "settings.appearance.chatStyle.style.minimal" as const
 
   return "settings.appearance.chatStyle.style.default" as const
-}
-
-function readSendButtonFileAsDataUrl(file: File): Promise<string | undefined> {
-  return new Promise((resolve) => {
-    const reader = new FileReader()
-
-    reader.onload = () => {
-      resolve(typeof reader.result === "string" ? reader.result : undefined)
-    }
-
-    reader.onerror = () => {
-      resolve(undefined)
-    }
-
-    reader.readAsDataURL(file)
-  })
-}
-
-function resizeSendButtonImageFile(file: File): Promise<string | undefined> {
-  if (file.size <= 0) return Promise.resolve(undefined)
-
-  if (file.type && !file.type.startsWith("image/")) return Promise.resolve(undefined)
-
-  if (file.type === "image/gif" && file.size <= SEND_BUTTON_GIF_MAX_BYTES) {
-    return readSendButtonFileAsDataUrl(file)
-  }
-
-  return new Promise((resolve) => {
-    const objectUrl = URL.createObjectURL(file)
-    const image = new Image()
-
-    image.onload = () => {
-      URL.revokeObjectURL(objectUrl)
-
-      const width = image.naturalWidth
-      const height = image.naturalHeight
-
-      if (!width || !height) {
-        resolve(undefined)
-        return
-      }
-
-      const scale = Math.min(1, SEND_BUTTON_IMAGE_MAX_EDGE / Math.max(width, height))
-      const targetWidth = Math.max(1, Math.round(width * scale))
-      const targetHeight = Math.max(1, Math.round(height * scale))
-      const canvas = document.createElement("canvas")
-
-      canvas.width = targetWidth
-      canvas.height = targetHeight
-
-      const ctx = canvas.getContext("2d")
-
-      if (!ctx) {
-        resolve(undefined)
-        return
-      }
-
-      ctx.clearRect(0, 0, targetWidth, targetHeight)
-      ctx.drawImage(image, 0, 0, targetWidth, targetHeight)
-      resolve(canvas.toDataURL("image/png"))
-    }
-
-    image.onerror = () => {
-      URL.revokeObjectURL(objectUrl)
-      resolve(undefined)
-    }
-
-    image.src = objectUrl
-  })
 }
 
 export function CustomAppearanceSection() {
@@ -517,7 +426,7 @@ export function CustomAppearanceSection() {
     readCurrent: () => string | undefined,
     successKey: "settings.appearance.sendButton.updated" | "settings.appearance.chatStyle.avatarUpdated",
   ) => {
-    const dataUrl = await resizeSendButtonImageFile(file)
+    const dataUrl = await resizeImageFileToDataUrl(file, SEND_BUTTON_IMAGE_MAX_EDGE, SEND_BUTTON_GIF_MAX_BYTES)
 
     if (!dataUrl) {
       showToast({ variant: "error", title: language.t("settings.appearance.sendButton.invalid") })
@@ -861,27 +770,90 @@ export function CustomAppearanceSection() {
         <h3 class="settings-section-title">{language.t("settings.appearance.liquidGlass.section")}</h3>
         <SettingsList>
           <SettingsRow
-            title={language.t("settings.appearance.liquidGlass.preset.title")}
-            description={language.t("settings.appearance.liquidGlass.preset.description")}
-            align="start"
+            title={language.t("settings.appearance.liquidGlass.enable.title")}
+            description={language.t("settings.appearance.liquidGlass.enable.description")}
           >
-            <div class="settings-preset-grid" data-action="settings-liquid-glass">
-              <For each={LIQUID_GLASS_PRESETS}>
-                {(preset) => (
-                  <button
-                    type="button"
-                    class="settings-preset-chip"
-                    data-active={liquidGlass().preset === preset.id ? "" : undefined}
-                    onClick={() => settings.appearance.setLiquidGlass(getLiquidGlassPresetValues(preset.id))}
-                  >
-                    <span>{language.t(getLiquidGlassPresetLabelKey(preset.id))}</span>
-                  </button>
-                )}
-              </For>
+            <div data-action="settings-liquid-glass">
+              <Switch
+                checked={liquidGlassActive()}
+                onChange={(checked) => settings.appearance.setLiquidGlass({ enabled: checked })}
+              />
             </div>
           </SettingsRow>
 
           <Show when={liquidGlassActive()}>
+            <SettingsRow
+              title={language.t("settings.appearance.liquidGlass.refractionHeight.title")}
+              description={language.t("settings.appearance.liquidGlass.refractionHeight.description")}
+            >
+              <div class="settings-slider-control" data-action="settings-liquid-glass-refraction-height">
+                <input
+                  type="range"
+                  class="settings-range-input"
+                  min="4"
+                  max="48"
+                  step="1"
+                  value={liquidGlass().refractionHeight ?? 16}
+                  onInput={(event) =>
+                    settings.appearance.setLiquidGlass({ refractionHeight: Number(event.currentTarget.value) })
+                  }
+                />
+                <span class="settings-slider-value">{Math.round(liquidGlass().refractionHeight ?? 16)}px</span>
+              </div>
+            </SettingsRow>
+
+            <SettingsRow
+              title={language.t("settings.appearance.liquidGlass.refraction.title")}
+              description={language.t("settings.appearance.liquidGlass.refraction.description")}
+            >
+              <div class="settings-slider-control" data-action="settings-liquid-glass-refraction">
+                <input
+                  type="range"
+                  class="settings-range-input"
+                  min="0"
+                  max="64"
+                  step="1"
+                  value={liquidGlass().refraction}
+                  onInput={(event) =>
+                    settings.appearance.setLiquidGlass({ refraction: Number(event.currentTarget.value) })
+                  }
+                />
+                <span class="settings-slider-value">{Math.round(liquidGlass().refraction)}px</span>
+              </div>
+            </SettingsRow>
+
+            <SettingsRow
+              title={language.t("settings.appearance.liquidGlass.depthEffect.title")}
+              description={language.t("settings.appearance.liquidGlass.depthEffect.description")}
+            >
+              <div data-action="settings-liquid-glass-depth">
+                <Switch
+                  checked={Boolean(liquidGlass().depthEffect)}
+                  onChange={(checked) => settings.appearance.setLiquidGlass({ depthEffect: checked })}
+                />
+              </div>
+            </SettingsRow>
+
+            <SettingsRow
+              title={language.t("settings.appearance.liquidGlass.dispersion.title")}
+              description={language.t("settings.appearance.liquidGlass.dispersion.description")}
+            >
+              <div class="settings-slider-control" data-action="settings-liquid-glass-dispersion">
+                <input
+                  type="range"
+                  class="settings-range-input"
+                  min="0"
+                  max="1"
+                  step="0.02"
+                  value={liquidGlass().dispersion}
+                  onInput={(event) =>
+                    settings.appearance.setLiquidGlass({ dispersion: Number(event.currentTarget.value) })
+                  }
+                />
+                <span class="settings-slider-value">{Math.round(liquidGlass().dispersion * 100)}%</span>
+              </div>
+            </SettingsRow>
+
             <SettingsRow
               title={language.t("settings.appearance.liquidGlass.blur.title")}
               description={language.t("settings.appearance.liquidGlass.blur.description")}
@@ -891,7 +863,7 @@ export function CustomAppearanceSection() {
                   type="range"
                   class="settings-range-input"
                   min="0"
-                  max="48"
+                  max="32"
                   step="1"
                   value={liquidGlass().blur}
                   onInput={(event) => settings.appearance.setLiquidGlass({ blur: Number(event.currentTarget.value) })}
@@ -939,26 +911,6 @@ export function CustomAppearanceSection() {
             </SettingsRow>
 
             <SettingsRow
-              title={language.t("settings.appearance.liquidGlass.dispersion.title")}
-              description={language.t("settings.appearance.liquidGlass.dispersion.description")}
-            >
-              <div class="settings-slider-control" data-action="settings-liquid-glass-dispersion">
-                <input
-                  type="range"
-                  class="settings-range-input"
-                  min="0"
-                  max="1"
-                  step="0.02"
-                  value={liquidGlass().dispersion}
-                  onInput={(event) =>
-                    settings.appearance.setLiquidGlass({ dispersion: Number(event.currentTarget.value) })
-                  }
-                />
-                <span class="settings-slider-value">{Math.round(liquidGlass().dispersion * 100)}%</span>
-              </div>
-            </SettingsRow>
-
-            <SettingsRow
               title={language.t("settings.appearance.liquidGlass.tintOpacity.title")}
               description={language.t("settings.appearance.liquidGlass.tintOpacity.description")}
             >
@@ -966,8 +918,8 @@ export function CustomAppearanceSection() {
                 <input
                   type="range"
                   class="settings-range-input"
-                  min="0.12"
-                  max="0.92"
+                  min="0.08"
+                  max="0.65"
                   step="0.02"
                   value={liquidGlass().tintOpacity}
                   onInput={(event) =>
