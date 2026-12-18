@@ -1284,6 +1284,9 @@ export function createSessionTimelineRowRenderer(input: {
                           </Show>
                           <span class="truncate opacity-75">{image().path}</span>
                         </div>
+                        <Show when={image().prompt}>
+                          {(usedPrompt) => <div class="text-11-regular text-text-weak opacity-85">{usedPrompt()}</div>}
+                        </Show>
                       </div>
                     )}
                   </Show>

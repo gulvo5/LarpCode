@@ -21,6 +21,12 @@ const PROBE_TIMEOUT_MS = 2_500
 const BLOCKED_MINOR_TERMS_RE =
   /\b(minor|minors|underage|loli|lolicon|shota|shotacon|child|children|kid|kids|preteen|toddler|infant|baby|teen|teens|teenager|youngster|juvenile|pedophil\w*|csam|schoolgirl|middle\s*school|elementary\s*school)\b/i
 
+const RU_BLOCKED_MINOR_TERMS_RE =
+  /(?:^|[^а-яА-ЯёЁa-zA-Z])(несовершеннолет[а-яА-ЯёЁ]*|малолет[а-яА-ЯёЁ]*|школьниц[а-яА-ЯёЁ]*|школьник[а-яА-ЯёЁ]*|лоли(?:кон[а-яА-ЯёЁ]*)?|шота(?:кон[а-яА-ЯёЁ]*)?|ребен(?:ок|ка|ку|ком|ке)|ребён(?:ок|ка|ку|ком|ке)|подрост(?:ок|ка|ки|ков|кам|ку)|девоч(?:ка|ки|ку|кой|ке|ек)|мальчик(?:а|и|у|ом|ов)?|младен[а-яА-ЯёЁ]*|пубертат[а-яА-ЯёЁ]*|педофил[а-яА-ЯёЁ]*)(?=$|[^а-яА-ЯёЁa-zA-Z])/i
+
+const DEFAULT_NEGATIVE_PROMPT =
+  "worst quality, low quality, normal quality, bad anatomy, deformed, blurry, ugly, extra limbs, extra fingers, missing fingers, distorted face, poorly drawn hands, watermark, text, logo, jpeg artifacts"
+
 const OllamaTagsSchema = Schema.Struct({
   models: Schema.Array(
     Schema.Struct({
@@ -88,6 +94,39 @@ const decodeForgeTxt2Img = Schema.decodeUnknownOption(Schema.fromJsonString(Forg
 const decodeComfyQueue = Schema.decodeUnknownOption(Schema.fromJsonString(ComfyQueueSchema))
 const decodeComfyHistory = Schema.decodeUnknownOption(Schema.fromJsonString(ComfyHistorySchema))
 const decodeOllamaImageGen = Schema.decodeUnknownOption(Schema.fromJsonString(OllamaImageGenResponseSchema))
+const decodeJsonArray = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.Json)))
+
+function hasBlockedMinorTerm(value?: string): boolean {
+  if (!value) return false
+  return BLOCKED_MINOR_TERMS_RE.test(value) || RU_BLOCKED_MINOR_TERMS_RE.test(value)
+}
+
+async function translateCorePromptToEnglish(raw: string): Promise<string> {
+  if (!/[\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF]/.test(raw)) return raw.trim()
+  const normalized = raw
+    .replace(/ваигн([аеуы])?/gi, "вагин$1")
+    .replace(/лежащюю/gi, "лежащую")
+    .replace(/крават(и|ь|ью|ей)?/gi, "кроват$1")
+    .replace(/(?:^|[^а-яА-ЯёЁ])девушк(?:а|и|е|у|ой)?(?=$|[^а-яА-ЯёЁ])/gi, " молодая женщина ")
+    .replace(/\s+/g, " ")
+    .trim()
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=${encodeURIComponent(normalized)}`
+  const res = await fetch(url, {
+    headers: { "User-Agent": "Mozilla/5.0" },
+    signal: AbortSignal.timeout(5_000),
+  }).catch(() => undefined)
+  if (res?.ok) {
+    const parsed = decodeJsonArray(await res.text().catch(() => ""))
+    if (Option.isSome(parsed) && Array.isArray(parsed.value[0])) {
+      const en = parsed.value[0]
+        .map((seg) => (Array.isArray(seg) && typeof seg[0] === "string" ? seg[0] : ""))
+        .join("")
+        .trim()
+      if (en && !/[\u0400-\u04FF]/.test(en)) return en
+    }
+  }
+  return normalized
+}
 
 export const description = [
   "Generates an image locally using a running Forge/Automatic1111, ComfyUI, or Ollama Image engine on the user's PC.",
@@ -285,12 +324,19 @@ async function generateViaSdCpp(input: typeof Input.Type): Promise<{ readonly pa
   const dir = path.join(os.homedir(), ".larpcode", "generated-images")
   await fs.mkdir(dir, { recursive: true })
   const outPath = path.join(dir, `chat-sdcpp-${Date.now()}.png`)
+  const promptFile = path.join(os.tmpdir(), `larpcode-core-p-${Date.now()}.txt`)
+  const negFile = path.join(os.tmpdir(), `larpcode-core-n-${Date.now()}.txt`)
+  await fs.writeFile(promptFile, input.prompt.trim(), "utf8")
+  const neg = input.negativePrompt?.trim() || DEFAULT_NEGATIVE_PROMPT
+  await fs.writeFile(negFile, neg, "utf8")
   const lorasDir = path.join(os.homedir(), ".larpcode", "image-models", "loras")
   const args = [
     "-m",
     path.join(ckptDir, chosen),
-    "-p",
-    input.prompt.trim(),
+    "--prompt-file",
+    promptFile,
+    "--negative-prompt-file",
+    negFile,
     "-W",
     String(Math.max(256, Math.min(2048, Math.round(input.width ?? 512)))),
     "-H",
@@ -305,25 +351,48 @@ async function generateViaSdCpp(input: typeof Input.Type): Promise<{ readonly pa
     "-o",
     outPath,
   ]
-  if (input.negativePrompt?.trim()) args.push("-n", input.negativePrompt.trim())
+  if (!/(flux|z-image|sd3|qwen|wan|lcm)/i.test(chosen)) {
+    args.push("--sampling-method", "dpm++2m", "--scheduler", "karras")
+  }
   if (fsSync.existsSync(lorasDir)) args.push("--lora-model-dir", lorasDir)
 
-  await new Promise<void>((resolve, reject) => {
-    execFile(binPath, args, { cwd: path.dirname(binPath), windowsHide: true, timeout: 360_000 }, (err, _stdout, stderr) => {
-      if (err || !fsSync.existsSync(outPath)) {
-        reject(new ToolFailure({ message: String(stderr || err?.message || "sd-cli failed") }))
-        return
-      }
-      resolve()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      execFile(binPath, args, { cwd: path.dirname(binPath), windowsHide: true, timeout: 360_000 }, (err, _stdout, stderr) => {
+        if (err || !fsSync.existsSync(outPath)) {
+          reject(new ToolFailure({ message: String(stderr || err?.message || "sd-cli failed") }))
+          return
+        }
+        resolve()
+      })
     })
-  })
+  } finally {
+    await fs.rm(promptFile, { force: true }).catch(() => undefined)
+    await fs.rm(negFile, { force: true }).catch(() => undefined)
+  }
 
   return { path: outPath, engine: "sdcpp", seed }
 }
 
 async function executeLocalImage(input: typeof Input.Type): Promise<{ readonly path: string; readonly engine: string; readonly seed?: number }> {
-  if (BLOCKED_MINOR_TERMS_RE.test(input.prompt) || (input.negativePrompt && BLOCKED_MINOR_TERMS_RE.test(input.negativePrompt))) {
+  if (hasBlockedMinorTerm(input.prompt) || hasBlockedMinorTerm(input.negativePrompt)) {
     throw new ToolFailure({ message: "Prompt blocked by safety policy" })
+  }
+
+  const loraTags = input.prompt.match(/<lora:[^>]+>/gi) ?? []
+  const bare = input.prompt.replace(/<lora:[^>]+>/gi, "").trim()
+  const translated = await translateCorePromptToEnglish(bare)
+  if (hasBlockedMinorTerm(translated)) {
+    throw new ToolFailure({ message: "Prompt blocked by safety policy" })
+  }
+  const enriched = !/(masterpiece|best quality|photorealistic|raw photo|ultra detailed|sharp focus)/i.test(translated)
+    ? `${translated}, realistic photo, high detail, sharp focus`
+    : translated
+  const finalPrompt = [enriched, ...loraTags].filter((p) => p.length > 0).join(" ").trim()
+  const preparedInput: typeof Input.Type = {
+    ...input,
+    prompt: finalPrompt,
+    negativePrompt: input.negativePrompt?.trim() || DEFAULT_NEGATIVE_PROMPT,
   }
 
   const [forgeRes, comfyInfoRes, ollamaRes] = await Promise.all([
@@ -357,20 +426,20 @@ async function executeLocalImage(input: typeof Input.Type): Promise<{ readonly p
 
   if (engine === "forge") {
     if (!forgeRes?.ok) throw new ToolFailure({ message: "Forge WebUI is not running on port 7860" })
-    return generateViaForge(input)
+    return generateViaForge(preparedInput)
   }
   if (engine === "comfyui") {
     const ckpt = input.model?.trim() || comfyModels[0]
     if (!ckpt) throw new ToolFailure({ message: "ComfyUI checkpoint not found on port 8188" })
-    return generateViaComfy(input, ckpt)
+    return generateViaComfy(preparedInput, ckpt)
   }
   if (engine === "ollama") {
     const model = input.model?.trim() || ollamaImages[0]
     if (!model) throw new ToolFailure({ message: "No Ollama image model installed (e.g. x/z-image-turbo)" })
-    return generateViaOllama(input, model)
+    return generateViaOllama(preparedInput, model)
   }
 
-  return generateViaSdCpp(input)
+  return generateViaSdCpp(preparedInput)
 }
 
 export const Plugin = {

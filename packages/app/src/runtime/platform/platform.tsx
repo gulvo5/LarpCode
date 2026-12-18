@@ -210,6 +210,7 @@ export type LocalImageGenerateResult = {
   ok: boolean
   engine?: "sdcpp" | "forge" | "comfyui" | "ollama"
   dataUrl?: string
+  prompt?: string
   seed?: number
   savedPath?: string
   error?: string

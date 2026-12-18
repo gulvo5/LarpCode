@@ -414,6 +414,7 @@ export const FilesGenerateLocalImage = Rpc.make("FilesGenerateLocalImage", {
     ok: Schema.Boolean,
     engine: Schema.optional(Schema.Literals(["sdcpp", "forge", "comfyui", "ollama"])),
     dataUrl: Schema.optional(Schema.String),
+    prompt: Schema.optional(Schema.String),
     seed: Schema.optional(Schema.Number),
     savedPath: Schema.optional(Schema.String),
     error: Schema.optional(Schema.String),

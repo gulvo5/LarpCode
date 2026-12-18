@@ -436,7 +436,7 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
         return {
           path: res.savedPath,
           engine: res.engine ?? "local",
-          prompt: intent.prompt,
+          prompt: res.prompt || intent.prompt,
           ...(typeof res.seed === "number" ? { seed: res.seed } : {}),
         }
       } finally {

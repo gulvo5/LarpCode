@@ -111,6 +111,9 @@ const MIB = 1024 * 1024
 const BLOCKED_MINOR_TERMS_RE =
   /\b(minor|minors|underage|loli|lolicon|shota|shotacon|child|children|kid|kids|preteen|toddler|infant|baby|teen|teens|teenager|youngster|juvenile|pedophil\w*|csam|schoolgirl|middle\s*school|elementary\s*school)\b/i
 
+const RU_BLOCKED_MINOR_TERMS_RE =
+  /(?:^|[^а-яА-ЯёЁa-zA-Z])(несовершеннолет[а-яА-ЯёЁ]*|малолет[а-яА-ЯёЁ]*|школьниц[а-яА-ЯёЁ]*|школьник[а-яА-ЯёЁ]*|лоли(?:кон[а-яА-ЯёЁ]*)?|шота(?:кон[а-яА-ЯёЁ]*)?|ребен(?:ок|ка|ку|ком|ке)|ребён(?:ок|ка|ку|ком|ке)|подрост(?:ок|ка|ки|ков|кам|ку)|девоч(?:ка|ки|ку|кой|ке|ек)|мальчик(?:а|и|у|ом|ов)?|младен[а-яА-ЯёЁ]*|пубертат[а-яА-ЯёЁ]*|педофил[а-яА-ЯёЁ]*)(?=$|[^а-яА-ЯёЁa-zA-Z])/i
+
 export type ImageVramFit = "optimal" | "tight" | "heavy"
 
 export type ImageSizePreset = {
@@ -328,7 +331,7 @@ export const FALLBACK_IMAGE_MODELS: readonly LocalImageModel[] = [
 
 /** Checks strings against the mandatory minor/underage safety blocklist. */
 export function hasBlockedImageTerm(...parts: (string | undefined)[]): boolean {
-  return parts.some((part) => Boolean(part && BLOCKED_MINOR_TERMS_RE.test(part)))
+  return parts.some((part) => Boolean(part && (BLOCKED_MINOR_TERMS_RE.test(part) || RU_BLOCKED_MINOR_TERMS_RE.test(part))))
 }
 
 /** Filters image generation models by source, kind, query, and strict 18+ safety gating. */

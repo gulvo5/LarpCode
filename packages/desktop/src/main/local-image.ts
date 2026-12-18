@@ -24,8 +24,14 @@ const STARTER_CHECKPOINT_URL = "https://huggingface.co/Lykon/DreamShaper/resolve
 const STARTER_CHECKPOINT_NAME = "DreamShaper_8_pruned.safetensors"
 const PROBE_TIMEOUT_MS = 2_500
 
+const DEFAULT_NEGATIVE_PROMPT =
+  "worst quality, low quality, normal quality, bad anatomy, deformed, blurry, ugly, extra limbs, extra fingers, missing fingers, distorted face, poorly drawn hands, watermark, text, logo, jpeg artifacts"
+
 const BLOCKED_MINOR_TERMS_RE =
   /\b(minor|minors|underage|loli|lolicon|shota|shotacon|child|children|kid|kids|preteen|toddler|infant|baby|teen|teens|teenager|youngster|juvenile|pedophil\w*|csam|schoolgirl|middle\s*school|elementary\s*school)\b/i
+
+const RU_BLOCKED_MINOR_TERMS_RE =
+  /(?:^|[^а-яА-ЯёЁa-zA-Z])(несовершеннолет[а-яА-ЯёЁ]*|малолет[а-яА-ЯёЁ]*|школьниц[а-яА-ЯёЁ]*|школьник[а-яА-ЯёЁ]*|лоли(?:кон[а-яА-ЯёЁ]*)?|шота(?:кон[а-яА-ЯёЁ]*)?|ребен(?:ок|ка|ку|ком|ке)|ребён(?:ок|ка|ку|ком|ке)|подрост(?:ок|ка|ки|ков|кам|ку)|девоч(?:ка|ки|ку|кой|ке|ек)|мальчик(?:а|и|у|ом|ов)?|младен[а-яА-ЯёЁ]*|пубертат[а-яА-ЯёЁ]*|педофил[а-яА-ЯёЁ]*)(?=$|[^а-яА-ЯёЁa-zA-Z])/i
 
 const ALLOWED_DOWNLOAD_HOSTS = new Set([
   "huggingface.co",
@@ -190,6 +196,18 @@ const GitHubReleaseSchema = Schema.Struct({
 
 const decodeCivitaiError = Schema.decodeUnknownOption(Schema.fromJsonString(CivitaiErrorSchema))
 const decodeGitHubRelease = Schema.decodeUnknownOption(Schema.fromJsonString(GitHubReleaseSchema))
+const decodeJsonArray = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.Json)))
+const decodeMyMemory = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      responseData: Schema.optionalKey(
+        Schema.Struct({
+          translatedText: Schema.optionalKey(Schema.String),
+        }),
+      ),
+    }),
+  ),
+)
 
 const decodeHfImageList = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(HfImageItemSchema)))
 const decodeCivitaiResponse = Schema.decodeUnknownOption(Schema.fromJsonString(CivitaiResponseSchema))
@@ -232,7 +250,119 @@ function defaultSdCppDir(variant: "vulkan" | "cpu" = "vulkan"): string {
 }
 
 function hasBlockedMinorContent(...parts: (string | undefined)[]): boolean {
-  return parts.some((part) => Boolean(part && BLOCKED_MINOR_TERMS_RE.test(part)))
+  return parts.some((part) => Boolean(part && (BLOCKED_MINOR_TERMS_RE.test(part) || RU_BLOCKED_MINOR_TERMS_RE.test(part))))
+}
+
+const OFFLINE_RU_TERMS: readonly (readonly [RegExp, string])[] = [
+  [/ваигн[а-яё]*/gi, "вагины"],
+  [/лежащюю/gi, "лежащую"],
+  [/крават/gi, "кроват"],
+  [/девуш(?:ка|ки|ке|ку|кой|ек)/gi, "молодая женщина"],
+  [/голая|голой|голую|обнаженн[а-яё]*/gi, "nude"],
+  [/женщин[а-яё]*/gi, "woman"],
+  [/мужчин[а-яё]*/gi, "man"],
+  [/на\s+кровати/gi, "lying on a bed"],
+  [/кроват[а-яё]*/gi, "bed"],
+  [/лежащ[а-яё]*/gi, "lying down"],
+  [/сидящ[а-яё]*/gi, "sitting"],
+  [/стоящ[а-яё]*/gi, "standing"],
+  [/кот(?:а|ом|е|у)?|кошк[а-яё]*/gi, "cat"],
+  [/собак[а-яё]*/gi, "dog"],
+  [/город[а-яё]*/gi, "city"],
+  [/закат[а-яё]*/gi, "sunset"],
+  [/неон[а-яё]*/gi, "neon"],
+  [/лес[а-яё]*/gi, "forest"],
+  [/мор(?:е|я|ю|ем)/gi, "sea"],
+  [/реалистичн[а-яё]*/gi, "photorealistic"],
+  [/аниме/gi, "anime"],
+]
+
+function normalizeRussianPrompt(text: string): string {
+  return text
+    .replace(/ваигн([аеуы])?/gi, "вагин$1")
+    .replace(/лежащюю/gi, "лежащую")
+    .replace(/крават(и|ь|ью|ей)?/gi, "кроват$1")
+    .replace(/(?:^|[^а-яА-ЯёЁ])(сделай|сгенерируй|нарисуй|покажи|создай)\s+(?:мне\s+)?(?:(?:новое|другое|ещё|еще|красивое)\s+)?(?:фото(?:графию|графии)?|картинку|изображение)\s*/gi, " ")
+    .replace(/(?:^|[^а-яА-ЯёЁ])девушк(?:а|и|е|у|ой)?(?=$|[^а-яА-ЯёЁ])/gi, " молодая женщина ")
+    .replace(/(?:^|[^а-яА-ЯёЁ])девушек(?=$|[^а-яА-ЯёЁ])/gi, " молодых женщин ")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
+function offlineGlossaryFallback(text: string): string {
+  let out = text
+  for (const [pattern, replacement] of OFFLINE_RU_TERMS) {
+    out = out.replace(pattern, ` ${replacement} `)
+  }
+  return out.replace(/[а-яА-ЯёЁ]+/g, " ").replace(/\s+/g, " ").trim()
+}
+
+async function translateNonLatinPrompt(text: string): Promise<string> {
+  if (!/[\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF]/.test(text)) return text.trim()
+
+  const normalized = normalizeRussianPrompt(text)
+  if (!normalized) return text.trim()
+
+  const googleUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=${encodeURIComponent(normalized)}`
+  const gRes = await fetch(googleUrl, {
+    headers: { "User-Agent": "Mozilla/5.0" },
+    signal: AbortSignal.timeout(5_000),
+  }).catch(() => undefined)
+
+  if (gRes?.ok) {
+    const parsed = decodeJsonArray(await gRes.text().catch(() => ""))
+    if (Option.isSome(parsed) && Array.isArray(parsed.value[0])) {
+      const joined = parsed.value[0]
+        .map((seg) => (Array.isArray(seg) && typeof seg[0] === "string" ? seg[0] : ""))
+        .join("")
+        .trim()
+      if (joined && !/[\u0400-\u04FF]/.test(joined)) return joined
+    }
+  }
+
+  const mmUrl = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(normalized)}&langpair=ru|en`
+  const mRes = await fetch(mmUrl, { signal: AbortSignal.timeout(5_000) }).catch(() => undefined)
+  if (mRes?.ok) {
+    const parsed = decodeMyMemory(await mRes.text().catch(() => ""))
+    const translated = Option.isSome(parsed) ? parsed.value.responseData?.translatedText?.trim() : undefined
+    if (translated && !/[\u0400-\u04FF]/.test(translated)) return translated
+  }
+
+  const glossary = offlineGlossaryFallback(normalized)
+  return glossary || normalized
+}
+
+async function prepareDiffusionPrompts(input: {
+  readonly prompt: string
+  readonly negativePrompt?: string
+  readonly applyDefaults: boolean
+}): Promise<{ readonly blocked: boolean; readonly prompt: string; readonly negativePrompt: string }> {
+  const loraTags = input.prompt.match(/<lora:[^>]+>/gi) ?? []
+  const barePrompt = input.prompt.replace(/<lora:[^>]+>/gi, "").trim()
+
+  if (hasBlockedMinorContent(barePrompt, input.negativePrompt)) {
+    return { blocked: true, prompt: "", negativePrompt: "" }
+  }
+
+  const translatedBody = await translateNonLatinPrompt(barePrompt)
+  const translatedNegative = input.negativePrompt?.trim()
+    ? await translateNonLatinPrompt(input.negativePrompt.trim())
+    : ""
+
+  if (hasBlockedMinorContent(translatedBody, translatedNegative)) {
+    return { blocked: true, prompt: "", negativePrompt: "" }
+  }
+
+  const needsQualitySuffix =
+    input.applyDefaults &&
+    translatedBody.length > 0 &&
+    !/(masterpiece|best quality|photorealistic|raw photo|ultra detailed|sharp focus|8k uhd)/i.test(translatedBody)
+
+  const bodyWithQuality = needsQualitySuffix ? `${translatedBody}, realistic photo, high detail, sharp focus` : translatedBody
+  const fullPrompt = [bodyWithQuality, ...loraTags].filter((part) => part.length > 0).join(" ").trim()
+  const fullNegative = translatedNegative || (input.applyDefaults ? DEFAULT_NEGATIVE_PROMPT : "")
+
+  return { blocked: false, prompt: fullPrompt, negativePrompt: fullNegative }
 }
 
 function isCivitaiHost(rawUrl: string): boolean {
@@ -1217,6 +1347,10 @@ function isSd15CheckpointFile(filePath: string): boolean {
   return /(dreamshaper_[0-9]|sd15|sd1\.5|chillout|urpm|v1-5|hassaku\(sd1\.5\)|realistic_?vision)/.test(name)
 }
 
+function isFlowDistilledCheckpointFile(filePath: string): boolean {
+  return /(flux|z-image|sd3|qwen|wan|lcm)/i.test(path.basename(filePath))
+}
+
 async function executeSdCppOnce(input: {
   readonly binPath: string
   readonly checkpointPath: string
@@ -1230,11 +1364,18 @@ async function executeSdCppOnce(input: {
   readonly seed: number
   readonly outPath: string
 }): Promise<{ readonly ok: boolean; readonly stderr: string }> {
+  const promptFile = path.join(os.tmpdir(), `larpcode-prompt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.txt`)
+  const negFile = path.join(os.tmpdir(), `larpcode-neg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.txt`)
+
+  await fs.writeFile(promptFile, input.prompt, "utf8")
+  const hasNeg = Boolean(input.negativePrompt?.trim())
+  if (hasNeg) await fs.writeFile(negFile, input.negativePrompt?.trim() ?? "", "utf8")
+
   const args = [
     "-m",
     input.checkpointPath,
-    "-p",
-    input.prompt,
+    "--prompt-file",
+    promptFile,
     "-W",
     String(input.width),
     "-H",
@@ -1250,18 +1391,22 @@ async function executeSdCppOnce(input: {
     input.outPath,
   ]
 
-  if (input.negativePrompt?.trim()) {
-    args.push("-n", input.negativePrompt.trim())
+  if (!isFlowDistilledCheckpointFile(input.checkpointPath)) {
+    args.push("--sampling-method", "dpm++2m", "--scheduler", "karras")
   }
-  if (fsSync.existsSync(input.lorasDir)) {
-    args.push("--lora-model-dir", input.lorasDir)
-  }
+  if (hasNeg) args.push("--negative-prompt-file", negFile)
+  if (fsSync.existsSync(input.lorasDir)) args.push("--lora-model-dir", input.lorasDir)
 
-  const run = await runChildCommand(input.binPath, args, {
-    cwd: path.dirname(input.binPath),
-    timeoutMs: 360_000,
-  })
-  return { ok: run.ok && fsSync.existsSync(input.outPath), stderr: run.stderr }
+  try {
+    const run = await runChildCommand(input.binPath, args, {
+      cwd: path.dirname(input.binPath),
+      timeoutMs: 360_000,
+    })
+    return { ok: run.ok && fsSync.existsSync(input.outPath), stderr: run.stderr }
+  } finally {
+    await fs.rm(promptFile, { force: true }).catch(() => undefined)
+    if (hasNeg) await fs.rm(negFile, { force: true }).catch(() => undefined)
+  }
 }
 
 async function runSdCppTxt2Img(input: LocalImageGenerateInput, modelsDir: string): Promise<LocalImageGenerateResult> {
@@ -1336,6 +1481,7 @@ async function runSdCppTxt2Img(input: LocalImageGenerateInput, modelsDir: string
     ok: true,
     engine: "sdcpp",
     seed,
+    prompt: input.prompt.trim(),
     dataUrl: `data:image/png;base64,${pngBytes.toString("base64")}`,
     savedPath: outPath,
   }
@@ -1344,13 +1490,9 @@ async function runSdCppTxt2Img(input: LocalImageGenerateInput, modelsDir: string
 /** Generates an image locally via Forge, ComfyUI, Ollama Image, or built-in auto-installed sd.cpp engine. */
 export const generateLocalImage = (input: LocalImageGenerateInput): Effect.Effect<LocalImageGenerateResult> =>
   Effect.promise(async () => {
-    const prompt = input.prompt.trim()
+    const rawPrompt = input.prompt.trim()
 
-    if (!prompt) return { ok: false, error: "Enter a prompt to generate an image" }
-
-    if (hasBlockedMinorContent(prompt, input.negativePrompt)) {
-      return { ok: false, error: "Prompt blocked by safety policy" }
-    }
+    if (!rawPrompt) return { ok: false, error: "Enter a prompt to generate an image" }
 
     const forgeUrl = normalizeHttpRoot(input.forgeUrl, DEFAULT_FORGE_URL)
     const comfyUrl = normalizeHttpRoot(input.comfyUrl, DEFAULT_COMFYUI_URL)
@@ -1360,13 +1502,31 @@ export const generateLocalImage = (input: LocalImageGenerateInput): Effect.Effec
     const probe = await Effect.runPromise(probeImageGenRuntimes({ forgeUrl, comfyUrl, ollamaUrl, modelsDir }))
     const preferred = input.engine && input.engine !== "auto" ? input.engine : probe.activeEngine
 
+    const isDiffusion = preferred !== "ollama"
+    const prepared = await prepareDiffusionPrompts({
+      prompt: rawPrompt,
+      negativePrompt: input.negativePrompt,
+      applyDefaults: isDiffusion,
+    })
+
+    if (prepared.blocked) {
+      return { ok: false, error: "Prompt blocked by safety policy" }
+    }
+
+    const effectiveInput: LocalImageGenerateInput = {
+      ...input,
+      prompt: prepared.prompt,
+      negativePrompt: prepared.negativePrompt || undefined,
+    }
+
     if (preferred === "forge") {
       if (!probe.forgeRunning) return { ok: false, error: `Forge WebUI is not responding at ${forgeUrl}` }
       const requested = input.model?.trim()
       const matchedForge = requested
         ? probe.forgeModels.find((item) => item === requested || item.toLowerCase().includes(requested.toLowerCase()))
         : undefined
-      return runForgeTxt2Img({ ...input, model: matchedForge }, forgeUrl)
+      const out = await runForgeTxt2Img({ ...effectiveInput, model: matchedForge }, forgeUrl)
+      return out.ok ? { ...out, prompt: prepared.prompt } : out
     }
 
     if (preferred === "comfyui") {
@@ -1377,7 +1537,8 @@ export const generateLocalImage = (input: LocalImageGenerateInput): Effect.Effec
           probe.comfyModels.find((item) => item === requested || path.basename(item).toLowerCase() === requested.toLowerCase())) ||
         probe.comfyModels[0]
       if (!checkpoint) return { ok: false, error: "No checkpoints found in ComfyUI models/checkpoints" }
-      return runComfyTxt2Img(input, comfyUrl, checkpoint)
+      const out = await runComfyTxt2Img(effectiveInput, comfyUrl, checkpoint)
+      return out.ok ? { ...out, prompt: prepared.prompt } : out
     }
 
     if (preferred === "ollama") {
@@ -1387,8 +1548,9 @@ export const generateLocalImage = (input: LocalImageGenerateInput): Effect.Effec
       if (!probe.ollamaRunning || !model) {
         return { ok: false, error: "No local Ollama image model installed (e.g. x/z-image-turbo)" }
       }
-      return runOllamaImageGen(input, ollamaUrl, model)
+      const out = await runOllamaImageGen(effectiveInput, ollamaUrl, model)
+      return out.ok ? { ...out, prompt: prepared.prompt } : out
     }
 
-    return runSdCppTxt2Img(input, modelsDir)
+    return runSdCppTxt2Img(effectiveInput, modelsDir)
   })

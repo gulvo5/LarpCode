@@ -18,19 +18,19 @@ const CODE_CONTEXT_RE =
   /(?:```|`|<\w+|tsx|jsx|html|css|svg|json|react|svelte|solid|vue|typescript|javascript|python|sql|api\b|компонент|кнопк|вёрстк|верстк|функц|скрипт|код\b|тест\b|рефактор|баг\b|файл\b|readme|layout|component|button|endpoint)/i
 
 const RU_IMAGE_NOUN_RE =
-  /^(?:пожалуйста[,\s]+)?(?:можешь\s+|сможешь\s+|давай\s+)?(?:сгенериру(?:й|йте)|сгенерировать|созда(?:й|йте|ть)|нарису(?:й|йте)|нарисовать|сдела(?:й|йте|ть)|покаж(?:и|ите)|показать|выда(?:й|йте|ть))\s+(?:мне\s+)?(?:(?:одно|красивое?|крутое?|новое?|реалистичное?|аниме|18\+|nsfw)\s+)*(?:фото(?:графию|графии|чку)?|картинк(?:у|и)|изображени(?:е|я)|арт|рисунок|портрет|обои|пикчу)(?:(?:\s*[:,—-]\s*|\s+)([\s\S]*))?$/i
+  /^(?:пожалуйста[,\s]+)?(?:можешь\s+|сможешь\s+|давай\s+)?(?:сгенериру(?:й|йте)|сгенерировать|созда(?:й|йте|ть)|нарису(?:й|йте)|нарисовать|сдела(?:й|йте|ть)|покаж(?:и|ите)|показать|выда(?:й|йте|ть))\s+(?:мне\s+)?(?:(?:одно|другое|ещё|еще|новое?|красивое?|крутое?|реалистичное?|аниме|18\+|nsfw)\s+)*(?:фото(?:графию|графии|чку)?|картинк(?:у|и)|изображени(?:е|я)|арт|рисунок|портрет|обои|пикчу)(?:(?:\s*[:,—-]\s*|\s+)([\s\S]*))?$/i
 
 const RU_DRAW_RE =
   /^(?:пожалуйста[,\s]+)?(?:можешь\s+|сможешь\s+)?(?:нарису(?:й|йте)|нарисовать)\s+(?:мне\s+)?([\s\S]+)$/i
 
 const EN_IMAGE_NOUN_RE =
-  /^(?:please\s+)?(?:can\s+you\s+|could\s+you\s+)?(?:generate|create|draw|make|render|paint)\s+(?:me\s+)?(?:a\s+|an\s+|new\s+|realistic\s+|anime\s+)*(?:image|photo|picture|illustration|portrait|wallpaper|artwork)(?:(?:\s+(?:of|with|showing|featuring|for)\s+|\s*[:,-]\s*|\s+)([\s\S]*))?$/i
+  /^(?:please\s+)?(?:can\s+you\s+|could\s+you\s+)?(?:generate|create|draw|make|render|paint)\s+(?:me\s+)?(?:a\s+|an\s+|another\s+|new\s+|realistic\s+|anime\s+)*(?:image|photo|picture|illustration|portrait|wallpaper|artwork)(?:(?:\s+(?:of|with|showing|featuring|for)\s+|\s*[:,-]\s*|\s+)([\s\S]*))?$/i
 
 function cleanPromptBody(raw: string | undefined): string {
   if (!raw) return ""
   return raw
     .replace(/^[:\s,—-]+/, "")
-    .replace(/^(?:с|про|на\s+тему)\s+/i, "")
+    .replace(/^(?:с|про|на\s+тему)\s+(?!поз(?:а|ой|ы|у|е))/i, "")
     .replace(/[,\s]+пожалуйста[.!?\s]*$/i, "")
     .trim()
 }
@@ -50,35 +50,35 @@ export function detectLocalImageGenerationRequest(
     return { prompt, kind: "slash" }
   }
 
-  if (options?.force) {
-    if (trimmed.startsWith("/")) return undefined
-    return { prompt: trimmed, kind: "direct" }
-  }
+  const force = Boolean(options?.force)
+  if (force && trimmed.startsWith("/")) return undefined
 
-  if (trimmed.length > 500 || trimmed.includes("\n\n") || CODE_CONTEXT_RE.test(trimmed)) {
+  if (!force && (trimmed.length > 500 || trimmed.includes("\n\n") || CODE_CONTEXT_RE.test(trimmed))) {
     return undefined
   }
 
   const ruNoun = RU_IMAGE_NOUN_RE.exec(trimmed)
   if (ruNoun) {
     const prompt = cleanPromptBody(ruNoun[1])
-    if (prompt.length < 2) return undefined
-    return { prompt, kind: "natural" }
+    if (prompt.length >= 2) return { prompt, kind: force ? "direct" : "natural" }
+    if (!force) return undefined
   }
 
   const ruDraw = RU_DRAW_RE.exec(trimmed)
   if (ruDraw) {
     const prompt = cleanPromptBody(ruDraw[1])
-    if (prompt.length < 2) return undefined
-    return { prompt, kind: "natural" }
+    if (prompt.length >= 2) return { prompt, kind: force ? "direct" : "natural" }
+    if (!force) return undefined
   }
 
   const enNoun = EN_IMAGE_NOUN_RE.exec(trimmed)
   if (enNoun) {
     const prompt = cleanPromptBody(enNoun[1])
-    if (prompt.length < 2) return undefined
-    return { prompt, kind: "natural" }
+    if (prompt.length >= 2) return { prompt, kind: force ? "direct" : "natural" }
+    if (!force) return undefined
   }
+
+  if (force) return { prompt: trimmed, kind: "direct" }
 
   return undefined
 }
