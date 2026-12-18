@@ -20,6 +20,7 @@ import {
   getImageGenDownloadStatus,
   probeImageGenRuntimes,
 } from "../local-image"
+import { getLocalVoiceStatus, transcribeLocalAudio } from "../local-voice"
 import { syncTuiAppearance } from "../tui-sync"
 import { verifyGitHubToken, writeUserProfileConfig } from "../user-profile"
 import { sendWebhookPayload } from "../webhooks"
@@ -78,6 +79,8 @@ export const fileHandlers = FileRpcs.toLayer(
       FilesGetImageGenDownloadStatus: () => getImageGenDownloadStatus(),
       FilesCancelImageGenDownload: () => cancelImageGenDownload(),
       FilesGenerateLocalImage: (input) => generateLocalImage(input),
+      FilesGetLocalVoiceStatus: () => getLocalVoiceStatus(),
+      FilesTranscribeLocalAudio: (input) => transcribeLocalAudio(input),
     })
   }),
 )

@@ -421,6 +421,33 @@ export const FilesGenerateLocalImage = Rpc.make("FilesGenerateLocalImage", {
   }),
 })
 
+const LocalVoiceStatusSchema = Schema.Struct({
+  phase: Schema.Literals(["idle", "downloading-runtime", "downloading-model", "transcribing", "ready", "error"]),
+  runtimeReady: Schema.Boolean,
+  modelReady: Schema.Boolean,
+  activeModel: Schema.optional(Schema.String),
+  percent: Schema.optional(Schema.Number),
+  detail: Schema.optional(Schema.String),
+})
+
+export const FilesGetLocalVoiceStatus = Rpc.make("FilesGetLocalVoiceStatus", {
+  success: LocalVoiceStatusSchema,
+})
+
+export const FilesTranscribeLocalAudio = Rpc.make("FilesTranscribeLocalAudio", {
+  payload: {
+    wavBytes: Transferable.Uint8Array,
+    language: Schema.optional(Schema.String),
+    model: Schema.optional(Schema.String),
+  },
+  success: Schema.Struct({
+    ok: Schema.Boolean,
+    text: Schema.optional(Schema.String),
+    durationMs: Schema.optional(Schema.Number),
+    error: Schema.optional(Schema.String),
+  }),
+})
+
 export const FileRpcs = RpcGroup.make(
   FilesOpenDirectoryPicker,
   FilesOpenFilePicker,
@@ -453,4 +480,6 @@ export const FileRpcs = RpcGroup.make(
   FilesGetImageGenDownloadStatus,
   FilesCancelImageGenDownload,
   FilesGenerateLocalImage,
+  FilesGetLocalVoiceStatus,
+  FilesTranscribeLocalAudio,
 )

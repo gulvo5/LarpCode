@@ -177,12 +177,21 @@ AnthropicCompatible.model("compatible-model", {
 })
 
 Google.configure({ apiKey: "google-key" }).model("gemini-2.5-flash")
+Google.configure({ accessToken: "google-token" }).model("gemini-2.5-flash")
+Google.configure({ accessToken: "google-token", project: "google-project" }).model("gemini-2.5-flash")
+Google.model("gemini-2.5-flash", { accessToken: "google-token", project: "google-project" })
 Google.configure({
   apiKey: "google-key",
   providerOptions: { thinkingConfig: { thinkingBudget: 0, includeThoughts: false } },
 }).model("gemini-2.5-flash")
 // @ts-expect-error Google model selectors only accept model ids.
 Google.configure({ apiKey: "google-key" }).model("gemini-2.5-flash", {})
+// @ts-expect-error Google config accepts only one auth source.
+Google.configure({ accessToken: "google-token", apiKey: "google-key" })
+// @ts-expect-error Google config accepts only one auth source.
+Google.configure({ accessToken: "google-token", auth: Auth.bearer("google-token") })
+// @ts-expect-error Google package settings accept only one auth source.
+Google.model("gemini-2.5-flash", { accessToken: "google-token", apiKey: "google-key" })
 // @ts-expect-error Gemini thinking budgets must be numbers.
 Google.configure({ providerOptions: { thinkingConfig: { thinkingBudget: "large" } } })
 

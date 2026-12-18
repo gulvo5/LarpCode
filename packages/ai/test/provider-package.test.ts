@@ -437,6 +437,19 @@ describe("provider package entrypoints", () => {
     expect(interactions.route.endpoint.baseURL).toBe("https://generativelanguage.test/v1beta")
     expect(interactions.options?.providerOptions).toEqual({ thinkingLevel: "low", store: true })
     expect(Google.configure().interactions("gemini-3.8-flash").route.protocol).toBe("google-interactions")
+
+    const oauthModel = Google.model("gemini-2.5-flash", {
+      accessToken: "oauth-google-token",
+      project: "my-gcp-project",
+      thinkingConfig: { thinkingBudget: 512 },
+    })
+    expect(oauthModel.options?.providerOptions).toEqual({ thinkingConfig: { thinkingBudget: 512 } })
+    const oauthInteractions = GoogleInteractions.model("gemini-3.8-flash", {
+      accessToken: "oauth-google-token",
+      project: "my-gcp-project",
+      thinkingLevel: "high",
+    })
+    expect(oauthInteractions.options?.providerOptions).toEqual({ thinkingLevel: "high" })
   })
 
   test("selects Vertex entrypoints with the same model contract", async () => {

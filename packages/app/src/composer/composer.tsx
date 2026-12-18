@@ -15,6 +15,12 @@ import { ComposerEditor } from "./editor/editor"
 import { LocalContext } from "@/providers/models/selection"
 import { DialogSelectModel, ModelSelectorDrawer } from "@/providers/models/select-dialog"
 import { DialogSelectModelUnpaid } from "@/providers/models/unpaid"
+import { DialogConnectProvider, useProviderConnectController } from "@/providers/connect/dialog"
+import { useIntegrations } from "@/providers/catalog/integrations"
+import { activeProviderAccount, providerAccounts, type ProviderAccount } from "@/settings/providers/accounts"
+import { useProviderAccountActions } from "@/settings/providers/account-actions"
+import { usePlatform } from "@/runtime/platform/platform"
+import { WorkspaceLocationContext } from "@/workspaces/location"
 import { formatKeybind, useCommand } from "@/shell/commands/command"
 import { permissionModes, useSettings, type PermissionMode } from "@/settings/model"
 import { resolveMatchingVariant, type WorkflowProfile } from "@/settings/workflow-profiles"
@@ -22,6 +28,15 @@ import { showToast } from "@/shell/notifications/toast"
 import { useLanguage } from "@/runtime/i18n/language"
 import type { ComposerModel } from "./model"
 import type { ComposerModelLabel } from "./model-label"
+import {
+  createVoiceInputState,
+  transitionVoiceInput,
+  voiceInputView,
+  type VoiceInputEffect,
+  type VoiceInputEvent,
+} from "./voice-machine"
+import { startVoiceCapture, type ActiveVoiceCapture } from "./voice-recorder"
+import { formatVoiceTranscript } from "./voice-wav"
 import {
   createModelChipState,
   selectModelChipPending,
@@ -47,7 +62,186 @@ export function Composer(props: {
   const command = useCommand()
   const language = useLanguage()
   const settings = useSettings()
+  const platform = usePlatform()
   const local = useContext(LocalContext)
+  const workspace = useContext(WorkspaceLocationContext)
+  const directory = () => workspace?.()?.directory
+  const integrations = useIntegrations(directory)
+  const accountActions = useProviderAccountActions(directory)
+
+  const activeProvider = createMemo(() => props.model.model.selection.current()?.provider)
+  const activeIntegration = createMemo(() => {
+    const provider = activeProvider()
+    if (!provider) return undefined
+    const targetID = provider.integrationID ?? provider.id
+    return integrations.list().find((item) => item.id === targetID)
+  })
+  const providerAccountList = createMemo(() => providerAccounts(activeIntegration()))
+  const activeAccount = createMemo(() => activeProviderAccount(activeIntegration()))
+
+  const openConnectAccount = () => {
+    const integrationID = activeIntegration()?.id
+    if (!integrationID) return
+    void dialog.show(() => {
+      const controller = useProviderConnectController()
+      controller.select(integrationID)
+      return (
+        <DialogConnectProvider
+          directory={directory()}
+          standalone
+          controller={controller}
+          selection={props.model.model.selection}
+          onDone={() => dialog.close()}
+        />
+      )
+    }, props.model.restoreFocus)
+  }
+
+  const [voiceState, setVoiceState] = createSignal(createVoiceInputState())
+  const voiceView = createMemo(() => voiceInputView(voiceState()))
+  const voiceSupported = () =>
+    typeof navigator !== "undefined" &&
+    Boolean(navigator.mediaDevices?.getUserMedia) &&
+    platform.transcribeLocalAudio !== undefined
+
+  let activeCapture: ActiveVoiceCapture | undefined
+
+  const performVoiceEffect = (effect: VoiceInputEffect) => {
+    if (effect.type === "notify.error") {
+      showToast({
+        variant: "error",
+        icon: "circle-exclamation",
+        title: language.t("composer.voice.failed"),
+        description: effect.message === "unsupported" ? language.t("composer.voice.unsupported") : effect.message,
+      })
+      return
+    }
+
+    if (effect.type === "text.insert") {
+      const existing = props.model.value()
+      const cursor = props.model.actions.state.cursor
+      const formatted = formatVoiceTranscript(existing, cursor, effect.text)
+      if (!formatted) return
+      props.model.actions.addText(formatted)
+      props.model.restoreFocus()
+      return
+    }
+
+    if (effect.type === "recorder.start") {
+      void (async () => {
+        const permitted = platform.requestMicrophone ? await platform.requestMicrophone().catch(() => false) : true
+        if (!permitted) {
+          dispatchVoice({
+            type: "permission.denied",
+            attempt: effect.attempt,
+            message: language.t("composer.voice.permissionDenied"),
+          })
+          return
+        }
+        const capture = await startVoiceCapture()
+        const current = untrack(voiceState)
+        if (current.status !== "requesting" || current.attempt !== effect.attempt) {
+          capture.discard()
+          return
+        }
+        activeCapture = capture
+        dispatchVoice({ type: "permission.granted", attempt: effect.attempt, startedAt: Date.now() })
+      })().catch((cause) => {
+        dispatchVoice({
+          type: "permission.denied",
+          attempt: effect.attempt,
+          message: cause instanceof Error ? cause.message : language.t("composer.voice.permissionDenied"),
+        })
+      })
+      return
+    }
+
+    if (effect.type === "recorder.stop") {
+      const capture = activeCapture
+      activeCapture = undefined
+      if (!capture) return
+      if (effect.discard) {
+        capture.discard()
+        return
+      }
+      dispatchVoice({ type: "transcribe.started", attempt: effect.attempt })
+      void (async () => {
+        const wavBytes = await capture.stop()
+        if (wavBytes === "too-short") {
+          dispatchVoice({
+            type: "transcribe.failed",
+            attempt: effect.attempt,
+            message: language.t("composer.voice.tooShort"),
+          })
+          return
+        }
+        const status = await platform.getLocalVoiceStatus?.().catch(() => undefined)
+        if (status && (!status.runtimeReady || !status.modelReady)) {
+          showToast({
+            variant: "default",
+            icon: "microphone",
+            title: language.t("composer.voice.downloading"),
+          })
+        }
+        const transcribe = platform.transcribeLocalAudio
+        if (!transcribe) {
+          dispatchVoice({
+            type: "transcribe.failed",
+            attempt: effect.attempt,
+            message: language.t("composer.voice.unsupported"),
+          })
+          return
+        }
+        const result = await transcribe({ wavBytes, language: "auto" })
+        if (!result.ok) {
+          dispatchVoice({
+            type: "transcribe.failed",
+            attempt: effect.attempt,
+            message: result.error || language.t("composer.voice.failed"),
+          })
+          return
+        }
+        const text = result.text?.trim() ?? ""
+        if (!text) {
+          showToast({
+            variant: "default",
+            icon: "microphone",
+            title: language.t("composer.voice.empty"),
+          })
+        }
+        dispatchVoice({ type: "transcribe.succeeded", attempt: effect.attempt, text })
+      })().catch((cause) => {
+        dispatchVoice({
+          type: "transcribe.failed",
+          attempt: effect.attempt,
+          message: cause instanceof Error ? cause.message : language.t("composer.voice.failed"),
+        })
+      })
+    }
+  }
+
+  function dispatchVoice(event: VoiceInputEvent) {
+    const next = transitionVoiceInput(untrack(voiceState), event)
+    setVoiceState(next.state)
+    next.effects.forEach(performVoiceEffect)
+  }
+
+  const toggleVoiceInput = () => {
+    dispatchVoice({ type: "toggle.requested", supported: voiceSupported() })
+  }
+
+  command.register("composer-voice", () => [
+    {
+      id: "prompt.voice.toggle",
+      title: language.t("command.prompt.voice.toggle"),
+      category: language.t("command.category.session"),
+      keybind: "mod+shift+m",
+      disabled: !voiceSupported(),
+      onSelect: toggleVoiceInput,
+    },
+  ])
+
+  onCleanup(() => dispatchVoice({ type: "disposed" }))
 
   createEffect(
     on(
@@ -235,6 +429,64 @@ export function Composer(props: {
               onClose={props.model.restoreFocus}
               onUnpaidClick={() => dialog.show(() => <DialogSelectModelUnpaid model={props.model.model.selection} />)}
             />
+            <Show when={providerAccountList().length > 1 || Boolean(activeAccount()?.status)}>
+              <ComposerAccountControl
+                providerName={activeProvider()?.name ?? modelLabel().provider ?? ""}
+                integrationID={activeIntegration()?.id}
+                accounts={providerAccountList()}
+                active={activeAccount()}
+                onActivate={(account) => {
+                  const id = activeIntegration()?.id
+                  const name = activeProvider()?.name ?? id ?? ""
+                  if (!id) return
+                  void accountActions.activate({ integrationID: id, provider: name, account })
+                }}
+                onAddAccount={openConnectAccount}
+              />
+            </Show>
+            <Show when={voiceSupported()}>
+              <Tooltip
+                placement="top"
+                value={
+                  <>
+                    {voiceView().recording
+                      ? language.t("composer.voice.recording")
+                      : voiceView().transcribing
+                        ? language.t("composer.voice.transcribing")
+                        : language.t("composer.voice.tooltip")}
+                    <Keybind keys={command.keybindParts("prompt.voice.toggle")} variant="neutral" />
+                  </>
+                }
+              >
+                <Button
+                  type="button"
+                  data-slot="composer-voice-toggle"
+                  variant="ghost-muted"
+                  size="normal"
+                  aria-pressed={voiceView().active}
+                  aria-busy={voiceView().busy || undefined}
+                  aria-label={language.t("command.prompt.voice.toggle")}
+                  class="justify-start ![font-weight:440]"
+                  classList={{
+                    "!bg-v2-background-bg-layer-02 !text-[var(--v2-state-fg-danger)]": voiceView().recording,
+                    "!bg-v2-background-bg-layer-02 !text-v2-text-text-base": voiceView().busy,
+                  }}
+                  disabled={props.readOnly || voiceView().requesting || voiceView().transcribing}
+                  onClick={toggleVoiceInput}
+                >
+                  <Icon name={voiceView().recording ? "stop" : "microphone"} size="small" class="shrink-0" />
+                  <Show when={voiceView().recording || voiceView().requesting || voiceView().transcribing}>
+                    <span class="max-w-[110px] truncate leading-5">
+                      {voiceView().recording
+                        ? language.t("composer.voice.recording")
+                        : voiceView().requesting
+                          ? language.t("composer.voice.requesting")
+                          : language.t("composer.voice.transcribing")}
+                    </span>
+                  </Show>
+                </Button>
+              </Tooltip>
+            </Show>
             <Tooltip placement="top" value={language.t("settings.rules.description")}>
               <Button
                 type="button"
@@ -345,6 +597,83 @@ export function Composer(props: {
         }
       />
     </div>
+  )
+}
+
+function ComposerAccountControl(props: {
+  providerName: string
+  integrationID?: string
+  accounts: readonly ProviderAccount[]
+  active?: ProviderAccount
+  onActivate: (account: ProviderAccount) => void
+  onAddAccount: () => void
+}) {
+  const language = useLanguage()
+
+  return (
+    <Show when={props.active} keyed>
+      {(active) => (
+        <Tooltip
+          placement="top"
+          value={language.t("composer.account.tooltip", { provider: props.providerName, account: active.label })}
+        >
+          <Menu appearance="standard" gutter={6} modal={false} placement="top-start">
+            <Menu.Trigger
+              as={Button}
+              type="button"
+              data-slot="composer-account-trigger"
+              variant="ghost-muted"
+              size="normal"
+              class="min-w-0 max-w-[140px] justify-start ![font-weight:440]"
+              classList={{
+                "!text-[var(--v2-state-fg-warning)]": Boolean(active.status),
+              }}
+              aria-label={language.t("composer.account.switch")}
+            >
+              <Icon name="user" size="small" class="shrink-0" />
+              <span class="min-w-0 truncate leading-5">{active.label}</span>
+              <span class="-ml-0.5 -mr-1 flex shrink-0">
+                <Icon name="chevron-down" />
+              </span>
+            </Menu.Trigger>
+            <Menu.Portal>
+              <Menu.Content class="min-w-[210px] max-w-[280px]">
+                <Menu.RadioGroup
+                  value={active.id}
+                  onChange={(value) => {
+                    if (value === active.id) return
+                    const target = props.accounts.find((account) => account.id === value)
+                    if (target) props.onActivate(target)
+                  }}
+                >
+                  <For each={[...props.accounts]}>
+                    {(account) => (
+                      <Menu.RadioItem value={account.id} class="!gap-4 justify-between" closeOnSelect>
+                        <span class="min-w-0 flex-1 truncate">{account.label}</span>
+                        <Show when={account.status}>
+                          <span class="shrink-0 text-11-regular text-[var(--v2-state-fg-warning)]">
+                            {language.t("composer.account.needsAuth")}
+                          </span>
+                        </Show>
+                      </Menu.RadioItem>
+                    )}
+                  </For>
+                </Menu.RadioGroup>
+                <Show when={Boolean(props.integrationID)}>
+                  <Menu.Separator />
+                  <Menu.Item onSelect={props.onAddAccount}>
+                    <span class="flex items-center gap-2 text-12-medium text-v2-text-text-accent">
+                      <Icon name="plus" size="small" />
+                      {language.t("composer.account.add")}
+                    </span>
+                  </Menu.Item>
+                </Show>
+              </Menu.Content>
+            </Menu.Portal>
+          </Menu>
+        </Tooltip>
+      )}
+    </Show>
   )
 }
 

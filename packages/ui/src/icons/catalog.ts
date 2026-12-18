@@ -564,6 +564,10 @@ const icons = {
     viewBox: "0 0 16 16",
     body: `<circle cx="8" cy="5.25" r="2.75" stroke="currentColor" stroke-width="1.4"/><path d="M2.75 13.5c.6-2.45 2.72-4 5.25-4s4.65 1.55 5.25 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>`,
   },
+  microphone: {
+    viewBox: "0 0 16 16",
+    body: `<rect x="5.75" y="1.75" width="4.5" height="7" rx="2.25" stroke="currentColor" stroke-width="1.3"/><path d="M3.5 7.75a4.5 4.5 0 0 0 9 0M8 12.25v2.25M5.75 14.5h4.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>`,
+  },
 }
 
 // Names that once drew separate artwork and now share one. Still accepted, so plugins and stored names keep working;

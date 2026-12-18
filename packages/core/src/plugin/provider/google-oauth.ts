@@ -1,0 +1,452 @@
+import { Clock, Deferred, Effect, Exit, Option, Schema } from "effect"
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import type { Server, ServerResponse } from "node:http"
+import type { IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
+import { Form } from "@opencode/schema/form"
+import { Credential } from "../../credential.js"
+import { Integration } from "../../integration.js"
+import { OauthCallbackPage } from "../../oauth/page.js"
+import { OauthRedirect } from "../../oauth/redirect.js"
+
+export const GOOGLE_OAUTH_METHOD_ID = Integration.MethodID.make("google-oauth")
+
+const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+const TOKEN_URL = "https://oauth2.googleapis.com/token"
+const REVOKE_URL = "https://oauth2.googleapis.com/revoke"
+const CALLBACK_HOST = "127.0.0.1"
+const CALLBACK_PATH = "/oauth2callback"
+const REFRESH_RETENTION_MS = 60_000
+
+export const Metadata = Schema.Struct({
+  clientID: Schema.optional(Schema.String),
+  clientSecret: Schema.optional(Schema.String),
+  email: Schema.optional(Schema.String),
+  project: Schema.optional(Schema.String),
+  location: Schema.optional(Schema.String),
+})
+export type Metadata = typeof Metadata.Type
+export const decodeMetadata = Schema.decodeUnknownOption(Metadata)
+
+const GoogleClientEntry = Schema.Struct({
+  client_id: Schema.optional(Schema.String),
+  client_secret: Schema.optional(Schema.String),
+  project_id: Schema.optional(Schema.String),
+})
+
+const decodeClientSecretJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      installed: Schema.optional(GoogleClientEntry),
+      web: Schema.optional(GoogleClientEntry),
+      client_id: Schema.optional(Schema.String),
+      client_secret: Schema.optional(Schema.String),
+      project_id: Schema.optional(Schema.String),
+    }),
+  ),
+)
+
+const Token = Schema.Struct({
+  access_token: Schema.NonEmptyString,
+  refresh_token: Schema.optional(Schema.NonEmptyString),
+  expires_in: Schema.optional(Schema.Number),
+  id_token: Schema.optional(Schema.String),
+})
+
+const decodeError = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      error: Schema.optional(Schema.String),
+      error_description: Schema.optional(Schema.String),
+    }),
+  ),
+)
+
+const decodeIdTokenPayload = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      email: Schema.optional(Schema.String),
+    }),
+  ),
+)
+
+const refreshing = new Map<string, { attempt: Deferred.Deferred<Credential.OAuth, Error>; until: number }>()
+
+export function resolveEnvValue(names: readonly string[]) {
+  for (const name of names) {
+    const value = process.env[name]?.trim()
+    if (value) return value
+  }
+  return undefined
+}
+
+function resolveScopes(envNames: readonly string[], defaults: readonly string[]) {
+  const configured = resolveEnvValue(envNames)
+  if (!configured) return defaults
+  const parsed = configured
+    .split(/[\s,]+/)
+    .map((scope) => scope.trim())
+    .filter(Boolean)
+  return parsed.length > 0 ? parsed : defaults
+}
+
+export function buildGoogleOAuthFields(options: {
+  readonly clientIdEnvNames: readonly string[]
+  readonly defaultClientIdDescription: string
+  readonly defaultClientSecretDescription: string
+  readonly extraFields?: readonly Form.Field[]
+}) {
+  const envClientID = resolveEnvValue(options.clientIdEnvNames)
+  return Form.Fields.make([
+    {
+      type: "string",
+      key: "clientId",
+      title: "Google OAuth Client ID (or client_secret.json)",
+      description: options.defaultClientIdDescription,
+      placeholder: "1234567890-xxxx.apps.googleusercontent.com",
+      pattern: "\\S",
+      required: !envClientID,
+      ...(envClientID ? { default: envClientID } : {}),
+    },
+    {
+      type: "string",
+      key: "clientSecret",
+      title: "Google OAuth Client Secret",
+      description: options.defaultClientSecretDescription,
+      placeholder: "GOCSPX-...",
+      required: false,
+    },
+    ...(options.extraFields ?? []),
+  ])
+}
+
+export interface CreateGoogleOAuthOptions {
+  readonly integrationID: Integration.ID
+  readonly http: HttpClient.HttpClient
+  readonly scopes: readonly string[]
+  readonly scopeEnvNames: readonly string[]
+  readonly clientIdEnvNames: readonly string[]
+  readonly clientSecretEnvNames: readonly string[]
+  readonly clientIdDescription: string
+  readonly clientSecretDescription: string
+  readonly extraFields?: readonly Form.Field[]
+  readonly locationFromAnswer?: (answer: Form.Answer) => string | undefined
+}
+
+export function createGoogleOAuthMethod(options: CreateGoogleOAuthOptions): IntegrationOAuthMethodRegistration {
+  return {
+    integrationID: options.integrationID,
+    method: {
+      id: GOOGLE_OAUTH_METHOD_ID,
+      type: "oauth",
+      label: "Sign in with Google (OAuth)",
+      form: buildGoogleOAuthFields({
+        clientIdEnvNames: options.clientIdEnvNames,
+        defaultClientIdDescription: options.clientIdDescription,
+        defaultClientSecretDescription: options.clientSecretDescription,
+        extraFields: options.extraFields,
+      }),
+    },
+    label: (value) => {
+      const meta = Option.getOrUndefined(decodeMetadata(value.metadata))
+      if (meta?.email && meta.project) return `${meta.email} (${meta.project})`
+      return meta?.email || meta?.project
+    },
+    authorize: (answer) =>
+      Effect.gen(function* () {
+        const client = parseClientCredentials(answer, options.clientIdEnvNames, options.clientSecretEnvNames)
+        if ("error" in client) return yield* Effect.fail(new Error(client.error))
+
+        const project = stringAnswer(answer.project) ?? client.project
+        const location = options.locationFromAnswer?.(answer)
+        const scopes = resolveScopes(options.scopeEnvNames, options.scopes).join(" ")
+
+        const verifier = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")
+        const challenge = Buffer.from(
+          yield* Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))),
+        ).toString("base64url")
+        const state = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")
+
+        const callback = yield* Deferred.make<{ code: string; response?: ServerResponse }, Error>()
+        const { createServer } = yield* Effect.promise(() => import("node:http"))
+        const server = createServer((request, response) => {
+          const url = new URL(request.url ?? "/", `http://${CALLBACK_HOST}`)
+          if (request.method !== "GET" || url.pathname !== CALLBACK_PATH) {
+            response.writeHead(404).end("Not found")
+            return
+          }
+          const error = callbackError(url.searchParams, state)
+          if (error) {
+            response
+              .writeHead(400, { "Content-Type": "text/html" })
+              .end(OauthCallbackPage.error(error, { provider: "Google" }))
+            Effect.runSync(Deferred.fail(callback, new Error(error)))
+            return
+          }
+          if (!Effect.runSync(Deferred.succeed(callback, { code: url.searchParams.get("code") ?? "", response })))
+            response.writeHead(409).end("OAuth callback already received")
+        })
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            server.close()
+            server.closeAllConnections()
+          }),
+        )
+        const port = yield* listen(server)
+        const redirectURI = `http://${CALLBACK_HOST}:${port}${CALLBACK_PATH}`
+
+        return {
+          mode: "auto" as const,
+          url: `${AUTH_URL}?${new URLSearchParams({
+            client_id: client.clientID,
+            redirect_uri: redirectURI,
+            response_type: "code",
+            scope: scopes,
+            state,
+            code_challenge: challenge,
+            code_challenge_method: "S256",
+            access_type: "offline",
+            prompt: "consent select_account",
+            include_granted_scopes: "true",
+          }).toString()}`,
+          instructions: "Complete authorization in your browser. This window will close automatically.",
+          callback: Effect.gen(function* () {
+            const request = yield* Deferred.await(callback)
+            const respond = (error?: string) =>
+              Effect.sync(() =>
+                request.response
+                  ?.writeHead(error ? 400 : 200, { "Content-Type": "text/html" })
+                  .end(
+                    error
+                      ? OauthCallbackPage.error(error, { provider: "Google" })
+                      : OauthCallbackPage.success({ provider: "Google" }),
+                  ),
+              )
+            return yield* exchangeToken(
+              options.http,
+              {
+                grant_type: "authorization_code",
+                code: request.code,
+                code_verifier: verifier,
+                redirect_uri: redirectURI,
+                client_id: client.clientID,
+                client_secret: client.clientSecret,
+              },
+              (detail) => `Google OAuth authorization failed (${detail}). Start a fresh login and try again.`,
+            ).pipe(
+              Effect.flatMap((tokens) =>
+                makeCredential({
+                  tokens,
+                  clientID: client.clientID,
+                  clientSecret: client.clientSecret,
+                  project,
+                  location,
+                }),
+              ),
+              Effect.tap(() => respond()),
+              Effect.tapError((error) => respond(error.message)),
+              Effect.onInterrupt(() => Effect.sync(() => request.response?.destroy())),
+            )
+          }),
+          submit: OauthRedirect.submit({ state, callback, received: (code) => ({ code }) }),
+        }
+      }),
+    refresh: (value) => {
+      if (!value.refresh)
+        return Effect.fail(new Error("This Google OAuth connection has no refresh token. Connect Google again."))
+      const meta = Option.getOrUndefined(decodeMetadata(value.metadata))
+      const clientID = meta?.clientID?.trim() || resolveEnvValue(options.clientIdEnvNames)
+      const clientSecret = meta?.clientSecret?.trim() || resolveEnvValue(options.clientSecretEnvNames)
+      if (!clientID || !clientSecret)
+        return Effect.fail(
+          new Error("This Google OAuth connection is missing its OAuth client credentials. Connect Google again."),
+        )
+      return singleFlight(
+        `${options.integrationID}\0${clientID}\0${value.refresh}`,
+        exchangeToken(
+          options.http,
+          {
+            grant_type: "refresh_token",
+            refresh_token: value.refresh,
+            client_id: clientID,
+            client_secret: clientSecret,
+          },
+          (detail) => `Google OAuth session expired or was revoked (${detail}). Connect Google again.`,
+        ).pipe(
+          Effect.flatMap((tokens) =>
+            makeCredential({
+              tokens,
+              fallbackRefresh: value.refresh,
+              clientID,
+              clientSecret,
+              fallbackEmail: meta?.email,
+              project: meta?.project,
+              location: meta?.location,
+            }),
+          ),
+        ),
+      )
+    },
+    revoke: (value) => {
+      const token = value.refresh || value.access
+      if (!token) return Effect.void
+      return options.http
+        .execute(HttpClientRequest.post(REVOKE_URL).pipe(HttpClientRequest.bodyUrlParams({ token })))
+        .pipe(Effect.asVoid, Effect.timeout("5 seconds"))
+    },
+  }
+}
+
+function stringAnswer(value: unknown) {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed || undefined
+}
+
+function parseClientCredentials(
+  answer: Form.Answer,
+  clientIdEnvNames: readonly string[],
+  clientSecretEnvNames: readonly string[],
+):
+  | { readonly clientID: string; readonly clientSecret: string; readonly project?: string }
+  | { readonly error: string } {
+  const rawClient = stringAnswer(answer.clientId)
+  const rawSecret = stringAnswer(answer.clientSecret)
+
+  if (rawClient?.startsWith("{")) {
+    const parsed = Option.getOrUndefined(decodeClientSecretJson(rawClient))
+    const entry = parsed?.installed ?? parsed?.web ?? parsed
+    const jsonID = entry?.client_id?.trim()
+    if (!jsonID)
+      return {
+        error:
+          "Invalid Google OAuth client_secret.json. Paste the JSON downloaded for a Desktop app OAuth 2.0 Client ID from Google Cloud Console, or enter Client ID directly.",
+      }
+    const clientSecret = rawSecret ?? entry?.client_secret?.trim() ?? resolveEnvValue(clientSecretEnvNames)
+    if (!clientSecret)
+      return {
+        error:
+          "Google OAuth Client Secret is missing from client_secret.json. Enter Client Secret or set GOOGLE_OAUTH_CLIENT_SECRET.",
+      }
+    return {
+      clientID: jsonID,
+      clientSecret,
+      project: entry?.project_id?.trim() || undefined,
+    }
+  }
+
+  const clientID = rawClient ?? resolveEnvValue(clientIdEnvNames)
+  if (!clientID)
+    return {
+      error: "Google OAuth Client ID is required. Create a Desktop app OAuth Client in Google Cloud Console.",
+    }
+  const clientSecret = rawSecret ?? resolveEnvValue(clientSecretEnvNames)
+  if (!clientSecret)
+    return {
+      error:
+        "Google OAuth Client Secret is required for Desktop OAuth clients. Enter it in the form, paste client_secret.json, or set GOOGLE_OAUTH_CLIENT_SECRET.",
+    }
+  return { clientID, clientSecret }
+}
+
+function emailFromIdToken(idToken: string | undefined) {
+  if (!idToken) return undefined
+  const segment = idToken.split(".")[1]
+  if (!segment) return undefined
+  const payload = Buffer.from(segment, "base64url").toString("utf8")
+  const email = Option.getOrUndefined(decodeIdTokenPayload(payload))?.email?.trim()
+  return email || undefined
+}
+
+function makeCredential(input: {
+  readonly tokens: typeof Token.Type
+  readonly clientID: string
+  readonly clientSecret: string
+  readonly fallbackRefresh?: string
+  readonly fallbackEmail?: string
+  readonly project?: string
+  readonly location?: string
+}) {
+  const email = emailFromIdToken(input.tokens.id_token) ?? input.fallbackEmail
+  return Effect.map(Clock.currentTimeMillis, (now) =>
+    Credential.OAuth.make({
+      type: "oauth",
+      methodID: GOOGLE_OAUTH_METHOD_ID,
+      access: input.tokens.access_token,
+      refresh: input.tokens.refresh_token ?? input.fallbackRefresh ?? "",
+      expires: now + (input.tokens.expires_in ?? 3600) * 1000,
+      metadata: {
+        clientID: input.clientID,
+        clientSecret: input.clientSecret,
+        ...(email ? { email } : {}),
+        ...(input.project ? { project: input.project } : {}),
+        ...(input.location ? { location: input.location } : {}),
+      },
+    }),
+  )
+}
+
+function exchangeToken(
+  http: HttpClient.HttpClient,
+  body: Record<string, string>,
+  describe: (detail: string) => string,
+) {
+  return Effect.gen(function* () {
+    const response = yield* http
+      .execute(HttpClientRequest.post(TOKEN_URL).pipe(HttpClientRequest.bodyUrlParams(body)))
+      .pipe(Effect.mapError(() => new Error("Google OAuth token exchange request failed")))
+    if (response.status < 200 || response.status >= 300) {
+      const parsed = Option.getOrUndefined(decodeError(yield* response.text.pipe(Effect.orElseSucceed(() => ""))))
+      const detail = parsed?.error_description || parsed?.error || `HTTP ${response.status}`
+      const rejected =
+        parsed?.error === "invalid_grant" ||
+        parsed?.error === "invalid_client" ||
+        parsed?.error === "unauthorized_client"
+      return yield* Effect.fail(new Error(rejected ? describe(detail) : detail))
+    }
+    return yield* HttpClientResponse.schemaBodyJson(Token)(response).pipe(
+      Effect.mapError(() => new Error("Invalid Google OAuth token response")),
+    )
+  })
+}
+
+function singleFlight(key: string, effect: Effect.Effect<Credential.OAuth, Error>) {
+  return Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis
+    refreshing.forEach((entry, entryKey) => {
+      if (entry.until < now) refreshing.delete(entryKey)
+    })
+    const existing = refreshing.get(key)
+    if (existing) return yield* Deferred.await(existing.attempt)
+    const attempt = Deferred.makeUnsafe<Credential.OAuth, Error>()
+    refreshing.set(key, { attempt, until: Number.POSITIVE_INFINITY })
+    return yield* effect.pipe(
+      Effect.onExit((exit) =>
+        Effect.map(Clock.currentTimeMillis, (settledAt) => {
+          if (Exit.isSuccess(exit)) refreshing.set(key, { attempt, until: settledAt + REFRESH_RETENTION_MS })
+          if (Exit.isFailure(exit)) refreshing.delete(key)
+          Deferred.doneUnsafe(attempt, exit)
+        }),
+      ),
+    )
+  })
+}
+
+function callbackError(params: URLSearchParams, state: string) {
+  if (params.get("state") !== state) return "Invalid OAuth state"
+  if (params.has("error")) return params.get("error_description") || params.get("error") || "Authorization denied"
+  return params.get("code")?.trim() ? undefined : "Missing authorization code"
+}
+
+function listen(server: Server) {
+  return Effect.callback<number, Error>((resume) => {
+    const onError = (error: Error) => resume(Effect.fail(error))
+    server.once("error", onError)
+    server.listen(0, CALLBACK_HOST, () => {
+      server.off("error", onError)
+      const address = server.address()
+      if (!address || typeof address === "string")
+        return resume(Effect.fail(new Error("Missing Google OAuth callback port")))
+      resume(Effect.succeed(address.port))
+    })
+  })
+}

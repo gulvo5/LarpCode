@@ -10,6 +10,7 @@ import { DigitalOceanPlugin } from "./provider/digitalocean.js"
 import { FreebuffAgentPlugin } from "./provider/freebuff-agent/index.js"
 import { GithubCopilotPlugin } from "./provider/github-copilot.js"
 import { GitLabPlugin } from "./provider/gitlab.js"
+import { GooglePlugin } from "./provider/google.js"
 import { GoogleVertexPlugin } from "./provider/google-vertex.js"
 import { KiloPlugin } from "./provider/kilo.js"
 import { LLMGatewayPlugin } from "./provider/llmgateway.js"
@@ -44,6 +45,7 @@ export const ProviderPlugins: PluginInternal.InternalPlugin[] = [
   FreebuffAgentPlugin,
   GithubCopilotPlugin,
   GitLabPlugin,
+  GooglePlugin,
   GoogleVertexPlugin,
   KiloPlugin,
   LLMGatewayPlugin,

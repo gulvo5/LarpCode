@@ -37,6 +37,7 @@ import { PersistentPty } from "../../persistent-pty/index.js"
 import { ToolOutput } from "../../tool-output.js"
 import { Plugin } from "../../plugin.js"
 import { PluginHooks } from "../../plugin/hooks.js"
+import { AccountRotation } from "../../integration/account-rotation.js"
 import { MAX_STEPS_PROMPT } from "./max-steps.js"
 
 const CONTINUE_AFTER_OUTPUT_LIMIT =
@@ -61,6 +62,7 @@ const layer = Layer.effect(
     const steps = yield* SessionStep.make
     const cwd = yield* SessionCwd.make
     const pty = yield* PersistentPty.Service
+    const accountRotation = yield* AccountRotation.Service
     // Title generation starts once input is visible and must not delay model execution.
     const titles = yield* FiberMap.make<SessionSchema.ID, void, never>()
 
@@ -314,13 +316,20 @@ const layer = Layer.effect(
             },
             retryAttempt,
             retry: (cause, error, proposed) =>
-              retry.decide({
-                cause,
-                error,
-                agent: loaded.agent.id,
-                model: loaded.model.ref,
-                hook: prepared.retry,
-                retry: proposed,
+              Effect.gen(function* () {
+                const canRotate =
+                  AccountRotation.isRateLimitOrQuotaCause(cause) &&
+                  (yield* accountRotation.canRotate(loaded.model.ref.providerID))
+                const decision = yield* retry.decide({
+                  cause,
+                  error,
+                  agent: loaded.agent.id,
+                  model: loaded.model.ref,
+                  hook: prepared.retry,
+                  retry: proposed || canRotate,
+                })
+                if (!decision.retry || !canRotate) return decision
+                return { ...decision, delay: Math.min(decision.delay, AccountRotation.ROTATION_RETRY_DELAY_MS) }
               }),
             recoverContinuation,
             recoverOverflow: Effect.suspend(() =>
@@ -344,6 +353,13 @@ const layer = Layer.effect(
           }),
           Retry: Effect.fnUntraced(function* (outcome) {
             retryAttempt = outcome.decision.attempt
+            if (AccountRotation.isRateLimitOrQuotaError(outcome.error)) {
+              const rotation = yield* accountRotation.rotateAfterRateLimit({
+                providerID: loaded.model.ref.providerID,
+                retryAfterMs: outcome.error.retryAfterMs,
+              })
+              if (rotation.rotated) yield* modelTransport.close(sessionID)
+            }
             yield* retry.wait({
               decision: outcome.decision,
               error: outcome.error,
@@ -477,5 +493,6 @@ export const node = makeLocationNode({
     PersistentPty.node,
     ToolOutput.node,
     Database.node,
+    AccountRotation.node,
   ],
 })

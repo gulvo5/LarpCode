@@ -1,14 +1,18 @@
 import { Effect, Option, Schema, Stream } from "effect"
+import { HttpClient } from "effect/http"
 import path from "node:path"
 import { define } from "@opencode/plugin/effect/plugin"
+import { Form } from "@opencode/schema/form"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Bus } from "../../bus.js"
 import { Credential } from "../../credential.js"
 import { Provider } from "../../provider.js"
 import { configuredSettings } from "./configured.js"
+import { GOOGLE_OAUTH_METHOD_ID, createGoogleOAuthMethod, decodeMetadata } from "./google-oauth.js"
 
 const ADC_METHOD = "google-adc"
+const VERTEX_OAUTH_SCOPES = ["openid", "email", "https://www.googleapis.com/auth/cloud-platform"] as const
 
 const decodeADCFile = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ quota_project_id: Schema.optional(Schema.String) })),
@@ -51,12 +55,47 @@ function replaceVertexVars(value: string, project: string | undefined, location:
     .replaceAll("${GOOGLE_VERTEX_ENDPOINT}", vertexEndpoint(location))
 }
 
+function vertexLocationFields(projects: readonly string[], locations: readonly string[]) {
+  return Form.Fields.make([
+    {
+      key: "project",
+      type: "string",
+      title: "Google Cloud project",
+      description: projects.length
+        ? `Found ${projects.length} project${projects.length === 1 ? "" : "s"} in your gcloud configuration.`
+        : "No projects found in your gcloud configuration.",
+      required: true,
+      minLength: 1,
+      pattern: "\\S",
+      placeholder: "Project ID",
+      custom: true,
+      default: projects[0],
+      options: projects.map((project) => ({ value: project, label: project })),
+    },
+    {
+      key: "location",
+      type: "string",
+      title: "Location",
+      description:
+        "global serves the most models. Use us, eu, or a single region for data residency or regional quota.",
+      required: true,
+      minLength: 1,
+      pattern: "\\S",
+      placeholder: "Location",
+      custom: true,
+      default: locations[0],
+      options: locations.map((location) => ({ value: location, label: location })),
+    },
+  ])
+}
+
 export const GoogleVertexPlugin = define({
   id: "opencode.provider.google.vertex",
   effect: Effect.fn(function* (ctx) {
     const fs = yield* FSUtil.Service
     const credentials = yield* Credential.Service
     const bus = yield* Bus.Service
+    const http = yield* HttpClient.HttpClient
     const read = (file: string) => fs.readFileStringSafe(file).pipe(Effect.orElseSucceed(() => undefined))
     // Same lookup as gcloud itself. Only project IDs are read; nothing here contacts Google.
     const gcloud =
@@ -106,8 +145,16 @@ export const GoogleVertexPlugin = define({
       // Reads the stored value rather than resolving the connection, so startup never refreshes anything.
       const stored =
         connection?.type === "credential" ? yield* credentials.get(Credential.ID.make(connection.id)) : undefined
-      if (stored?.value.type !== "external" || stored.value.methodID !== ADC_METHOD) return {}
-      return { project: stored.value.metadata?.project, location: stored.value.metadata?.location }
+      if (stored?.value.type === "external" && stored.value.methodID === ADC_METHOD)
+        return { project: stored.value.metadata?.project, location: stored.value.metadata?.location }
+      if (stored?.value.type === "oauth" && stored.value.methodID === GOOGLE_OAUTH_METHOD_ID) {
+        const meta = Option.getOrUndefined(decodeMetadata(stored.value.metadata))
+        return {
+          ...(meta?.project ? { project: meta.project } : {}),
+          ...(meta?.location ? { location: meta.location } : {}),
+        }
+      }
+      return {}
     })
     const selected = { settings: yield* load() }
     const settingsFor = (provider: { id: string; integrationID?: string; settings?: Record<string, unknown> }) => ({
@@ -128,39 +175,26 @@ export const GoogleVertexPlugin = define({
           id: ADC_METHOD,
           type: "external",
           label: "Google Cloud credentials (gcloud auth or environment)",
-          form: [
-            {
-              key: "project",
-              type: "string",
-              title: "Google Cloud project",
-              description: projects.length
-                ? `Found ${projects.length} project${projects.length === 1 ? "" : "s"} in your gcloud configuration.`
-                : "No projects found in your gcloud configuration.",
-              required: true,
-              minLength: 1,
-              pattern: "\\S",
-              placeholder: "Project ID",
-              custom: true,
-              default: projects[0],
-              options: projects.map((project) => ({ value: project, label: project })),
-            },
-            {
-              key: "location",
-              type: "string",
-              title: "Location",
-              description:
-                "global serves the most models. Use us, eu, or a single region for data residency or regional quota.",
-              required: true,
-              minLength: 1,
-              pattern: "\\S",
-              placeholder: "Location",
-              custom: true,
-              default: locations[0],
-              options: locations.map((location) => ({ value: location, label: location })),
-            },
-          ],
+          form: vertexLocationFields(projects, locations),
         },
       })
+      editor.method.update(
+        createGoogleOAuthMethod({
+          integrationID: Provider.ID.googleVertex,
+          http,
+          scopes: VERTEX_OAUTH_SCOPES,
+          scopeEnvNames: ["GOOGLE_VERTEX_OAUTH_SCOPES", "GOOGLE_OAUTH_SCOPES"],
+          clientIdEnvNames: ["GOOGLE_VERTEX_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_ID"],
+          clientSecretEnvNames: ["GOOGLE_VERTEX_OAUTH_CLIENT_SECRET", "GOOGLE_OAUTH_CLIENT_SECRET"],
+          clientIdDescription:
+            "Create a Desktop app OAuth 2.0 Client in Google Cloud Console -> APIs & Services -> Credentials (enable Vertex AI API) and enter Client ID or paste client_secret.json.",
+          clientSecretDescription:
+            "Required for Google Desktop OAuth clients. Leave empty if you pasted client_secret.json above or set GOOGLE_OAUTH_CLIENT_SECRET.",
+          extraFields: vertexLocationFields(projects, locations),
+          locationFromAnswer: (answer) =>
+            typeof answer.location === "string" ? answer.location.trim() || "global" : "global",
+        }),
+      )
     })
     yield* ctx.provider.transform((evt) => {
       for (const item of evt.list()) {
@@ -216,6 +250,7 @@ export const GoogleVertexPlugin = define({
       }
     })
     yield* bus.subscribe([Credential.Event.Updated, Credential.Event.Switched]).pipe(
+      Stream.filter((event) => event.data.integrationID === Provider.ID.googleVertex),
       Stream.runForEach(() =>
         Effect.gen(function* () {
           const next = yield* load()

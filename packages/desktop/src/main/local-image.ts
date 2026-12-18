@@ -1199,7 +1199,7 @@ async function findSdCppBinary(rootDir: string): Promise<string | undefined> {
   return undefined
 }
 
-function runChildCommand(
+export function runChildCommand(
   cmd: string,
   args: string[],
   options: { readonly cwd?: string; readonly timeoutMs: number },
@@ -1225,7 +1225,10 @@ function runChildCommand(
   })
 }
 
-async function extractZipArchive(zipPath: string, destDir: string): Promise<{ readonly ok: boolean; readonly error?: string }> {
+export async function extractZipArchive(
+  zipPath: string,
+  destDir: string,
+): Promise<{ readonly ok: boolean; readonly error?: string }> {
   await fs.mkdir(destDir, { recursive: true })
 
   if (process.platform === "win32") {

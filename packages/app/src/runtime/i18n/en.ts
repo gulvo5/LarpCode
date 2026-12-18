@@ -2478,6 +2478,22 @@ export const dict = {
   "profile.onboarding.error.nicknameRequired": "Enter a nickname or connect a GitHub token first",
   "profile.onboarding.skip": "Skip for now",
   "profile.onboarding.save": "Save profile",
+  "composer.account.switch": "Switch account",
+  "composer.account.tooltip": "Active {{provider}} account: {{account}}",
+  "composer.account.active": "Active",
+  "composer.account.needsAuth": "Needs re-auth",
+  "composer.account.add": "Add another account",
+  "composer.voice.tooltip": "Voice input (offline Whisper)",
+  "composer.voice.recording": "Listening…",
+  "composer.voice.requesting": "Allow mic…",
+  "composer.voice.transcribing": "Transcribing…",
+  "composer.voice.downloading": "Downloading Whisper speech model…",
+  "composer.voice.empty": "No speech detected",
+  "composer.voice.failed": "Voice transcription failed",
+  "composer.voice.permissionDenied": "Microphone access denied",
+  "composer.voice.unsupported": "Microphone recording is unavailable in this environment",
+  "composer.voice.tooShort": "Recording was too short",
+  "command.prompt.voice.toggle": "Toggle voice input",
 }
 
 export default dict

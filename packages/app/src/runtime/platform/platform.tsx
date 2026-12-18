@@ -206,6 +206,36 @@ export type LocalImageGenerateInput = {
   ollamaUrl?: string
 }
 
+export type LocalVoicePhase =
+  | "idle"
+  | "downloading-runtime"
+  | "downloading-model"
+  | "transcribing"
+  | "ready"
+  | "error"
+
+export type LocalVoiceStatus = {
+  phase: LocalVoicePhase
+  runtimeReady: boolean
+  modelReady: boolean
+  activeModel?: string
+  percent?: number
+  detail?: string
+}
+
+export type LocalVoiceTranscribeInput = {
+  wavBytes: Uint8Array
+  language?: string
+  model?: string
+}
+
+export type LocalVoiceTranscribeResult = {
+  ok: boolean
+  text?: string
+  durationMs?: number
+  error?: string
+}
+
 export type LocalImageGenerateResult = {
   ok: boolean
   engine?: "sdcpp" | "forge" | "comfyui" | "ollama"
@@ -438,6 +468,12 @@ type PlatformBase = {
 
   /** Generate an image locally using Forge WebUI, ComfyUI, or an Ollama native image model (desktop only) */
   generateLocalImage?(input: LocalImageGenerateInput): Promise<LocalImageGenerateResult>
+
+  /** Inspect offline whisper.cpp runtime & GGML speech model readiness (desktop only) */
+  getLocalVoiceStatus?(): Promise<LocalVoiceStatus>
+
+  /** Auto-provision whisper.cpp + GGML model if missing and transcribe 16kHz WAV audio locally (desktop only) */
+  transcribeLocalAudio?(input: LocalVoiceTranscribeInput): Promise<LocalVoiceTranscribeResult>
 
   /** Export collected diagnostic logs (desktop only) */
   exportDebugLogs?(): Promise<string>

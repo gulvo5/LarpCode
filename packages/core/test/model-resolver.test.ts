@@ -1009,12 +1009,17 @@ describe("ModelResolver", () => {
         metadata: { server: "https://console.example", orgID: "org_123", orgName: "Acme" },
       })
       const packages = [
+        ["@opencode/ai/providers/google", "accessToken"],
+        ["@opencode/ai/providers/google/interactions", "accessToken"],
+        ["@opencode/ai/providers/google/images", "accessToken"],
+        ["@opencode/ai/providers/google/decisions", "accessToken"],
         ["@opencode/ai/providers/google-vertex", "accessToken"],
         ["@opencode/ai/providers/google-vertex/gemini", "accessToken"],
         ["@opencode/ai/providers/google-vertex/interactions", "accessToken"],
         ["@opencode/ai/providers/google-vertex/chat", "accessToken"],
         ["@opencode/ai/providers/google-vertex/responses", "accessToken"],
         ["@opencode/ai/providers/google-vertex/messages", "accessToken"],
+        ["@opencode/ai/providers/google-vertex-messages", "accessToken"],
         ["@opencode/ai/providers/anthropic", "authToken"],
         ["@opencode/ai/providers/anthropic-compatible", "authToken"],
       ] as const

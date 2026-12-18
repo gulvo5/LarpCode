@@ -1,5 +1,6 @@
 import { describe, expect } from "bun:test"
 import { Deferred, Effect, Fiber, Stream } from "effect"
+import { HttpClientRequest } from "effect/http"
 import { ai, isRetryable, Media, Message } from "../../src/effect.js"
 import { Google } from "../../src/providers.js"
 import { LLMClient } from "../../src/route.js"
@@ -588,6 +589,33 @@ describe("Google Interactions response continuation", () => {
       expect(server.bodies.map((body) => body.continuation_token)).toEqual([undefined, "next-hop"])
       expect(error.reason).toMatchObject({ _tag: "RateLimit", http: { status: 429 } })
       expect(isRetryable(error)).toBe(true)
+    }),
+  )
+
+  it.effect("authenticates Gemini and Interactions routes with OAuth bearer tokens and quota project", () =>
+    Effect.gen(function* () {
+      const headersSeen: Headers[] = []
+      const layer = dynamicResponse((input) =>
+        Effect.gen(function* () {
+          const web = yield* HttpClientRequest.toWeb(input.request).pipe(Effect.orDie)
+          headersSeen.push(web.headers)
+          return input.respond(
+            sseEvents({ event_type: "interaction.completed", interaction: { status: "completed" } }),
+            { headers: { "content-type": "text/event-stream" } },
+          )
+        }),
+      )
+      const oauthInteractions = Google.configure({
+        accessToken: "oauth-token-1",
+        project: "quota-project-1",
+        baseURL: "https://generativelanguage.test/v1beta",
+      }).interactions("gemini-3.8-flash")
+      yield* LLMClient.generate(ai.request({ model: oauthInteractions, prompt: "Hi" })).pipe(Effect.provide(layer))
+
+      expect(headersSeen).toHaveLength(1)
+      expect(headersSeen[0]?.get("authorization")).toBe("Bearer oauth-token-1")
+      expect(headersSeen[0]?.get("x-goog-user-project")).toBe("quota-project-1")
+      expect(headersSeen[0]?.get("x-goog-api-key")).toBeNull()
     }),
   )
 })

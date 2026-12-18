@@ -11,6 +11,9 @@ import type {
   LocalImageModel,
   LocalImageRuntimeProbe,
   LocalRuntimesProbe,
+  LocalVoiceStatus,
+  LocalVoiceTranscribeInput,
+  LocalVoiceTranscribeResult,
 } from "@opencode/app/desktop"
 import type { DesktopMenuAction, DesktopZoomLevel } from "@opencode/app/desktop-menu"
 import type { DesktopNativeBundle } from "@opencode/app/i18n/desktop-native"
@@ -123,6 +126,8 @@ export type ElectronAPI = {
   getImageGenDownloadStatus(): Promise<LocalImageDownloadSnapshot>
   cancelImageGenDownload(): Promise<{ cancelled: boolean }>
   generateLocalImage(input: LocalImageGenerateInput): Promise<LocalImageGenerateResult>
+  getLocalVoiceStatus(): Promise<LocalVoiceStatus>
+  transcribeLocalAudio(input: LocalVoiceTranscribeInput): Promise<LocalVoiceTranscribeResult>
   getWindowFocused(): Promise<boolean>
   requestAttention(): Promise<void>
   requestMicrophone(): Promise<boolean>

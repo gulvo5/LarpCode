@@ -29,6 +29,8 @@ type DesktopFileAPI = Pick<
   | "getLocalAiTaskStatus"
   | "cancelLocalAiTask"
   | "writeLocalProviderConfig"
+  | "getLocalVoiceStatus"
+  | "transcribeLocalAudio"
 >
 
 export function createDesktopFiles(api: DesktopFileAPI, os: DesktopOS) {
@@ -159,5 +161,7 @@ export function createDesktopFiles(api: DesktopFileAPI, os: DesktopOS) {
     getImageGenDownloadStatus: () => api.getImageGenDownloadStatus(),
     cancelImageGenDownload: () => api.cancelImageGenDownload(),
     generateLocalImage: (input) => api.generateLocalImage(input),
+    getLocalVoiceStatus: () => api.getLocalVoiceStatus(),
+    transcribeLocalAudio: (input) => api.transcribeLocalAudio(input),
   }
 }

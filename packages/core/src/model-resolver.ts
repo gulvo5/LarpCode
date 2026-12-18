@@ -433,8 +433,11 @@ const tokenSettings = (specifier: string, token: string) => {
   if (specifier === "@opencode/ai/providers/anthropic" || specifier === "@opencode/ai/providers/anthropic-compatible")
     return { authToken: token }
   if (
+    specifier === "@opencode/ai/providers/google" ||
+    specifier.startsWith("@opencode/ai/providers/google/") ||
     specifier === "@opencode/ai/providers/google-vertex" ||
-    specifier.startsWith("@opencode/ai/providers/google-vertex/")
+    specifier.startsWith("@opencode/ai/providers/google-vertex/") ||
+    specifier === "@opencode/ai/providers/google-vertex-messages"
   )
     return { accessToken: token }
   return { apiKey: token }
