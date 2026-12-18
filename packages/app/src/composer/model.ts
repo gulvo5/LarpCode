@@ -21,7 +21,17 @@ import { useData, useServer } from "@/runtime/server/current"
 import { useServerSDK } from "@/runtime/server/client"
 import { readLocalImage } from "@/runtime/server/image"
 import { showToast } from "@/shell/notifications/toast"
+import { toaster } from "@opencode/ui/toast"
 import { formatServerError } from "@/runtime/server/errors"
+import {
+  IMAGE_SIZE_PRESETS,
+  readStoredImageSettings,
+  readStoredOllamaUrl,
+} from "@/settings/local-ai-image"
+import {
+  detectLocalImageGenerationRequest,
+  isBlockedChatImagePrompt,
+} from "./local-image-intent"
 import { Skill } from "@opencode/schema/skill"
 import { Session } from "@opencode/schema/session"
 import { abort } from "@opencode/util/abort"
@@ -312,6 +322,14 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
       title: snippet.title,
       description: snippet.content.slice(0, 72),
     })),
+    {
+      id: "prompt.localImage",
+      kind: "command" as const,
+      label: "/image",
+      trigger: "image",
+      title: language.t("settings.localAi.image.headerButton"),
+      description: language.t("settings.localAi.image.studio.description"),
+    },
   ])
 
   const variants = createMemo(() => ["default", ...adapter.controls().model.selection.variant.list()])
@@ -334,6 +352,50 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
       return (alternate ? queue.alternate() : queue.delivery()) ?? "steer"
     },
     queueFirst: (inboxID) => options?.queue?.first(inboxID),
+    localImage: async (rawText) => {
+      if (!platform.generateLocalImage) return undefined
+      const intent = detectLocalImageGenerationRequest(rawText)
+      if (!intent) return undefined
+      if (isBlockedChatImagePrompt(intent.prompt)) {
+        throw new Error(language.t("settings.localAi.image.error.safetyBlocked"))
+      }
+
+      const toastId = showToast({
+        variant: "loading",
+        title: language.t("settings.localAi.image.chat.generating"),
+        description: intent.prompt.slice(0, 96),
+        persistent: true,
+      })
+
+      try {
+        const stored = readStoredImageSettings()
+        const preset =
+          IMAGE_SIZE_PRESETS.find((item) => item.id === stored.sizePresetId) ?? IMAGE_SIZE_PRESETS[0]
+        const res = await platform.generateLocalImage({
+          prompt: intent.prompt,
+          engine: stored.engine,
+          model: stored.model.trim() || undefined,
+          width: preset.width,
+          height: preset.height,
+          steps: stored.steps,
+          cfgScale: stored.cfgScale,
+          forgeUrl: stored.forgeUrl,
+          comfyUrl: stored.comfyUrl,
+          ollamaUrl: readStoredOllamaUrl(),
+        })
+        if (!res.ok || !res.savedPath) {
+          throw new Error(res.error || language.t("settings.localAi.image.chat.failed"))
+        }
+        return {
+          path: res.savedPath,
+          engine: res.engine ?? "local",
+          prompt: intent.prompt,
+          ...(typeof res.seed === "number" ? { seed: res.seed } : {}),
+        }
+      } finally {
+        toaster.dismiss(toastId)
+      }
+    },
     ready: (sessionID) => plugins.ready(server.key, sessionID),
     notify: {
       missingSelection: () =>

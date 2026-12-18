@@ -129,6 +129,89 @@ export type LocalAiTaskSnapshot = {
   updatedAt: number
 }
 
+export type ImageModelSource = "huggingface" | "civitai" | "civitai_red"
+
+export type ImageModelKind = "checkpoint" | "lora" | "diffusion"
+
+export type LocalImageModel = {
+  id: string
+  source: ImageModelSource
+  kind: ImageModelKind
+  name: string
+  author: string
+  baseModel?: string
+  downloads: number
+  likes: number
+  nsfw: boolean
+  nsfwLevel?: number
+  previewUrl?: string
+  pageUrl: string
+  downloadUrl?: string
+  fileName?: string
+  sizeBytes?: number
+  ollamaTag?: string
+  summary?: string
+  tags: string[]
+}
+
+export type LocalImageDownloadedFile = {
+  name: string
+  path: string
+  sizeBytes: number
+  kind: ImageModelKind
+}
+
+export type LocalImageRuntimeProbe = {
+  activeEngine: "forge" | "comfyui" | "ollama" | "none"
+  forgeUrl: string
+  forgeRunning: boolean
+  forgeModels: string[]
+  comfyUrl: string
+  comfyRunning: boolean
+  comfyModels: string[]
+  ollamaUrl: string
+  ollamaRunning: boolean
+  ollamaImageModels: string[]
+  modelsDir: string
+  downloadedFiles: LocalImageDownloadedFile[]
+}
+
+export type LocalImageDownloadSnapshot = {
+  taskId: string
+  phase: "idle" | "downloading" | "completed" | "cancelled" | "error"
+  fileName?: string
+  percent?: number
+  downloadedBytes?: number
+  totalBytes?: number
+  savedPath?: string
+  error?: string
+  updatedAt: number
+}
+
+export type LocalImageGenerateInput = {
+  prompt: string
+  negativePrompt?: string
+  engine?: "auto" | "forge" | "comfyui" | "ollama"
+  model?: string
+  width?: number
+  height?: number
+  steps?: number
+  cfgScale?: number
+  seed?: number
+  forgeUrl?: string
+  comfyUrl?: string
+  ollamaUrl?: string
+}
+
+export type LocalImageGenerateResult = {
+  ok: boolean
+  engine?: "forge" | "comfyui" | "ollama"
+  dataUrl?: string
+  seed?: number
+  savedPath?: string
+  error?: string
+}
+
 export type GitHubProfileUser = {
   login: string
   name?: string
@@ -315,6 +398,42 @@ type PlatformBase = {
     githubToken?: string
     githubConnected: boolean
   }): Promise<{ path: string }>
+
+  /** Browse HuggingFace, Civitai, and 18+-gated Civitai Red image generation models (desktop only) */
+  fetchImageGenModels?(input: {
+    source: "all" | ImageModelSource
+    kind?: "all" | ImageModelKind
+    search?: string
+    allowAdult?: boolean
+    civitaiToken?: string
+    limit?: number
+  }): Promise<{ items: LocalImageModel[]; adultBlocked?: boolean; error?: string }>
+
+  /** Probe local Forge / Automatic1111, ComfyUI, and Ollama image-gen backends + downloaded weights (desktop only) */
+  probeImageGenRuntimes?(input?: {
+    forgeUrl?: string
+    comfyUrl?: string
+    ollamaUrl?: string
+    modelsDir?: string
+  }): Promise<LocalImageRuntimeProbe>
+
+  /** Download an image generation model file (.safetensors / .gguf) into the local models directory (desktop only) */
+  downloadImageGenModel?(input: {
+    url: string
+    fileName: string
+    kind: ImageModelKind
+    modelsDir?: string
+    civitaiToken?: string
+  }): Promise<LocalImageDownloadSnapshot>
+
+  /** Read active background image model download snapshot (desktop only) */
+  getImageGenDownloadStatus?(): Promise<LocalImageDownloadSnapshot>
+
+  /** Cancel active image model file download (desktop only) */
+  cancelImageGenDownload?(): Promise<{ cancelled: boolean }>
+
+  /** Generate an image locally using Forge WebUI, ComfyUI, or an Ollama native image model (desktop only) */
+  generateLocalImage?(input: LocalImageGenerateInput): Promise<LocalImageGenerateResult>
 
   /** Export collected diagnostic logs (desktop only) */
   exportDebugLogs?(): Promise<string>

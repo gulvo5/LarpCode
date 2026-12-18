@@ -1,8 +1,15 @@
 import type {
   GitHubVerifyResult,
+  ImageModelKind,
+  ImageModelSource,
   LocalAiTaskSnapshot,
   LocalHardwareProfile,
   LocalHuggingFaceModel,
+  LocalImageDownloadSnapshot,
+  LocalImageGenerateInput,
+  LocalImageGenerateResult,
+  LocalImageModel,
+  LocalImageRuntimeProbe,
   LocalRuntimesProbe,
 } from "@opencode/app/desktop"
 import type { DesktopMenuAction, DesktopZoomLevel } from "@opencode/app/desktop-menu"
@@ -92,6 +99,30 @@ export type ElectronAPI = {
     githubToken?: string
     githubConnected: boolean
   }): Promise<{ path: string }>
+  fetchImageGenModels(input: {
+    source: "all" | ImageModelSource
+    kind?: "all" | ImageModelKind
+    search?: string
+    allowAdult?: boolean
+    civitaiToken?: string
+    limit?: number
+  }): Promise<{ items: LocalImageModel[]; adultBlocked?: boolean; error?: string }>
+  probeImageGenRuntimes(input?: {
+    forgeUrl?: string
+    comfyUrl?: string
+    ollamaUrl?: string
+    modelsDir?: string
+  }): Promise<LocalImageRuntimeProbe>
+  downloadImageGenModel(input: {
+    url: string
+    fileName: string
+    kind: ImageModelKind
+    modelsDir?: string
+    civitaiToken?: string
+  }): Promise<LocalImageDownloadSnapshot>
+  getImageGenDownloadStatus(): Promise<LocalImageDownloadSnapshot>
+  cancelImageGenDownload(): Promise<{ cancelled: boolean }>
+  generateLocalImage(input: LocalImageGenerateInput): Promise<LocalImageGenerateResult>
   getWindowFocused(): Promise<boolean>
   requestAttention(): Promise<void>
   requestMicrophone(): Promise<boolean>

@@ -9,6 +9,7 @@ import type { LocalProject } from "@/shell/state/layout"
 import { DialogServer } from "@/servers/connect/dialog"
 import { LocationProvider } from "@/workspaces/location"
 import { SettingsGeneral } from "./general/general"
+import { ProfileChipButton } from "./profile-chip"
 import { ProfileStatsSection } from "./profile-stats"
 import { SettingsProfile } from "./profile-view"
 import { LocalUsageSection } from "./general/local-usage"
@@ -160,6 +161,9 @@ export function SettingsScreen() {
         surface.search.escape()
       }}
     >
+      <div class="settings-profile-corner">
+        <ProfileChipButton variant="settings" />
+      </div>
       <Switch>
         <Match when={surface.view().type === "root"}>
           <RootSettings />
@@ -258,6 +262,7 @@ function RootSettings() {
       value={surface.view().tab}
       groups={groups()}
       backLabel={language.t("settings.backToApp")}
+      mobileAction={<ProfileChipButton variant="settings-mobile" />}
       onBack={() => surface.close()}
       onChange={change}
     >
@@ -450,30 +455,11 @@ function ProjectSettings(props: { server: ServerConnection.Any; project: LocalPr
           value={surface.view().tab}
           groups={groups}
           backLabel={language.t("settings.backToProjects")}
+          mobileAction={<ProfileChipButton variant="settings-mobile" />}
           onBack={() => surface.back()}
           onChange={(value) => surface.select(value)}
         >
-          <SettingsPanel value="profile">
-        <SettingsProfile />
-        <Show
-          when={reachable()}
-          keyed
-          fallback={
-            <div class="settings-tab-body pt-0">
-              <ProfileStatsSection active={surface.view().tab === "profile"} offline />
-            </div>
-          }
-        >
-          {(server) => (
-            <SettingsServerDataScope server={server}>
-              <div class="settings-tab-body pt-0">
-                <ProfileStatsSection active={surface.view().tab === "profile"} />
-              </div>
-            </SettingsServerDataScope>
-          )}
-        </Show>
-      </SettingsPanel>
-      <SettingsPanel value="general">
+          <SettingsPanel value="general">
             <SettingsProjectGeneral
               server={props.server}
               project={props.project}

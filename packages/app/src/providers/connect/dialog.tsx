@@ -69,6 +69,7 @@ export const DialogConnectProvider: Component<{
   selection?: ModelSelection
   onDone?: () => void
   onConnected?: (provider: string) => void
+  onOpenLocalAi?: () => void
 }> = (props) => {
   const fallback = useProviderConnectController()
   const external = props.controller ?? fallback
@@ -264,7 +265,14 @@ export const DialogConnectProvider: Component<{
           <Show
             keyed
             when={view().provider}
-            fallback={<ProviderPicker directory={props.directory} onSelect={controller.select} onPrepare={holdFocus} />}
+            fallback={
+              <ProviderPicker
+                directory={props.directory}
+                onSelect={controller.select}
+                onPrepare={holdFocus}
+                onOpenLocalAi={props.onOpenLocalAi}
+              />
+            }
           >
             {(provider) => <ProviderSteps provider={provider} controller={controller} />}
           </Show>
@@ -297,15 +305,28 @@ const providerNote = (id: string) => {
   if (id === "opencode-go") return "dialog.provider.opencodeGo.tagline" as const
 }
 
-function ProviderPicker(props: { directory?: string; onSelect: (provider: string) => void; onPrepare?: () => void }) {
+function ProviderPicker(props: {
+  directory?: string
+  onSelect: (provider: string) => void
+  onPrepare?: () => void
+  onOpenLocalAi?: () => void
+}) {
   const integrations = useIntegrations(() => props.directory)
   const language = useLanguage()
+  const dialog = useDialog()
 
   const [store, setStore] = createStore<{
     filter: string
     active?: string
   }>({
     filter: "",
+  })
+
+  const matchesLocalAi = createMemo(() => {
+    if (!props.onOpenLocalAi) return false
+    const query = store.filter.trim().toLowerCase()
+    if (!query) return true
+    return "local ai локальный ии ollama lmstudio forge comfyui image генерация".includes(query)
   })
 
   // MCP servers are connected and managed from the MCP dialog, not here. OpenCode Go connects through OpenCode, so
@@ -403,12 +424,33 @@ function ProviderPicker(props: { directory?: string; onSelect: (provider: string
       <div class="relative flex min-h-0 flex-1 flex-col">
         <div class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pb-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <For each={groups()}>
-            {(group) => (
-              <Show when={group.items().length > 0}>
+            {(group, groupIndex) => (
+              <Show when={group.items().length > 0 || (groupIndex() === 1 && matchesLocalAi())}>
                 <section class="flex flex-col gap-0.5">
                   <div class="px-2 pt-2.5 pb-0.5 text-[12px] font-[440] leading-[18px] tracking-[0.05px] text-v2-text-text-faint">
                     {group.title}
                   </div>
+                  <Show when={groupIndex() === 1 && matchesLocalAi()}>
+                    <button
+                      type="button"
+                      data-provider-id="local-ai"
+                      data-action="dialog-provider-popular-local-ai"
+                      class="flex min-h-8 w-full items-center gap-2 rounded-md py-1.5 ps-2 pe-2 text-left text-[13px] leading-5 tracking-[-0.04px] hover:bg-v2-overlay-simple-overlay-hover focus-visible:-outline-offset-2"
+                      onClick={() => {
+                        dialog.close()
+                        props.onOpenLocalAi?.()
+                      }}
+                    >
+                      <Icon name="brain" class="shrink-0 text-v2-icon-icon-base" />
+                      <span class="min-w-0 truncate font-[440] text-v2-text-text-base">
+                        {language.t("settings.localAi.title")}
+                      </span>
+                      <span class="min-w-0 shrink-[999] truncate font-[440] text-v2-text-text-muted">
+                        {language.t("settings.providers.localAi.description")}
+                      </span>
+                      <Badge class="ms-auto shrink-0">{language.t("settings.providers.localAi.badge")}</Badge>
+                    </button>
+                  </Show>
                   <For each={group.items()}>
                     {(provider) => {
                       const connection = () => provider.connections[0]

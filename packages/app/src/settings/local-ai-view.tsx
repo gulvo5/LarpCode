@@ -21,6 +21,7 @@ import { useGlobal } from "@/runtime/server/runtime"
 import { useSettingsSurface } from "@/settings/surface"
 import { showToast } from "@/shell/notifications/toast"
 import { useTabs } from "@/shell/tabs/tabs"
+import { LocalAiImageSection } from "./local-ai-image-view"
 import {
   DEFAULT_LMSTUDIO_ORIGIN,
   DEFAULT_OLLAMA_ORIGIN,
@@ -156,6 +157,7 @@ export const SettingsLocalAi: Component<{
   const [hfSearch, setHfSearch] = createSignal("")
   const [scanning, setScanning] = createSignal(false)
   const [category, setCategory] = createSignal<LocalModelCategory>("all")
+  const [mode, setMode] = createSignal<"llm" | "image">("llm")
   const [showTooHeavy, setShowTooHeavy] = createSignal(false)
   const [customTag, setCustomTag] = createSignal("")
   const [syncingProvider, setSyncingProvider] = createSignal<string | undefined>()
@@ -320,6 +322,33 @@ export const SettingsLocalAi: Component<{
     }
   }
 
+  const pullOllamaImageModel = async (modelTag: string) => {
+    if (!platform.ensureOllamaReady || !platform.pullLocalModel || taskBusy()) return
+    startPolling()
+    try {
+      const ready = await platform.ensureOllamaReady({ ollamaUrl: ollamaUrl() })
+      setTask(ready)
+      if (ready.phase === "error" || ready.phase === "cancelled") {
+        showToast({ variant: "error", title: language.t("common.requestFailed"), description: ready.error })
+        return
+      }
+      const pulled = await platform.pullLocalModel({ modelTag, ollamaUrl: ollamaUrl() })
+      setTask(pulled)
+      if (pulled.phase === "error") {
+        showToast({ variant: "error", title: language.t("common.requestFailed"), description: pulled.error })
+        return
+      }
+      await scanSystem()
+      showToast({
+        variant: "success",
+        icon: "circle-check",
+        title: language.t("settings.localAi.toast.modelReady", { model: modelTag }),
+      })
+    } finally {
+      stopPolling()
+    }
+  }
+
   const handleDeleteModel = async (modelTag: string) => {
     if (!platform.deleteLocalOllamaModel || deletingTag()) return
     setDeletingTag(modelTag)
@@ -431,6 +460,15 @@ export const SettingsLocalAi: Component<{
         <div class="settings-tab-header-actions">
           <Button
             size="normal"
+            variant={mode() === "image" ? "contrast" : "neutral"}
+            icon="photo"
+            data-action="settings-local-ai-image-gen"
+            onClick={() => setMode((prev) => (prev === "image" ? "llm" : "image"))}
+          >
+            {language.t("settings.localAi.image.headerButton")}
+          </Button>
+          <Button
+            size="normal"
             variant="neutral"
             icon="refresh"
             disabled={scanning()}
@@ -443,7 +481,58 @@ export const SettingsLocalAi: Component<{
       </div>
 
       <div class="settings-tab-body local-ai-body">
-        <Show when={!platform.detectLocalHardware}>
+        <div class="local-ai-tabs" role="tablist" data-settings-target="settings-local-ai-image-btn">
+          <button
+            type="button"
+            class={`local-ai-tab ${mode() === "llm" ? "local-ai-tab--active" : ""}`}
+            onClick={() => setMode("llm")}
+          >
+            {language.t("settings.localAi.modeTab.llm")}
+          </button>
+          <button
+            type="button"
+            data-action="settings-local-ai-image-tab"
+            class={`local-ai-tab ${mode() === "image" ? "local-ai-tab--active" : ""}`}
+            onClick={() => setMode("image")}
+          >
+            {language.t("settings.localAi.image.headerButton")}
+          </button>
+        </div>
+
+        <Show when={mode() === "image"}>
+          <Show when={taskBusy()}>
+            <div class="local-ai-progress-card">
+              <div class="local-ai-progress-row">
+                <span class="text-12-medium text-v2-text-text-strong">
+                  {language.t(taskPhaseKey(task().phase))}
+                  <Show when={task().modelTag}>
+                    {(tag) => <span class="text-v2-text-text-muted"> · {tag()}</span>}
+                  </Show>
+                </span>
+                <div class="flex items-center gap-2">
+                  <Show when={progressText()}>
+                    <span class="text-11-regular text-v2-text-text-muted">{progressText()}</span>
+                  </Show>
+                  <Show when={typeof task().percent === "number"}>
+                    <span class="text-12-medium text-v2-text-text-strong">{task().percent}%</span>
+                  </Show>
+                </div>
+              </div>
+              <div class="local-ai-progress-bar">
+                <div class="local-ai-progress-fill" style={{ width: `${task().percent ?? 0}%` }} />
+              </div>
+            </div>
+          </Show>
+          <LocalAiImageSection
+            hardware={hardware()}
+            ollamaUrl={ollamaUrl()}
+            ollamaBusy={taskBusy()}
+            onPullOllamaImage={pullOllamaImageModel}
+          />
+        </Show>
+
+        <Show when={mode() === "llm"}>
+          <Show when={!platform.detectLocalHardware}>
           <div class="local-ai-card" data-settings-target="settings-local-ai-hardware">
             <div class="local-ai-card-title">{language.t("settings.localAi.webNotice.title")}</div>
             <p class="local-ai-card-desc">{language.t("settings.localAi.webNotice.description")}</p>
@@ -980,6 +1069,7 @@ export const SettingsLocalAi: Component<{
               </Button>
             </form>
           </div>
+          </Show>
         </Show>
       </div>
     </>

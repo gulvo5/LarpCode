@@ -12,6 +12,14 @@ import {
   pullLocalModel,
   writeLocalProviderConfig,
 } from "../local-ai"
+import {
+  cancelImageGenDownload,
+  downloadImageGenModel,
+  fetchImageGenModels,
+  generateLocalImage,
+  getImageGenDownloadStatus,
+  probeImageGenRuntimes,
+} from "../local-image"
 import { syncTuiAppearance } from "../tui-sync"
 import { verifyGitHubToken, writeUserProfileConfig } from "../user-profile"
 import { sendWebhookPayload } from "../webhooks"
@@ -64,6 +72,12 @@ export const fileHandlers = FileRpcs.toLayer(
       FilesWriteLocalProviderConfig: (input) => writeLocalProviderConfig(input).pipe(Effect.orDie),
       FilesVerifyGitHubToken: (input) => verifyGitHubToken(input),
       FilesWriteUserProfileConfig: (input) => writeUserProfileConfig(input).pipe(Effect.orDie),
+      FilesFetchImageGenModels: (input) => fetchImageGenModels(input),
+      FilesProbeImageGenRuntimes: (input) => probeImageGenRuntimes(input),
+      FilesDownloadImageGenModel: (input) => downloadImageGenModel(input),
+      FilesGetImageGenDownloadStatus: () => getImageGenDownloadStatus(),
+      FilesCancelImageGenDownload: () => cancelImageGenDownload(),
+      FilesGenerateLocalImage: (input) => generateLocalImage(input),
     })
   }),
 )

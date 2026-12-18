@@ -111,6 +111,12 @@ type ComposerSubmitInput = {
    * What a prompt or a server command waits for before its request goes out: whatever the plugins prepare for the
    * session's next step. It never rejects and is bounded by the plugin host.
    */
+  localImage?: (text: string) => Promise<{
+    readonly path: string
+    readonly engine: string
+    readonly prompt: string
+    readonly seed?: number
+  } | undefined>
   ready?: (sessionID: string) => Promise<void>
   notify: {
     missingSelection: () => void
@@ -687,7 +693,13 @@ function dispatchPrompt(
 
   updateStatus(session, { type: "dispatched", id: value.id, working })
 
-  const sending = sendPrompt(session, value, input.adapter.controls().model.selection.trackSessionCommit, gate).then(
+  const sending = sendPrompt(
+    session,
+    value,
+    input.adapter.controls().model.selection.trackSessionCommit,
+    gate,
+    input.localImage,
+  ).then(
     () => ({ ok: true as const }),
     (error) => ({ ok: false as const, error }),
   )
@@ -945,8 +957,9 @@ function sendPrompt(
   value: ComposerSubmission,
   track: ModelSelection["trackSessionCommit"] | undefined,
   gate: Gate | undefined,
+  localImage?: ComposerSubmitInput["localImage"],
 ) {
-  return inTurn(session.id, (turn) => admitPrompt(session, value, track, gate, turn))
+  return inTurn(session.id, (turn) => admitPrompt(session, value, track, gate, turn, localImage))
 }
 
 async function admitPrompt(
@@ -955,8 +968,10 @@ async function admitPrompt(
   track: ModelSelection["trackSessionCommit"] | undefined,
   gate: Gate | undefined,
   turn: Turn,
+  localImage?: ComposerSubmitInput["localImage"],
 ) {
   const request = await buildSubmissionRequest(session, value)
+  const generatedImage = localImage && request.text.trim() ? await localImage(request.text) : undefined
 
   // Switching agent or model reconfigures the session immediately, and with it
   // the remainder of a running turn. A steer targets that turn, so its
@@ -999,7 +1014,15 @@ async function admitPrompt(
     projectDirectory: session.directory,
     query: request.text,
   })
-  const system = combineSystemPrompts(getActiveProfileSystem(), getActiveRulesSystem(), memoryInjection.text)
+  const generatedNote = generatedImage
+    ? `[LarpCode Local Image Engine]: The requested image has already been generated locally via ${generatedImage.engine}${generatedImage.seed !== undefined ? ` (seed ${generatedImage.seed})` : ""} and saved at "${generatedImage.path}". It is already shown in the chat timeline. Confirm concisely in the user's language that the image is ready and do NOT claim you cannot generate images or call image generation tools again.`
+    : undefined
+  const system = combineSystemPrompts(
+    getActiveProfileSystem(),
+    getActiveRulesSystem(),
+    memoryInjection.text,
+    generatedNote,
+  )
   if (memoryInjection.usedIds.length > 0) recordActiveMemoryHits(memoryInjection.usedIds)
   const admission = {
     id: value.id,
@@ -1021,6 +1044,7 @@ async function admitPrompt(
       attachments: request.attachments,
       agent: value.selection.agent,
       model: selectionModel(value.selection),
+      ...(generatedImage ? { generatedImage } : {}),
     },
     // The data layer runs this in the prompt's turn of the send chain. The selection's commit follows what the
     // plugins prepare, so a send cancelled meanwhile stops here and nothing of it reaches the server.

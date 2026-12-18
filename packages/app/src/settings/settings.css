@@ -6,6 +6,7 @@
 }
 
 .settings-screen {
+  position: relative;
   display: flex;
   flex: 1;
   width: calc(100% - 2 * var(--shell-inline-inset, 8px));
@@ -20,6 +21,20 @@
   box-shadow: var(--v2-elevation-raised);
   outline: none;
   container: settings-screen / inline-size;
+}
+
+.settings-profile-corner {
+  position: absolute;
+  top: 10px;
+  inset-inline-end: 20px;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+}
+
+.settings-profile-corner > [data-slot="settings-profile-chip"] {
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
 .settings-screen > .settings {
@@ -989,6 +1004,10 @@ pre.settings-about-wordmark:not([data-piece="wordmark"]) {
 }
 
 @container settings-screen (max-width: 799px) {
+  .settings-profile-corner {
+    display: none;
+  }
+
   .settings-screen > .settings[data-component="tabs-v2"] {
     flex-direction: column;
   }

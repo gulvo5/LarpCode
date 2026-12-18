@@ -48,6 +48,7 @@ import {
 import {
   FileChangeRuns,
   fileRuns,
+  ReadImage,
   runDisclosureKey,
   ScriptChanges,
   taskAgentName,
@@ -85,6 +86,16 @@ const emptyAssistantMessages: SessionMessageAssistant[] = []
 const turnDiffFileLimit = 5
 
 const decodeMetadataFile = Schema.decodeUnknownOption(Schema.Struct({ file: Schema.String }))
+const decodeGeneratedImageMetadata = Schema.decodeUnknownOption(
+  Schema.Struct({
+    generatedImage: Schema.Struct({
+      path: Schema.String,
+      engine: Schema.String,
+      prompt: Schema.optionalKey(Schema.String),
+      seed: Schema.optionalKey(Schema.Number),
+    }),
+  }),
+)
 
 type Projection = ReturnType<typeof createReactiveTimelineProjection>
 
@@ -1224,6 +1235,8 @@ export function createSessionTimelineRowRenderer(input: {
           <Show when={message()}>
             {(message) => {
               const presentation = () => input.presentation(message())
+              const generatedImage = () =>
+                Option.getOrUndefined(decodeGeneratedImageMetadata(message().metadata))?.generatedImage
 
               return (
                 <div
@@ -1257,6 +1270,23 @@ export function createSessionTimelineRowRenderer(input: {
                       onExpandedChange={(open) => input.disclosure.set(`user-expanded:${message().id}`, open)}
                     />
                   </div>
+                  <Show when={generatedImage()}>
+                    {(image) => (
+                      <div
+                        data-slot="session-turn-generated-image"
+                        class="mt-3 overflow-hidden rounded-xl border border-border-weak-base bg-surface-inset-base p-2.5 flex flex-col gap-1.5 [&_[data-component=read-image]>img]:max-h-96 [&_[data-component=read-image]>img]:max-w-full [&_[data-component=read-image]>img]:rounded-lg [&_[data-component=read-image]>img]:object-contain [&_[data-component=read-image]>img]:cursor-zoom-in"
+                      >
+                        <ReadImage path={image().path} onContentRendered={onSizeChange} />
+                        <div class="flex flex-wrap items-center gap-2 text-11-regular text-text-weak">
+                          <span>{image().engine}</span>
+                          <Show when={image().seed !== undefined}>
+                            <span>· seed {image().seed}</span>
+                          </Show>
+                          <span class="truncate opacity-75">{image().path}</span>
+                        </div>
+                      </div>
+                    )}
+                  </Show>
                 </div>
               )
             }}

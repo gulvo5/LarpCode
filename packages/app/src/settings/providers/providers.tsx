@@ -83,6 +83,7 @@ export const SettingsProviders: Component<{
             directory={props.directory}
             defaultLocation={props.directory === undefined}
             controller={providerConnect}
+            onOpenLocalAi={props.onOpenLocalAi}
             onConnected={(providerID) => dispatch({ type: "provider.reconnected", providerID })}
           />
         ),
@@ -643,6 +644,24 @@ export const SettingsProviders: Component<{
         <div class="settings-section">
           <h3 class="settings-section-title">{language.t("settings.providers.section.popular")}</h3>
           <SettingsList variant="catalog">
+            <Show when={props.onOpenLocalAi}>
+              <div class="settings-provider-row" data-action="settings-providers-popular-local-ai">
+                <div class="settings-provider-lead">
+                  <Icon name="brain" class="settings-provider-icon shrink-0 text-v2-icon-icon-base" />
+
+                  <div class="settings-provider-copy">
+                    <div class="settings-provider-main">
+                      <span class="settings-provider-name">{language.t("settings.localAi.title")}</span>
+                      <Badge>{language.t("settings.providers.localAi.badge")}</Badge>
+                    </div>
+                    <p class="settings-provider-description">{language.t("settings.providers.localAi.description")}</p>
+                  </div>
+                </div>
+                <Button size="normal" variant="neutral" icon="sliders" onClick={() => props.onOpenLocalAi?.()}>
+                  {language.t("settings.providers.localAi.action")}
+                </Button>
+              </div>
+            </Show>
             <For each={popular()}>
               {(item) => (
                 <div class="settings-provider-row">

@@ -607,6 +607,13 @@ export const serverSettings: Entry<SettingsServerTab | "servers">[] = [
     target: "settings-local-ai-runtimes",
     keywords: "ollama lm studio server radar port localhost 11434 1234",
   },
+  {
+    tab: "local-ai",
+    label: "settings.localAi.image.headerButton",
+    description: "settings.localAi.image.studio.description",
+    target: "settings-local-ai-image-btn",
+    keywords: "image generation flux sdxl lora forge comfyui huggingface civitai civitai red 18+ adult nsfw z-image",
+  },
   { tab: "extensions", label: "settings.tab.extensions" },
   {
     tab: "extensions",

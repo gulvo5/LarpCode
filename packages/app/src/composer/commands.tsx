@@ -10,6 +10,7 @@ import { useServerSDK } from "@/runtime/server/client"
 import { formatServerError } from "@/runtime/server/errors"
 import { showToast } from "@/shell/notifications/toast"
 import { toaster } from "@opencode/ui/toast"
+import { useSettingsSurface } from "@/settings/surface"
 import { createConfigReloadState, transitionConfigReload, type ConfigReloadEvent } from "@/composer/reload-machine"
 
 const withCategory = (category: string) => {
@@ -28,6 +29,7 @@ export const useComposerCommands = (input: { model?: ModelSelection } = {}) => {
   const { params } = useSessionLayout()
   const data = useData()
   const sdk = useServerSDK()
+  const surface = useSettingsSurface()
   const model = input.model ?? local.model
   const modelCommand = withCategory(language.t("command.category.model"))
   const agentCommand = withCategory(language.t("command.category.agent"))
@@ -39,7 +41,13 @@ export const useComposerCommands = (input: { model?: ModelSelection } = {}) => {
   const connectProvider = async () => {
     const { DialogConnectProvider } = await import("@/providers/connect/dialog")
     // Like the TUI, the model chosen after connecting applies to this composer.
-    void dialog.show(() => <DialogConnectProvider directory={workspace().directory} selection={model} />)
+    void dialog.show(() => (
+      <DialogConnectProvider
+        directory={workspace().directory}
+        selection={model}
+        onOpenLocalAi={() => surface.open("local-ai")}
+      />
+    ))
   }
 
   // Mirrors the TUI's `/reload`. The server rebuilds every loaded location and announces the changed agents,

@@ -131,3 +131,15 @@ export const updateGlobalOpencodeConfig = (
     },
     catch: (error) => new Error(error instanceof Error ? error.message : String(error)),
   })
+
+/** Normalizes an HTTP/HTTPS origin string without trailing API suffix, falling back safely. */
+export function normalizeHttpRoot(raw: string | undefined, fallback: string): string {
+  const candidate = raw?.trim() || fallback
+  if (!URL.canParse(candidate)) return fallback
+  const parsed = new URL(candidate)
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return fallback
+  parsed.pathname = parsed.pathname.replace(/\/+(?:api\/v1|v1|api)\/?$/, "")
+  parsed.search = ""
+  parsed.hash = ""
+  return parsed.toString().replace(/\/+$/, "")
+}

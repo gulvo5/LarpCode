@@ -289,6 +289,134 @@ export const FilesWriteUserProfileConfig = Rpc.make("FilesWriteUserProfileConfig
   success: Schema.Struct({ path: Schema.String }),
 })
 
+const ImageModelSourceSchema = Schema.Literals(["huggingface", "civitai", "civitai_red"])
+const ImageModelKindSchema = Schema.Literals(["checkpoint", "lora", "diffusion"])
+
+const LocalImageModelSchema = Schema.Struct({
+  id: Schema.String,
+  source: ImageModelSourceSchema,
+  kind: ImageModelKindSchema,
+  name: Schema.String,
+  author: Schema.String,
+  baseModel: Schema.optional(Schema.String),
+  downloads: Schema.Number,
+  likes: Schema.Number,
+  nsfw: Schema.Boolean,
+  nsfwLevel: Schema.optional(Schema.Number),
+  previewUrl: Schema.optional(Schema.String),
+  pageUrl: Schema.String,
+  downloadUrl: Schema.optional(Schema.String),
+  fileName: Schema.optional(Schema.String),
+  sizeBytes: Schema.optional(Schema.Number),
+  ollamaTag: Schema.optional(Schema.String),
+  summary: Schema.optional(Schema.String),
+  tags: Schema.Array(Schema.String),
+})
+
+const LocalImageDownloadedFileSchema = Schema.Struct({
+  name: Schema.String,
+  path: Schema.String,
+  sizeBytes: Schema.Number,
+  kind: ImageModelKindSchema,
+})
+
+const LocalImageRuntimeProbeSchema = Schema.Struct({
+  activeEngine: Schema.Literals(["forge", "comfyui", "ollama", "none"]),
+  forgeUrl: Schema.String,
+  forgeRunning: Schema.Boolean,
+  forgeModels: Schema.Array(Schema.String),
+  comfyUrl: Schema.String,
+  comfyRunning: Schema.Boolean,
+  comfyModels: Schema.Array(Schema.String),
+  ollamaUrl: Schema.String,
+  ollamaRunning: Schema.Boolean,
+  ollamaImageModels: Schema.Array(Schema.String),
+  modelsDir: Schema.String,
+  downloadedFiles: Schema.Array(LocalImageDownloadedFileSchema),
+})
+
+const LocalImageDownloadSnapshotSchema = Schema.Struct({
+  taskId: Schema.String,
+  phase: Schema.Literals(["idle", "downloading", "completed", "cancelled", "error"]),
+  fileName: Schema.optional(Schema.String),
+  percent: Schema.optional(Schema.Number),
+  downloadedBytes: Schema.optional(Schema.Number),
+  totalBytes: Schema.optional(Schema.Number),
+  savedPath: Schema.optional(Schema.String),
+  error: Schema.optional(Schema.String),
+  updatedAt: Schema.Number,
+})
+
+export const FilesFetchImageGenModels = Rpc.make("FilesFetchImageGenModels", {
+  payload: {
+    source: Schema.Literals(["all", "huggingface", "civitai", "civitai_red"]),
+    kind: Schema.optional(Schema.Literals(["all", "checkpoint", "lora", "diffusion"])),
+    search: Schema.optional(Schema.String),
+    allowAdult: Schema.optional(Schema.Boolean),
+    civitaiToken: Schema.optional(Schema.String),
+    limit: Schema.optional(Schema.Number),
+  },
+  success: Schema.Struct({
+    items: Schema.Array(LocalImageModelSchema),
+    adultBlocked: Schema.optional(Schema.Boolean),
+    error: Schema.optional(Schema.String),
+  }),
+})
+
+export const FilesProbeImageGenRuntimes = Rpc.make("FilesProbeImageGenRuntimes", {
+  payload: {
+    forgeUrl: Schema.optional(Schema.String),
+    comfyUrl: Schema.optional(Schema.String),
+    ollamaUrl: Schema.optional(Schema.String),
+    modelsDir: Schema.optional(Schema.String),
+  },
+  success: LocalImageRuntimeProbeSchema,
+})
+
+export const FilesDownloadImageGenModel = Rpc.make("FilesDownloadImageGenModel", {
+  payload: {
+    url: Schema.String,
+    fileName: Schema.String,
+    kind: ImageModelKindSchema,
+    modelsDir: Schema.optional(Schema.String),
+    civitaiToken: Schema.optional(Schema.String),
+  },
+  success: LocalImageDownloadSnapshotSchema,
+})
+
+export const FilesGetImageGenDownloadStatus = Rpc.make("FilesGetImageGenDownloadStatus", {
+  success: LocalImageDownloadSnapshotSchema,
+})
+
+export const FilesCancelImageGenDownload = Rpc.make("FilesCancelImageGenDownload", {
+  success: Schema.Struct({ cancelled: Schema.Boolean }),
+})
+
+export const FilesGenerateLocalImage = Rpc.make("FilesGenerateLocalImage", {
+  payload: {
+    prompt: Schema.String,
+    negativePrompt: Schema.optional(Schema.String),
+    engine: Schema.optional(Schema.Literals(["auto", "forge", "comfyui", "ollama"])),
+    model: Schema.optional(Schema.String),
+    width: Schema.optional(Schema.Number),
+    height: Schema.optional(Schema.Number),
+    steps: Schema.optional(Schema.Number),
+    cfgScale: Schema.optional(Schema.Number),
+    seed: Schema.optional(Schema.Number),
+    forgeUrl: Schema.optional(Schema.String),
+    comfyUrl: Schema.optional(Schema.String),
+    ollamaUrl: Schema.optional(Schema.String),
+  },
+  success: Schema.Struct({
+    ok: Schema.Boolean,
+    engine: Schema.optional(Schema.Literals(["forge", "comfyui", "ollama"])),
+    dataUrl: Schema.optional(Schema.String),
+    seed: Schema.optional(Schema.Number),
+    savedPath: Schema.optional(Schema.String),
+    error: Schema.optional(Schema.String),
+  }),
+})
+
 export const FileRpcs = RpcGroup.make(
   FilesOpenDirectoryPicker,
   FilesOpenFilePicker,
@@ -315,4 +443,10 @@ export const FileRpcs = RpcGroup.make(
   FilesWriteLocalProviderConfig,
   FilesVerifyGitHubToken,
   FilesWriteUserProfileConfig,
+  FilesFetchImageGenModels,
+  FilesProbeImageGenRuntimes,
+  FilesDownloadImageGenModel,
+  FilesGetImageGenDownloadStatus,
+  FilesCancelImageGenDownload,
+  FilesGenerateLocalImage,
 )

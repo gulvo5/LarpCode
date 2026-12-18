@@ -13,7 +13,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Option, Schema } from "effect"
-import { toJsonMap, updateGlobalOpencodeConfig } from "./config-file"
+import { normalizeHttpRoot, toJsonMap, updateGlobalOpencodeConfig } from "./config-file"
 
 const DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 const DEFAULT_LMSTUDIO_URL = "http://127.0.0.1:1234"
@@ -152,17 +152,6 @@ function setTaskState(next: Omit<LocalAiTaskSnapshot, "updatedAt">) {
 
 function makeTaskId(prefix: string) {
   return `${prefix}-${Date.now()}`
-}
-
-function normalizeHttpRoot(raw: string | undefined, fallback: string) {
-  const candidate = raw?.trim() || fallback
-  if (!URL.canParse(candidate)) return fallback
-  const parsed = new URL(candidate)
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return fallback
-  parsed.pathname = parsed.pathname.replace(/\/+(?:api\/v1|v1|api)\/?$/, "")
-  parsed.search = ""
-  parsed.hash = ""
-  return parsed.toString().replace(/\/+$/, "")
 }
 
 function runProcess(command: string, args: string[], timeoutMs: number): Promise<string | undefined> {

@@ -1677,7 +1677,7 @@ ToolRegistry.register({
   },
 })
 
-function ReadImage(props: { path: string; onContentRendered?: () => void }) {
+export function ReadImage(props: { path: string; onContentRendered?: () => void }) {
   const markdown = useMarkdown()
   const previewImages = createImagePreview()
   let root!: HTMLDivElement
@@ -3080,6 +3080,90 @@ ToolRegistry.register({
             </For>
           </div>
         </Show>
+        <Show when={prompt()}>
+          <div class="text-12-regular text-text-weak leading-5">{prompt()}</div>
+        </Show>
+      </div>
+    )
+  },
+})
+
+const LocalImageResultSchema = Schema.Struct({
+  path: Schema.String,
+  engine: Schema.optionalKey(Schema.String),
+  prompt: Schema.optionalKey(Schema.String),
+  seed: Schema.optionalKey(Schema.Number),
+})
+
+const decodeLocalImageResult = Schema.decodeUnknownOption(LocalImageResultSchema)
+const decodeLocalImageJson = Schema.decodeUnknownOption(Schema.fromJsonString(LocalImageResultSchema))
+const decodeLocalImageInput = Schema.decodeUnknownOption(
+  Schema.Struct({
+    prompt: Schema.optionalKey(Schema.String),
+    engine: Schema.optionalKey(Schema.String),
+  }),
+)
+
+ToolRegistry.register({
+  name: "generate_local_image",
+  render(props) {
+    const inp = createMemo(() => Option.getOrUndefined(decodeLocalImageInput(props.input)))
+    const meta = createMemo(
+      () =>
+        Option.getOrUndefined(decodeLocalImageResult(props.metadata)) ??
+        Option.getOrUndefined(decodeLocalImageResult(props.output)) ??
+        (typeof props.output === "string" ? Option.getOrUndefined(decodeLocalImageJson(props.output)) : undefined),
+    )
+    const fallbackPath = createMemo(() => {
+      if (typeof props.output !== "string") return undefined
+      const match = props.output.match(/saved at:\s*([^\r\n]+)/i)
+      return match?.[1]?.trim() || undefined
+    })
+    const savedPath = createMemo(() => meta()?.path ?? fallbackPath())
+    const prompt = createMemo(() => meta()?.prompt ?? inp()?.prompt ?? "")
+    const engine = createMemo(() => meta()?.engine ?? inp()?.engine ?? "local")
+    const fallbackText = createMemo(() => {
+      if (props.status === "error" && props.error) return props.error
+      if (typeof props.output === "string" && props.output.trim().length > 0) return props.output
+      return undefined
+    })
+
+    return (
+      <div class="my-2 flex flex-col gap-2" data-component="generate-local-image-tool">
+        <Show
+          when={savedPath()}
+          fallback={
+            <Show
+              when={fallbackText()}
+              fallback={
+                <div class="rounded-lg border border-border-weak-base bg-surface-inset-base px-3 py-2 text-12-regular text-text-weak">
+                  Generating local image…
+                </div>
+              }
+            >
+              {(text) => (
+                <div class="rounded-lg border border-border-weak-base bg-surface-inset-base p-3 text-12-regular text-text-base whitespace-pre-wrap">
+                  {text()}
+                </div>
+              )}
+            </Show>
+          }
+        >
+          {(path) => (
+            <div class="overflow-hidden rounded-xl border border-border-weak-base bg-surface-inset-base p-2 [&_[data-component=read-image]>img]:max-h-96 [&_[data-component=read-image]>img]:max-w-full [&_[data-component=read-image]>img]:rounded-lg [&_[data-component=read-image]>img]:object-contain [&_[data-component=read-image]>img]:cursor-zoom-in">
+              <ReadImage path={path()} onContentRendered={props.onContentRendered} />
+            </div>
+          )}
+        </Show>
+        <div class="flex flex-wrap items-center gap-2 text-11-regular text-text-weak">
+          <span>{engine()}</span>
+          <Show when={meta()?.seed !== undefined}>
+            <span>· seed {meta()?.seed}</span>
+          </Show>
+          <Show when={savedPath()}>
+            {(path) => <span class="truncate opacity-75">{path()}</span>}
+          </Show>
+        </div>
         <Show when={prompt()}>
           <div class="text-12-regular text-text-weak leading-5">{prompt()}</div>
         </Show>
