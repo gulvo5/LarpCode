@@ -16,7 +16,14 @@ import { showToast } from "@/shell/notifications/toast"
 import { SessionExportProvider } from "@/session/commands/export-session"
 import { createTurnDiffCache } from "@/session/timeline/turn-diffs"
 import { SessionReferenceMenu, type SessionReferenceMenuTarget } from "@/session/session-reference-menu"
-import { useSettings } from "@/settings/model"
+import { combineSystemPrompts } from "@/settings/memory"
+import {
+  captureActivePromptMemories,
+  getActiveMemorySystem,
+  getActiveRulesSystem,
+  recordActiveMemoryHits,
+  useSettings,
+} from "@/settings/model"
 import {
   INITIAL_SESSION_UI_NAVIGATE_STATE,
   transitionSessionUINavigate,
@@ -234,10 +241,27 @@ export function SessionUIProvider(
   const sendPrompt = (text: string) => {
     const sessionID = params.id
     const trimmed = text.trim()
+
     if (!sessionID || !trimmed) return
+
+    captureActivePromptMemories({
+      text: trimmed,
+      projectDirectory: directory(),
+      sessionId: sessionID,
+    })
+
+    const memoryInjection = getActiveMemorySystem({
+      projectDirectory: directory(),
+      query: trimmed,
+    })
+    const system = combineSystemPrompts(getActiveRulesSystem(), memoryInjection.text)
+
+    if (memoryInjection.usedIds.length > 0) recordActiveMemoryHits(memoryInjection.usedIds)
+
     void data.session.prompt({
       sessionID,
       text: trimmed,
+      ...(system ? { system } : {}),
     })
   }
 
@@ -248,6 +272,9 @@ export function SessionUIProvider(
         directory={directory()}
         sessionID={params.id}
         agents={settings.visibility.customAgents()}
+        bubbleStyle={settings.appearance.chatStyle().bubbleStyle}
+        userAvatar={settings.appearance.chatStyle().userAvatar}
+        assistantAvatar={settings.appearance.chatStyle().assistantAvatar}
         shellRunning={(id) => !!data.shell.get(id)}
         shellOutput={(input) => serverSDK.api.shell.output(input)}
         readMedia={(uri, mime, signal) => serverSDK.media.load(uri, mime, signal)}
@@ -263,6 +290,14 @@ export function SessionUIProvider(
           sessionTitle={sessionTitle}
           sessionMenu={(target) => setReferenceMenu({ ...target })}
           codeWrap={settings.general.wrapCodeBlocks()}
+          copyExternalLinks
+          onCopyLink={(url) =>
+            showToast({
+              variant: "success",
+              title: language.t("session.link.copied"),
+              description: url,
+            })
+          }
         >
           <SessionExportProvider>{props.children}</SessionExportProvider>
           <SessionReferenceMenu

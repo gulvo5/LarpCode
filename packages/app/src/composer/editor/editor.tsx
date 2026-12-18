@@ -11,6 +11,7 @@ import {
   Show,
   Suspense,
   lazy,
+  useContext,
   type JSX,
 } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -37,6 +38,7 @@ import { CommentCard, commentCardTarget, quoteTooltip } from "@opencode/session-
 import { typeLabel } from "@opencode/session-ui/message-file"
 import { getFilename } from "@opencode/util/path"
 import { Skill } from "@opencode/schema/skill"
+import { SettingsContext } from "@/settings/model"
 import type {
   ComposerAgentPart,
   ComposerAttachment,
@@ -1555,6 +1557,10 @@ function ComposerEditorSubmitButton(props: {
   onSubmit: () => void
   onStop: () => void
 }) {
+  const settings = useContext(SettingsContext)
+  const customImage = () => (props.mode === "normal" ? settings?.appearance.sendButtonImage() : undefined)
+  const showCustomPhoto = () => Boolean(customImage()) && !props.stopping && !(props.busy && !props.stopping)
+
   return (
     <Tooltip
       placement="top"
@@ -1569,13 +1575,19 @@ function ComposerEditorSubmitButton(props: {
         icon={
           props.busy && !props.stopping ? (
             <Loader class="size-4" />
+          ) : showCustomPhoto() ? (
+            <img class="composer-submit-photo" src={customImage()} alt="" draggable={false} />
           ) : (
             <Icon name={props.stopping ? "stop" : props.mode === "shell" ? "enter" : "arrow-up"} />
           )
         }
         aria-busy={props.busy && !props.stopping}
         variant="submit"
-        class="size-7 rounded-md p-[6px]"
+        class={
+          showCustomPhoto()
+            ? "composer-submit-custom size-7 overflow-hidden rounded-md p-0"
+            : "size-7 rounded-md p-[6px]"
+        }
         aria-label={props.stopping ? props.stopLabel : props.sendLabel}
         onClick={(event) => {
           event.preventDefault()
@@ -1636,6 +1648,8 @@ function ComposerEditorTouchBar(props: { controller: ComposerEditorModel; docked
     return queue.delivery() === "queue" ? i18n.t("ui.promptInput.queue") : i18n.t("ui.promptInput.steer")
   }
 
+  const settings = useContext(SettingsContext)
+  const touchCustomImage = () => (props.controller.mode() === "normal" ? settings?.appearance.sendButtonImage() : undefined)
   const busy = () => (view.submit.busy?.() ?? false) && !view.submit.stopping()
 
   return (
@@ -1737,7 +1751,17 @@ function ComposerEditorTouchBar(props: { controller: ComposerEditorModel; docked
           onClick={() => props.controller.submit()}
         >
           {label()}
-          <Show when={busy()} fallback={<Icon name={props.controller.mode() === "shell" ? "enter" : "arrow-up"} />}>
+          <Show
+            when={busy()}
+            fallback={
+              <Show
+                when={touchCustomImage()}
+                fallback={<Icon name={props.controller.mode() === "shell" ? "enter" : "arrow-up"} />}
+              >
+                {(image) => <img class="size-5 shrink-0 rounded object-cover" src={image()} alt="" draggable={false} />}
+              </Show>
+            }
+          >
             <Loader class="size-4" />
           </Show>
         </Button>

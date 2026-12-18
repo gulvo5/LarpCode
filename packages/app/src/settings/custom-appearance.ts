@@ -3,6 +3,7 @@ import { isActiveAsciiBackgroundPieceId } from "@opencode/ui/ascii-background"
 import { useTheme } from "@opencode/ui/theme/context"
 import { useGlobalActivity } from "@/shell/global-activity"
 import { computeCustomAppearanceCss, isScheduledDaytime } from "./custom-theme-css"
+import { isLiquidGlassEnabled } from "./liquid-glass"
 import { useSettings } from "./model"
 
 export {
@@ -75,6 +76,9 @@ export function CustomAppearanceEffect() {
         (bg.kind === "image" && bg.image.trim().length > 0))
 
     const statusAccentColor = settings.appearance.statusAccent() ? activity().accentColor : undefined
+    const liquidGlass = settings.appearance.liquidGlass()
+    const chatStyle = settings.appearance.chatStyle()
+    const liquidGlassActive = isLiquidGlassEnabled(liquidGlass)
 
     const css = computeCustomAppearanceCss({
       baseVariant,
@@ -83,6 +87,8 @@ export function CustomAppearanceEffect() {
       hasBackground,
       panelOpacity: bg.panelOpacity,
       statusAccentColor,
+      liquidGlass,
+      chatStyle,
     })
 
     if (hasBackground) {
@@ -90,6 +96,20 @@ export function CustomAppearanceEffect() {
     }
     if (!hasBackground) {
       delete document.documentElement.dataset.customBg
+    }
+
+    if (liquidGlassActive) {
+      document.documentElement.dataset.liquidGlass = liquidGlass.preset
+    }
+    if (!liquidGlassActive) {
+      delete document.documentElement.dataset.liquidGlass
+    }
+
+    if (chatStyle.bubbleStyle !== "default") {
+      document.documentElement.dataset.chatStyle = chatStyle.bubbleStyle
+    }
+    if (chatStyle.bubbleStyle === "default") {
+      delete document.documentElement.dataset.chatStyle
     }
 
     if (settings.appearance.zenMode()) {
@@ -106,6 +126,8 @@ export function CustomAppearanceEffect() {
   onCleanup(() => {
     if (typeof document === "undefined") return
     delete document.documentElement.dataset.customBg
+    delete document.documentElement.dataset.liquidGlass
+    delete document.documentElement.dataset.chatStyle
     delete document.documentElement.dataset.zen
     const existing = document.getElementById(CUSTOM_STYLE_ID)
     if (existing) existing.textContent = ""

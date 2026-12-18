@@ -9,7 +9,8 @@ import {
   type ThemeSeedColors,
   type ThemeVariant,
 } from "@opencode/ui/theme"
-import type { CustomThemeSetting } from "./model"
+import type { ChatStyleSetting, CustomThemeSetting, LiquidGlassSetting } from "./model"
+import { computeLiquidGlassCssVars, isLiquidGlassEnabled } from "./liquid-glass"
 
 export type CustomThemePreset = {
   id: string
@@ -131,6 +132,8 @@ export type CustomAppearanceCssInput = {
   hasBackground: boolean
   panelOpacity: number
   statusAccentColor?: HexColor
+  liquidGlass?: LiquidGlassSetting
+  chatStyle?: ChatStyleSetting
 }
 
 export function isScheduledDaytime(hour: number, lightStartHour: number, darkStartHour: number): boolean {
@@ -201,9 +204,13 @@ export function computeCustomAppearanceCss(input: CustomAppearanceCssInput): str
   const border = parseHexColor(input.customTheme.border)
   const radius = input.customTheme.radius
   const effectiveAccent = input.statusAccentColor ?? accent
+  const liquidGlassActive = Boolean(input.liquidGlass && isLiquidGlassEnabled(input.liquidGlass))
+  const userBubbleBg = parseHexColor(input.chatStyle?.userBubbleColor)
+  const assistantBubbleBg = parseHexColor(input.chatStyle?.assistantBubbleColor)
+  const hasChatColors = Boolean(userBubbleBg || assistantBubbleBg)
 
   const hasColorOverrides = Boolean(surface || text || effectiveAccent || secondary || border || radius !== undefined)
-  if (!hasColorOverrides && !input.hasBackground) return ""
+  if (!hasColorOverrides && !input.hasBackground && !liquidGlassActive && !hasChatColors) return ""
 
   const effectiveIsDark = surface ? isDarkHex(surface) : input.isDark
   const effectiveVariant = hasColorOverrides
@@ -277,10 +284,13 @@ export function computeCustomAppearanceCss(input: CustomAppearanceCssInput): str
     }
   }
 
-  if (input.hasBackground) {
-    const baseOpacity = Math.round(Math.max(0.25, Math.min(1, input.panelOpacity)) * 100)
+  if (input.hasBackground || liquidGlassActive) {
+    const baseOpacityRatio = liquidGlassActive && input.liquidGlass ? input.liquidGlass.tintOpacity : input.panelOpacity
+    const baseOpacity = Math.round(Math.max(0.12, Math.min(1, baseOpacityRatio)) * 100)
     const deepOpacity = Math.round(Math.max(8, baseOpacity * 0.42))
-    const layerOpacity = Math.round(Math.min(96, Math.max(84, baseOpacity + 14)))
+    const layerOpacity = liquidGlassActive
+      ? Math.round(Math.max(18, Math.min(92, baseOpacity + 10)))
+      : Math.round(Math.min(96, Math.max(84, baseOpacity + 14)))
 
     const baseColor = surface ?? resolveCssRef(v2Tokens["v2-background-bg-base"], v2Tokens, v1Tokens["background-base"])
     const deepColor = surface
@@ -313,6 +323,21 @@ export function computeCustomAppearanceCss(input: CustomAppearanceCssInput): str
     lines.push(`--v2-background-bg-layer-03: color-mix(in srgb, ${layer03Color} ${layerOpacity}%, transparent);`)
     lines.push(`--surface-raised-strong: color-mix(in srgb, ${v1Tokens["surface-raised-strong"]} ${layerOpacity}%, transparent);`)
     lines.push(`--surface-float-base: color-mix(in srgb, ${v1Tokens["surface-float-base"]} ${layerOpacity}%, transparent);`)
+    lines.push(
+      `--surface-raised-stronger-non-alpha: color-mix(in srgb, ${v1Tokens["surface-raised-stronger-non-alpha"]} ${layerOpacity}%, transparent);`,
+    )
+  }
+
+  if (liquidGlassActive && input.liquidGlass) {
+    lines.push(...computeLiquidGlassCssVars({ setting: input.liquidGlass, isDark: effectiveIsDark }))
+  }
+
+  if (userBubbleBg) {
+    lines.push(`--oc-chat-user-bg: ${userBubbleBg};`)
+  }
+
+  if (assistantBubbleBg) {
+    lines.push(`--oc-chat-assistant-bg: ${assistantBubbleBg};`)
   }
 
   return `:root {\n  ${lines.join("\n  ")}\n}`

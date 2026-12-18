@@ -670,3 +670,17 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+[data-component="markdown"][data-copy-external-links] :is(a.external-link, a[data-app-link]) {
+  cursor: pointer;
+}
+
+[data-component="markdown"][data-copy-external-links] a[data-copied="true"] {
+  color: var(--v2-state-fg-success, var(--v2-text-text-accent));
+}
+
+[data-component="markdown"][data-copy-external-links] a[data-copied="true"]::after {
+  content: " ✓";
+  font-size: 0.85em;
+  font-weight: 600;
+}

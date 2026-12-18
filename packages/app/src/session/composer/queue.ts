@@ -5,6 +5,8 @@ import type { ComposerDelivery, ComposerSession } from "@/composer/adapter"
 import type { ComposerStateTarget } from "@/composer/submission-state"
 import type { ImageAttachmentPart, Prompt } from "@/composer/state"
 import { clonePrompt, promptLength } from "@/composer/prompt-parts"
+import { combineSystemPrompts } from "@/settings/memory"
+import { captureActivePromptMemories, getActiveMemorySystem, getActiveRulesSystem, recordActiveMemoryHits } from "@/settings/model"
 import { buildPromptRequest } from "@/composer/request"
 import { type BlobReference, blobDataUrl } from "@/runtime/persistence/drafts"
 import { pinPromptMedia } from "@/composer/media"
@@ -570,9 +572,28 @@ async function editedPromptInput(
     ...request.skills,
   ]
 
+  const nextText = request.text + notes
+
+  if (nextText.trim()) {
+    captureActivePromptMemories({
+      text: nextText,
+      projectDirectory: directory,
+      sessionId: sessionID,
+    })
+  }
+
+  const memoryInjection = getActiveMemorySystem({
+    projectDirectory: directory,
+    query: nextText,
+  })
+  const system = combineSystemPrompts(getActiveRulesSystem(), memoryInjection.text)
+
+  if (memoryInjection.usedIds.length > 0) recordActiveMemoryHits(memoryInjection.usedIds)
+
   return {
     sessionID,
-    text: request.text + notes,
+    text: nextText,
+    ...(system ? { system } : {}),
     files: [
       // A stored file whose mention the edit deleted is dropped; unmentioned context stays.
       ...(payload?.files

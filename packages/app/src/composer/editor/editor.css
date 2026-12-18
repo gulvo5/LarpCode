@@ -99,3 +99,40 @@
   background: transparent !important;
   box-shadow: none !important;
 }
+
+.composer-submit-photo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  user-select: none;
+  transition:
+    transform 120ms ease,
+    filter 120ms ease;
+}
+
+[data-component="icon-button-v2"][data-action="composer-submit"].composer-submit-custom:is(
+    :hover,
+    [data-state="hover"]
+  ):not(:disabled)
+  .composer-submit-photo {
+  filter: brightness(1.06);
+  transform: scale(1.03);
+}
+
+[data-component="icon-button-v2"][data-action="composer-submit"].composer-submit-custom:is(
+    :active,
+    [data-state="pressed"]
+  ):not(:disabled)
+  .composer-submit-photo {
+  filter: brightness(0.92);
+  transform: scale(0.96);
+}
+
+[data-component="icon-button-v2"][data-action="composer-submit"].composer-submit-custom:is(
+    :disabled,
+    [data-state="disabled"]
+  ) {
+  opacity: 0.55;
+}

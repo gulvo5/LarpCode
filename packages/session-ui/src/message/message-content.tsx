@@ -685,35 +685,40 @@ export function CurrentUserMessageDisplay(props: {
           </Show>
         }
       >
-        <div data-slot="user-message-body" data-voice={props.voice ? "true" : undefined}>
-          <Show when={props.voice}>
-            <div data-slot="user-message-voice" role="img" aria-label={i18n.t("ui.message.voice")}>
-              <Tooltip appearance="compact" value={i18n.t("ui.message.voice")} placement="top" gutter={4}>
-                <Icon name="outline-wave-audio" size="small" />
-              </Tooltip>
+        <div data-slot="user-message-bubble-row" data-has-avatar={data.userAvatar ? "true" : undefined}>
+          <div data-slot="user-message-body" data-voice={props.voice ? "true" : undefined}>
+            <Show when={props.voice}>
+              <div data-slot="user-message-voice" role="img" aria-label={i18n.t("ui.message.voice")}>
+                <Tooltip appearance="compact" value={i18n.t("ui.message.voice")} placement="top" gutter={4}>
+                  <Icon name="outline-wave-audio" size="small" />
+                </Tooltip>
+              </div>
+            </Show>
+            <div
+              data-slot="user-message-text"
+              dir="auto"
+              data-comments={comments().length > 0 && !inline() ? "true" : undefined}
+              onCopy={copySessionReferences}
+            >
+              <Show when={props.fold} fallback={renderBody()}>
+                <UserMessageFold
+                  id={`${props.message.id}-text`}
+                  text={props.text}
+                  expanded={expanded()}
+                  onExpandedChange={setExpanded}
+                >
+                  {renderBody()}
+                </UserMessageFold>
+              </Show>
+              <Show when={comments().length > 0 && !inline()}>
+                <UserMessageComments comments={comments()} bounded />
+              </Show>
+              {renderMenu()}
             </div>
-          </Show>
-          <div
-            data-slot="user-message-text"
-            dir="auto"
-            data-comments={comments().length > 0 && !inline() ? "true" : undefined}
-            onCopy={copySessionReferences}
-          >
-            <Show when={props.fold} fallback={renderBody()}>
-              <UserMessageFold
-                id={`${props.message.id}-text`}
-                text={props.text}
-                expanded={expanded()}
-                onExpandedChange={setExpanded}
-              >
-                {renderBody()}
-              </UserMessageFold>
-            </Show>
-            <Show when={comments().length > 0 && !inline()}>
-              <UserMessageComments comments={comments()} bounded />
-            </Show>
-            {renderMenu()}
           </div>
+          <Show when={data.userAvatar}>
+            {(avatar) => <img data-slot="user-message-avatar" src={avatar()} alt="" draggable={false} />}
+          </Show>
         </div>
       </Show>
       {/* Like the TUI, a pending steer of only attachments still offers its actions. */}
@@ -1245,8 +1250,13 @@ export function AssistantTextContent(props: {
         data-timeline-part-id={props.id}
       >
         <Show when={!props.footerOnly}>
-          <div data-slot="text-part-body">
-            <PacedMarkdown text={props.text} cacheKey={props.id} streaming={props.message.time.completed === undefined} />
+          <div data-slot="assistant-message-row" data-has-avatar={data.assistantAvatar ? "true" : undefined}>
+            <Show when={data.assistantAvatar}>
+              {(avatar) => <img data-slot="assistant-message-avatar" src={avatar()} alt="" draggable={false} />}
+            </Show>
+            <div data-slot="text-part-body">
+              <PacedMarkdown text={props.text} cacheKey={props.id} streaming={props.message.time.completed === undefined} />
+            </div>
           </div>
         </Show>
         <Show when={sources()} fallback={<Show when={props.showCopy}>{copyFooter()}</Show>}>

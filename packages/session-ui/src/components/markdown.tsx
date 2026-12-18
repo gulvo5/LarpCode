@@ -74,7 +74,7 @@ import { createDiagramPreview } from "./diagram-preview"
 import { setupFragmentLinks } from "./markdown-fragment-links"
 import { markSessionLinks, sessionReferenceClipboardText, setupSessionLinks } from "./markdown-session-links"
 import { markdownClipboardHtml } from "./markdown-clipboard"
-import { createCopyFeedback } from "./copy"
+import { createCopyFeedback, writeClipboard } from "./copy"
 
 type RenderedBlock =
   | (MarkdownCacheEntry & { key: string; mode: Exclude<Block["mode"], "code"> })
@@ -785,6 +785,94 @@ function setupLocalLinks(root: HTMLDivElement, open: () => OpenMarkdownLocalFile
   }
 }
 
+function externalCopyLinkTarget(target: EventTarget | null, root: HTMLDivElement) {
+  if (!(target instanceof Element)) return
+
+  const link = target.closest("a")
+
+  if (!(link instanceof HTMLAnchorElement) || !root.contains(link)) return
+
+  if (link.hasAttribute("data-local-link") || link.hasAttribute("data-session-id")) return
+
+  const raw = link.dataset.appLink ?? link.getAttribute("href") ?? ""
+
+  if (!raw || raw.startsWith("#")) return
+
+  return { link, url: raw }
+}
+
+function setupExternalCopyLinks(
+  root: HTMLDivElement,
+  enabled: () => boolean | undefined,
+  onCopy: () => ((url: string) => void) | undefined,
+) {
+  const timers = new Map<HTMLAnchorElement, ReturnType<typeof setTimeout>>()
+
+  const markCopied = (link: HTMLAnchorElement) => {
+    const existing = timers.get(link)
+
+    if (existing) clearTimeout(existing)
+
+    link.dataset.copied = "true"
+    timers.set(
+      link,
+      setTimeout(() => {
+        delete link.dataset.copied
+        timers.delete(link)
+      }, 1600),
+    )
+  }
+
+  const copyTarget = (target: EventTarget | null, event: Event) => {
+    if (!enabled()) return
+
+    const match = externalCopyLinkTarget(target, root)
+
+    if (!match) return
+
+    event.preventDefault()
+    event.stopPropagation()
+
+    void writeClipboard(match.url).then((copied) => {
+      if (!copied) return
+
+      markCopied(match.link)
+      onCopy()?.(match.url)
+    })
+  }
+
+  const handleClick = (event: MouseEvent) => {
+    if (event.defaultPrevented || event.button !== 0) return
+
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+
+    if (window.getSelection()?.isCollapsed === false) return
+
+    copyTarget(event.target, event)
+  }
+
+  const handleKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "Enter" || event.defaultPrevented) return
+
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+
+    copyTarget(event.target, event)
+  }
+
+  root.addEventListener("click", handleClick)
+  root.addEventListener("keydown", handleKeyDown)
+
+  return () => {
+    root.removeEventListener("click", handleClick)
+    root.removeEventListener("keydown", handleKeyDown)
+    timers.forEach((timer, link) => {
+      clearTimeout(timer)
+      delete link.dataset.copied
+    })
+    timers.clear()
+  }
+}
+
 // Each button owns its feedback, so a block replaced mid-feedback drops its reset timer with its host.
 function setupCodeCopy(root: HTMLDivElement) {
   const handleClick = (event: MouseEvent) => {
@@ -1147,6 +1235,7 @@ export function Markdown(
   let faviconCleanup: (() => void) | undefined
   let sessionLinkCleanup: (() => void) | undefined
   let fragmentLinkCleanup: (() => void) | undefined
+  let externalCopyLinkCleanup: (() => void) | undefined
   let readImage: ReadMarkdownImage | undefined
   let images: ReturnType<typeof createMarkdownImages> | undefined
 
@@ -1295,7 +1384,15 @@ export function Markdown(
     if (!fragmentLinkCleanup) fragmentLinkCleanup = setupFragmentLinks(container)
 
     if (!faviconCleanup) faviconCleanup = setupExternalLinkFavicons(container)
+
+    if (!externalCopyLinkCleanup)
+      externalCopyLinkCleanup = setupExternalCopyLinks(
+        container,
+        () => markdown?.copyExternalLinks,
+        () => markdown?.onCopyLink,
+      )
     container.toggleAttribute("data-local-links", !!markdown?.openLocalFile)
+    container.toggleAttribute("data-copy-external-links", !!markdown?.copyExternalLinks)
     // Cold timelines already wait for Markdown readiness before measuring and revealing their content. Include
     // path classification so the first visible frame uses the final blue-link styling and padding.
     renderedEvent.pendingChecks = pending.length
@@ -1319,6 +1416,8 @@ export function Markdown(
     if (fragmentLinkCleanup) fragmentLinkCleanup()
 
     if (faviconCleanup) faviconCleanup()
+
+    if (externalCopyLinkCleanup) externalCopyLinkCleanup()
     const container = root()
 
     if (container) disposeRenderedMarkdown(container)

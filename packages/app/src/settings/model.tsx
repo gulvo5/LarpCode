@@ -44,6 +44,7 @@ import {
   memoryMatchesProject,
   normalizeMemoryKey,
   normalizeProjectPath,
+  type MemoryCandidate,
   type MemoryCategory,
   type MemoryItem,
   type MemoryScope,
@@ -395,6 +396,74 @@ const asciiLayoutSchema = Persistence.struct({
   layer: Persistence.optional(Schema.Literals(["inline", "floating"])),
 })
 
+export function sanitizeSendButtonImage(value: string | undefined): string | undefined {
+  if (!value) return undefined
+
+  const trimmed = value.trim()
+
+  if (!trimmed) return undefined
+
+  if (trimmed.startsWith("https://") || trimmed.startsWith("http://") || trimmed.startsWith("blob:")) return trimmed
+
+  if (/^data:image\/(?:png|jpeg|jpg|webp|gif|avif|bmp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) return trimmed
+
+  return undefined
+}
+
+function sanitizeThemeHex(value: string | undefined): string | undefined {
+  if (!value) return undefined
+
+  const trimmed = value.trim().toLowerCase()
+
+  if (/^#[0-9a-f]{6}$/.test(trimmed)) return trimmed
+
+  if (/^#[0-9a-f]{3}$/.test(trimmed)) {
+    return `#${trimmed[1]}${trimmed[1]}${trimmed[2]}${trimmed[2]}${trimmed[3]}${trimmed[3]}`
+  }
+
+  return undefined
+}
+
+const liquidGlassPresetSchema = Schema.Literals(["off", "frosted", "clear", "crystal", "chromatic"])
+export type LiquidGlassPreset = typeof liquidGlassPresetSchema.Type
+
+const liquidGlassSchema = Persistence.struct({
+  preset: liquidGlassPresetSchema,
+  blur: Schema.Number,
+  vibrancy: Schema.Number,
+  highlight: Schema.Number,
+  dispersion: Schema.Number,
+  tintOpacity: Schema.Number,
+})
+
+export type LiquidGlassSetting = typeof liquidGlassSchema.Type
+
+export const DEFAULT_LIQUID_GLASS: LiquidGlassSetting = {
+  preset: "off",
+  blur: 24,
+  vibrancy: 1.5,
+  highlight: 0.55,
+  dispersion: 0.25,
+  tintOpacity: 0.52,
+}
+
+const chatBubbleStyleSchema = Schema.Literals(["default", "bubbles", "cards", "minimal"])
+export type ChatBubbleStyle = typeof chatBubbleStyleSchema.Type
+
+const chatStyleSchema = Persistence.struct({
+  bubbleStyle: chatBubbleStyleSchema,
+  userAvatar: Persistence.optional(Schema.String),
+  assistantAvatar: Persistence.optional(Schema.String),
+  userBubbleColor: Persistence.optional(Schema.String),
+  assistantBubbleColor: Persistence.optional(Schema.String),
+})
+
+export type ChatStyleSetting = typeof chatStyleSchema.Type
+
+export const DEFAULT_CHAT_STYLE: ChatStyleSetting = {
+  bubbleStyle: "default",
+}
+
 const appearanceSchema = Persistence.struct({
   fontSize: Schema.Number,
   mono: Schema.String,
@@ -418,6 +487,9 @@ const appearanceSchema = Persistence.struct({
   autoThemeDarkHour: Persistence.optional(Schema.Number),
   statusAccent: Persistence.optional(Schema.Boolean),
   sessionHud: Persistence.optional(Schema.Boolean),
+  sendButtonImage: Persistence.optional(Schema.String),
+  liquidGlass: Persistence.optional(liquidGlassSchema),
+  chatStyle: Persistence.optional(chatStyleSchema),
 })
 
 export const permissionModes = ["supervised", "edits", "auto", "full"] as const
@@ -793,6 +865,19 @@ export const {
       { readonly at: number; readonly content: string; readonly count: number } | undefined
     >(undefined)
 
+    const [disabledCaptureHint, setDisabledCaptureHint] = createSignal<
+      | {
+          readonly at: number
+          readonly preview: string
+          readonly count: number
+          readonly candidates: readonly MemoryCandidate[]
+          readonly projectDirectory?: string
+          readonly modelName?: string
+          readonly sessionId?: string
+        }
+      | undefined
+    >(undefined)
+
     const currentMemoryState = () => ({
       enabled: memoryEnabled(),
       autoCapture: memoryAutoCapture(),
@@ -894,17 +979,14 @@ export const {
       return { item: next, created: true }
     }
 
-    const captureMemoryFromPrompt = (options: {
-      text: string
-      projectDirectory?: string
-      modelName?: string
-      sessionId?: string
-    }): MemoryItem[] => {
-      if (!memoryEnabled() || !memoryAutoCapture()) return []
-
-      const candidates = extractMemoryCandidates(options.text)
-      if (candidates.length === 0) return []
-
+    const saveCandidates = (
+      candidates: readonly MemoryCandidate[],
+      options: {
+        projectDirectory?: string
+        modelName?: string
+        sessionId?: string
+      },
+    ): MemoryItem[] => {
       const dirName = options.projectDirectory
         ? options.projectDirectory.split(/[\\/]/).filter(Boolean).at(-1)
         : undefined
@@ -921,6 +1003,7 @@ export const {
           sourceModel: options.modelName,
           sourceSessionId: options.sessionId,
         })
+
         if (saved?.created) added.push(saved.item)
       }
 
@@ -929,6 +1012,35 @@ export const {
       }
 
       return added
+    }
+
+    const captureMemoryFromPrompt = (options: {
+      text: string
+      projectDirectory?: string
+      modelName?: string
+      sessionId?: string
+    }): MemoryItem[] => {
+      const candidates = extractMemoryCandidates(options.text)
+
+      if (candidates.length === 0) return []
+
+      if (!memoryEnabled()) {
+        setDisabledCaptureHint({
+          at: Date.now(),
+          preview: candidates[0].content,
+          count: candidates.length,
+          candidates,
+          projectDirectory: options.projectDirectory,
+          modelName: options.modelName,
+          sessionId: options.sessionId,
+        })
+
+        return []
+      }
+
+      if (!memoryAutoCapture()) return []
+
+      return saveCandidates(candidates, options)
     }
 
     const recordHits = (ids: readonly string[]) => {
@@ -1251,6 +1363,83 @@ export const {
         sessionHud: withFallback(() => store.appearance?.sessionHud, true),
         setSessionHud(value: boolean) {
           setStore("appearance", "sessionHud", value)
+        },
+        sendButtonImage: () => sanitizeSendButtonImage(store.appearance?.sendButtonImage),
+        setSendButtonImage(value: string | undefined) {
+          setStore("appearance", "sendButtonImage", sanitizeSendButtonImage(value))
+        },
+        resetSendButtonImage() {
+          setStore("appearance", "sendButtonImage", undefined)
+        },
+        liquidGlass: (): LiquidGlassSetting => {
+          const current = store.appearance?.liquidGlass
+
+          return {
+            preset: current?.preset ?? DEFAULT_LIQUID_GLASS.preset,
+            blur: clampRange(current?.blur, 0, 48, DEFAULT_LIQUID_GLASS.blur),
+            vibrancy: clampRange(current?.vibrancy, 1, 2.4, DEFAULT_LIQUID_GLASS.vibrancy),
+            highlight: clampRange(current?.highlight, 0, 1, DEFAULT_LIQUID_GLASS.highlight),
+            dispersion: clampRange(current?.dispersion, 0, 1, DEFAULT_LIQUID_GLASS.dispersion),
+            tintOpacity: clampRange(current?.tintOpacity, 0.12, 0.92, DEFAULT_LIQUID_GLASS.tintOpacity),
+          }
+        },
+        setLiquidGlass(patch: Partial<LiquidGlassSetting>) {
+          const prev = store.appearance?.liquidGlass
+          const next: LiquidGlassSetting = {
+            preset: patch.preset ?? prev?.preset ?? DEFAULT_LIQUID_GLASS.preset,
+            blur: clampRange(patch.blur ?? prev?.blur, 0, 48, DEFAULT_LIQUID_GLASS.blur),
+            vibrancy: clampRange(patch.vibrancy ?? prev?.vibrancy, 1, 2.4, DEFAULT_LIQUID_GLASS.vibrancy),
+            highlight: clampRange(patch.highlight ?? prev?.highlight, 0, 1, DEFAULT_LIQUID_GLASS.highlight),
+            dispersion: clampRange(patch.dispersion ?? prev?.dispersion, 0, 1, DEFAULT_LIQUID_GLASS.dispersion),
+            tintOpacity: clampRange(patch.tintOpacity ?? prev?.tintOpacity, 0.12, 0.92, DEFAULT_LIQUID_GLASS.tintOpacity),
+          }
+
+          setStore("appearance", "liquidGlass", next)
+        },
+        resetLiquidGlass() {
+          setStore("appearance", "liquidGlass", undefined)
+        },
+        chatStyle: (): ChatStyleSetting => {
+          const current = store.appearance?.chatStyle
+
+          return {
+            bubbleStyle: current?.bubbleStyle ?? DEFAULT_CHAT_STYLE.bubbleStyle,
+            userAvatar: sanitizeSendButtonImage(current?.userAvatar),
+            assistantAvatar: sanitizeSendButtonImage(current?.assistantAvatar),
+            userBubbleColor: sanitizeThemeHex(current?.userBubbleColor),
+            assistantBubbleColor: sanitizeThemeHex(current?.assistantBubbleColor),
+          }
+        },
+        setChatStyle(patch: Partial<ChatStyleSetting>) {
+          const prev = store.appearance?.chatStyle
+          const bubbleStyle = patch.bubbleStyle ?? prev?.bubbleStyle ?? DEFAULT_CHAT_STYLE.bubbleStyle
+          const userAvatar =
+            "userAvatar" in patch ? sanitizeSendButtonImage(patch.userAvatar) : sanitizeSendButtonImage(prev?.userAvatar)
+          const assistantAvatar =
+            "assistantAvatar" in patch
+              ? sanitizeSendButtonImage(patch.assistantAvatar)
+              : sanitizeSendButtonImage(prev?.assistantAvatar)
+          const userBubbleColor =
+            "userBubbleColor" in patch ? sanitizeThemeHex(patch.userBubbleColor) : sanitizeThemeHex(prev?.userBubbleColor)
+          const assistantBubbleColor =
+            "assistantBubbleColor" in patch
+              ? sanitizeThemeHex(patch.assistantBubbleColor)
+              : sanitizeThemeHex(prev?.assistantBubbleColor)
+
+          const merged: ChatStyleSetting = { bubbleStyle }
+
+          if (userAvatar !== undefined) merged.userAvatar = userAvatar
+
+          if (assistantAvatar !== undefined) merged.assistantAvatar = assistantAvatar
+
+          if (userBubbleColor !== undefined) merged.userBubbleColor = userBubbleColor
+
+          if (assistantBubbleColor !== undefined) merged.assistantBubbleColor = assistantBubbleColor
+
+          setStore("appearance", "chatStyle", merged)
+        },
+        resetChatStyle() {
+          setStore("appearance", "chatStyle", undefined)
         },
       },
       keybinds: {
@@ -1703,6 +1892,20 @@ export const {
           })
         },
         lastAutoCapture: lastCapture,
+        lastDisabledCaptureHint: disabledCaptureHint,
+        enableFromHint() {
+          const hint = disabledCaptureHint()
+          writeMemoryPatch({ enabled: true, autoCapture: true, prompted: true })
+          setDisabledCaptureHint(undefined)
+
+          if (!hint) return []
+
+          return saveCandidates(hint.candidates, {
+            projectDirectory: hint.projectDirectory,
+            modelName: hint.modelName,
+            sessionId: hint.sessionId,
+          })
+        },
         captureFromPrompt: captureMemoryFromPrompt,
         recordHits,
       },

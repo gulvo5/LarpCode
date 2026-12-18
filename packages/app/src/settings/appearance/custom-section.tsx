@@ -9,6 +9,7 @@ import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
 import { usePlatform } from "@/runtime/platform/platform"
 import { CUSTOM_THEME_PRESETS, parseHexColor } from "@/settings/custom-appearance"
+import { getLiquidGlassPresetValues, isLiquidGlassEnabled, LIQUID_GLASS_PRESETS } from "@/settings/liquid-glass"
 import { parseThemeBundle, serializeThemeBundle } from "@/settings/custom-theme-bundle"
 import { buildTuiCustomThemeJson } from "@/settings/custom-theme-tui"
 import {
@@ -17,7 +18,9 @@ import {
   useSettings,
   type AppearanceBackgroundKind,
   type AutoThemeMode,
+  type ChatBubbleStyle,
   type CustomThemeSetting,
+  type LiquidGlassPreset,
 } from "@/settings/model"
 import { SettingsList } from "@/settings/list"
 import { SettingsRow } from "@/settings/row"
@@ -178,6 +181,101 @@ function readColorValue(theme: CustomThemeSetting, key: ColorFieldKey): string |
   return theme.border
 }
 
+const SEND_BUTTON_IMAGE_MAX_EDGE = 192
+const SEND_BUTTON_GIF_MAX_BYTES = 768 * 1024
+const CHAT_BUBBLE_STYLES: readonly ChatBubbleStyle[] = ["default", "bubbles", "cards", "minimal"]
+
+function getLiquidGlassPresetLabelKey(preset: LiquidGlassPreset) {
+  if (preset === "frosted") return "settings.appearance.liquidGlass.preset.frosted" as const
+
+  if (preset === "clear") return "settings.appearance.liquidGlass.preset.clear" as const
+
+  if (preset === "crystal") return "settings.appearance.liquidGlass.preset.crystal" as const
+
+  if (preset === "chromatic") return "settings.appearance.liquidGlass.preset.chromatic" as const
+
+  return "settings.appearance.liquidGlass.preset.off" as const
+}
+
+function getChatStyleLabelKey(style: ChatBubbleStyle) {
+  if (style === "bubbles") return "settings.appearance.chatStyle.style.bubbles" as const
+
+  if (style === "cards") return "settings.appearance.chatStyle.style.cards" as const
+
+  if (style === "minimal") return "settings.appearance.chatStyle.style.minimal" as const
+
+  return "settings.appearance.chatStyle.style.default" as const
+}
+
+function readSendButtonFileAsDataUrl(file: File): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const reader = new FileReader()
+
+    reader.onload = () => {
+      resolve(typeof reader.result === "string" ? reader.result : undefined)
+    }
+
+    reader.onerror = () => {
+      resolve(undefined)
+    }
+
+    reader.readAsDataURL(file)
+  })
+}
+
+function resizeSendButtonImageFile(file: File): Promise<string | undefined> {
+  if (file.size <= 0) return Promise.resolve(undefined)
+
+  if (file.type && !file.type.startsWith("image/")) return Promise.resolve(undefined)
+
+  if (file.type === "image/gif" && file.size <= SEND_BUTTON_GIF_MAX_BYTES) {
+    return readSendButtonFileAsDataUrl(file)
+  }
+
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file)
+    const image = new Image()
+
+    image.onload = () => {
+      URL.revokeObjectURL(objectUrl)
+
+      const width = image.naturalWidth
+      const height = image.naturalHeight
+
+      if (!width || !height) {
+        resolve(undefined)
+        return
+      }
+
+      const scale = Math.min(1, SEND_BUTTON_IMAGE_MAX_EDGE / Math.max(width, height))
+      const targetWidth = Math.max(1, Math.round(width * scale))
+      const targetHeight = Math.max(1, Math.round(height * scale))
+      const canvas = document.createElement("canvas")
+
+      canvas.width = targetWidth
+      canvas.height = targetHeight
+
+      const ctx = canvas.getContext("2d")
+
+      if (!ctx) {
+        resolve(undefined)
+        return
+      }
+
+      ctx.clearRect(0, 0, targetWidth, targetHeight)
+      ctx.drawImage(image, 0, 0, targetWidth, targetHeight)
+      resolve(canvas.toDataURL("image/png"))
+    }
+
+    image.onerror = () => {
+      URL.revokeObjectURL(objectUrl)
+      resolve(undefined)
+    }
+
+    image.src = objectUrl
+  })
+}
+
 export function CustomAppearanceSection() {
   const language = useLanguage()
   const settings = useSettings()
@@ -186,10 +284,14 @@ export function CustomAppearanceSection() {
 
   let fileInputRef: HTMLInputElement | undefined
   let bundleFileInputRef: HTMLInputElement | undefined
+  let sendButtonFileInputRef: HTMLInputElement | undefined
   const [previewKind, setPreviewKind] = createSignal<AppearanceBackgroundKind | undefined>(undefined)
   const [importOpen, setImportOpen] = createSignal(false)
   const [importDraft, setImportDraft] = createSignal("")
 
+  const sendButtonImage = createMemo(() => settings.appearance.sendButtonImage())
+  const liquidGlass = createMemo(() => settings.appearance.liquidGlass())
+  const chatStyle = createMemo(() => settings.appearance.chatStyle())
   const background = createMemo(() => settings.appearance.background())
   const customTheme = createMemo(() => settings.appearance.customTheme())
   const isDark = createMemo(() => {
@@ -409,8 +511,146 @@ export function CustomAppearanceSection() {
     return k === "solid" || k === "image" || isProceduralBackground(k)
   }
 
+  const uploadCustomImage = async (
+    file: File,
+    apply: (dataUrl: string) => void,
+    readCurrent: () => string | undefined,
+    successKey: "settings.appearance.sendButton.updated" | "settings.appearance.chatStyle.avatarUpdated",
+  ) => {
+    const dataUrl = await resizeSendButtonImageFile(file)
+
+    if (!dataUrl) {
+      showToast({ variant: "error", title: language.t("settings.appearance.sendButton.invalid") })
+      return
+    }
+
+    apply(dataUrl)
+
+    if (!readCurrent()) {
+      showToast({ variant: "error", title: language.t("settings.appearance.sendButton.invalid") })
+      return
+    }
+
+    showToast({ variant: "success", title: language.t(successKey) })
+  }
+
+  const handleSendButtonUpload = (file: File) =>
+    uploadCustomImage(
+      file,
+      (next) => settings.appearance.setSendButtonImage(next),
+      () => settings.appearance.sendButtonImage(),
+      "settings.appearance.sendButton.updated",
+    )
+
+  const liquidGlassActive = createMemo(() => isLiquidGlassEnabled(liquidGlass()))
+
+  const hasCustomChatStyle = createMemo(() => {
+    const current = chatStyle()
+
+    return Boolean(
+      current.bubbleStyle !== "default" ||
+        current.userAvatar ||
+        current.assistantAvatar ||
+        current.userBubbleColor ||
+        current.assistantBubbleColor,
+    )
+  })
+
+  const avatarRows = createMemo(() => [
+    {
+      target: "settings-chat-user-avatar",
+      title: language.t("settings.appearance.chatStyle.userAvatar.title"),
+      description: language.t("settings.appearance.chatStyle.userAvatar.description"),
+      value: () => chatStyle().userAvatar,
+      set: (value: string | undefined) => settings.appearance.setChatStyle({ userAvatar: value }),
+    },
+    {
+      target: "settings-chat-assistant-avatar",
+      title: language.t("settings.appearance.chatStyle.assistantAvatar.title"),
+      description: language.t("settings.appearance.chatStyle.assistantAvatar.description"),
+      value: () => chatStyle().assistantAvatar,
+      set: (value: string | undefined) => settings.appearance.setChatStyle({ assistantAvatar: value }),
+    },
+  ])
+
   return (
     <>
+      <div class="settings-section settings-appearance-extra-section">
+        <h3 class="settings-section-title">{language.t("settings.appearance.sendButton.section")}</h3>
+        <SettingsList>
+          <SettingsRow
+            title={language.t("settings.appearance.sendButton.title")}
+            description={language.t("settings.appearance.sendButton.description")}
+          >
+            <div class="settings-send-button-control" data-action="settings-send-button">
+              <button
+                type="button"
+                class="settings-send-button-preview"
+                classList={{ "is-custom": Boolean(sendButtonImage()) }}
+                title={language.t("settings.appearance.sendButton.previewLabel")}
+                aria-label={language.t("settings.appearance.sendButton.previewLabel")}
+                onClick={() => sendButtonFileInputRef?.click()}
+              >
+                <Show
+                  when={sendButtonImage()}
+                  fallback={
+                    <svg
+                      viewBox="0 0 20 20"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.6"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      class="size-4"
+                      aria-hidden="true"
+                    >
+                      <path d="M10 15V5" />
+                      <path d="M5.5 9.5L10 5L14.5 9.5" />
+                    </svg>
+                  }
+                >
+                  {(imageUrl) => <img class="settings-send-button-preview-img" src={imageUrl()} alt="" draggable={false} />}
+                </Show>
+              </button>
+
+              <input
+                ref={sendButtonFileInputRef}
+                type="file"
+                accept="image/*"
+                class="hidden"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0]
+                  event.currentTarget.value = ""
+
+                  if (!file) return
+
+                  void handleSendButtonUpload(file)
+                }}
+              />
+
+              <Button size="small" variant="neutral" onClick={() => sendButtonFileInputRef?.click()}>
+                {sendButtonImage()
+                  ? language.t("settings.appearance.sendButton.replace")
+                  : language.t("settings.appearance.sendButton.upload")}
+              </Button>
+
+              <Show when={Boolean(sendButtonImage())}>
+                <Button
+                  size="small"
+                  variant="ghost-muted"
+                  onClick={() => {
+                    settings.appearance.resetSendButtonImage()
+                    showToast({ variant: "info", title: language.t("settings.appearance.sendButton.cleared") })
+                  }}
+                >
+                  {language.t("settings.appearance.sendButton.reset")}
+                </Button>
+              </Show>
+            </div>
+          </SettingsRow>
+        </SettingsList>
+      </div>
+
       <div class="settings-section settings-appearance-extra-section">
         <h3 class="settings-section-title">{language.t("settings.appearance.background.section")}</h3>
         <SettingsList>
@@ -611,6 +851,264 @@ export function CustomAppearanceSection() {
             >
               <Button size="small" variant="neutral" onClick={() => settings.appearance.resetBackground()}>
                 {language.t("settings.appearance.background.reset.action")}
+              </Button>
+            </SettingsRow>
+          </Show>
+        </SettingsList>
+      </div>
+
+      <div class="settings-section settings-appearance-extra-section">
+        <h3 class="settings-section-title">{language.t("settings.appearance.liquidGlass.section")}</h3>
+        <SettingsList>
+          <SettingsRow
+            title={language.t("settings.appearance.liquidGlass.preset.title")}
+            description={language.t("settings.appearance.liquidGlass.preset.description")}
+            align="start"
+          >
+            <div class="settings-preset-grid" data-action="settings-liquid-glass">
+              <For each={LIQUID_GLASS_PRESETS}>
+                {(preset) => (
+                  <button
+                    type="button"
+                    class="settings-preset-chip"
+                    data-active={liquidGlass().preset === preset.id ? "" : undefined}
+                    onClick={() => settings.appearance.setLiquidGlass(getLiquidGlassPresetValues(preset.id))}
+                  >
+                    <span>{language.t(getLiquidGlassPresetLabelKey(preset.id))}</span>
+                  </button>
+                )}
+              </For>
+            </div>
+          </SettingsRow>
+
+          <Show when={liquidGlassActive()}>
+            <SettingsRow
+              title={language.t("settings.appearance.liquidGlass.blur.title")}
+              description={language.t("settings.appearance.liquidGlass.blur.description")}
+            >
+              <div class="settings-slider-control" data-action="settings-liquid-glass-blur">
+                <input
+                  type="range"
+                  class="settings-range-input"
+                  min="0"
+                  max="48"
+                  step="1"
+                  value={liquidGlass().blur}
+                  onInput={(event) => settings.appearance.setLiquidGlass({ blur: Number(event.currentTarget.value) })}
+                />
+                <span class="settings-slider-value">{Math.round(liquidGlass().blur)}px</span>
+              </div>
+            </SettingsRow>
+
+            <SettingsRow
+              title={language.t("settings.appearance.liquidGlass.vibrancy.title")}
+              description={language.t("settings.appearance.liquidGlass.vibrancy.description")}
+            >
+              <div class="settings-slider-control" data-action="settings-liquid-glass-vibrancy">
+                <input
+                  type="range"
+                  class="settings-range-input"
+                  min="1"
+                  max="2.4"
+                  step="0.05"
+                  value={liquidGlass().vibrancy}
+                  onInput={(event) => settings.appearance.setLiquidGlass({ vibrancy: Number(event.currentTarget.value) })}
+                />
+                <span class="settings-slider-value">{Math.round(liquidGlass().vibrancy * 100)}%</span>
+              </div>
+            </SettingsRow>
+
+            <SettingsRow
+              title={language.t("settings.appearance.liquidGlass.highlight.title")}
+              description={language.t("settings.appearance.liquidGlass.highlight.description")}
+            >
+              <div class="settings-slider-control" data-action="settings-liquid-glass-highlight">
+                <input
+                  type="range"
+                  class="settings-range-input"
+                  min="0"
+                  max="1"
+                  step="0.02"
+                  value={liquidGlass().highlight}
+                  onInput={(event) =>
+                    settings.appearance.setLiquidGlass({ highlight: Number(event.currentTarget.value) })
+                  }
+                />
+                <span class="settings-slider-value">{Math.round(liquidGlass().highlight * 100)}%</span>
+              </div>
+            </SettingsRow>
+
+            <SettingsRow
+              title={language.t("settings.appearance.liquidGlass.dispersion.title")}
+              description={language.t("settings.appearance.liquidGlass.dispersion.description")}
+            >
+              <div class="settings-slider-control" data-action="settings-liquid-glass-dispersion">
+                <input
+                  type="range"
+                  class="settings-range-input"
+                  min="0"
+                  max="1"
+                  step="0.02"
+                  value={liquidGlass().dispersion}
+                  onInput={(event) =>
+                    settings.appearance.setLiquidGlass({ dispersion: Number(event.currentTarget.value) })
+                  }
+                />
+                <span class="settings-slider-value">{Math.round(liquidGlass().dispersion * 100)}%</span>
+              </div>
+            </SettingsRow>
+
+            <SettingsRow
+              title={language.t("settings.appearance.liquidGlass.tintOpacity.title")}
+              description={language.t("settings.appearance.liquidGlass.tintOpacity.description")}
+            >
+              <div class="settings-slider-control" data-action="settings-liquid-glass-opacity">
+                <input
+                  type="range"
+                  class="settings-range-input"
+                  min="0.12"
+                  max="0.92"
+                  step="0.02"
+                  value={liquidGlass().tintOpacity}
+                  onInput={(event) =>
+                    settings.appearance.setLiquidGlass({ tintOpacity: Number(event.currentTarget.value) })
+                  }
+                />
+                <span class="settings-slider-value">{Math.round(liquidGlass().tintOpacity * 100)}%</span>
+              </div>
+            </SettingsRow>
+
+            <SettingsRow
+              title={language.t("settings.appearance.liquidGlass.reset.title")}
+              description={language.t("settings.appearance.liquidGlass.reset.description")}
+            >
+              <Button size="small" variant="neutral" onClick={() => settings.appearance.resetLiquidGlass()}>
+                {language.t("settings.appearance.liquidGlass.reset.action")}
+              </Button>
+            </SettingsRow>
+          </Show>
+        </SettingsList>
+      </div>
+
+      <div class="settings-section settings-appearance-extra-section">
+        <h3 class="settings-section-title">{language.t("settings.appearance.chatStyle.section")}</h3>
+        <SettingsList>
+          <SettingsRow
+            title={language.t("settings.appearance.chatStyle.style.title")}
+            description={language.t("settings.appearance.chatStyle.style.description")}
+            align="start"
+          >
+            <div class="settings-preset-grid" data-action="settings-chat-style">
+              <For each={CHAT_BUBBLE_STYLES}>
+                {(style) => (
+                  <button
+                    type="button"
+                    class="settings-preset-chip"
+                    data-active={chatStyle().bubbleStyle === style ? "" : undefined}
+                    onClick={() => settings.appearance.setChatStyle({ bubbleStyle: style })}
+                  >
+                    <span>{language.t(getChatStyleLabelKey(style))}</span>
+                  </button>
+                )}
+              </For>
+            </div>
+          </SettingsRow>
+
+          <For each={avatarRows()}>
+            {(row) => {
+              let avatarInputRef: HTMLInputElement | undefined
+
+              return (
+                <SettingsRow title={row.title} description={row.description}>
+                  <div class="settings-send-button-control" data-action={row.target}>
+                    <button
+                      type="button"
+                      class="settings-avatar-preview"
+                      aria-label={row.title}
+                      onClick={() => avatarInputRef?.click()}
+                    >
+                      <Show
+                        when={row.value()}
+                        fallback={<span class="settings-avatar-fallback">+</span>}
+                      >
+                        {(avatarUrl) => (
+                          <img class="settings-send-button-preview-img" src={avatarUrl()} alt="" draggable={false} />
+                        )}
+                      </Show>
+                    </button>
+
+                    <input
+                      ref={avatarInputRef}
+                      type="file"
+                      accept="image/*"
+                      class="hidden"
+                      onChange={(event) => {
+                        const file = event.currentTarget.files?.[0]
+                        event.currentTarget.value = ""
+
+                        if (!file) return
+
+                        void uploadCustomImage(file, row.set, row.value, "settings.appearance.chatStyle.avatarUpdated")
+                      }}
+                    />
+
+                    <Button size="small" variant="neutral" onClick={() => avatarInputRef?.click()}>
+                      {row.value()
+                        ? language.t("settings.appearance.sendButton.replace")
+                        : language.t("settings.appearance.sendButton.upload")}
+                    </Button>
+
+                    <Show when={Boolean(row.value())}>
+                      <Button
+                        size="small"
+                        variant="ghost-muted"
+                        onClick={() => {
+                          row.set(undefined)
+                          showToast({ variant: "info", title: language.t("settings.appearance.chatStyle.avatarCleared") })
+                        }}
+                      >
+                        {language.t("settings.appearance.sendButton.reset")}
+                      </Button>
+                    </Show>
+                  </div>
+                </SettingsRow>
+              )
+            }}
+          </For>
+
+          <SettingsRow
+            title={language.t("settings.appearance.chatStyle.userColor.title")}
+            description={language.t("settings.appearance.chatStyle.userColor.description")}
+          >
+            <ColorField
+              action="settings-chat-user-color"
+              value={chatStyle().userBubbleColor}
+              fallback={isDark() ? "#1b2434" : "#e8f0fe"}
+              clearLabel={language.t("settings.appearance.customTheme.clear")}
+              onChange={(value) => settings.appearance.setChatStyle({ userBubbleColor: value })}
+            />
+          </SettingsRow>
+
+          <SettingsRow
+            title={language.t("settings.appearance.chatStyle.assistantColor.title")}
+            description={language.t("settings.appearance.chatStyle.assistantColor.description")}
+          >
+            <ColorField
+              action="settings-chat-assistant-color"
+              value={chatStyle().assistantBubbleColor}
+              fallback={isDark() ? "#141821" : "#f4f5f7"}
+              clearLabel={language.t("settings.appearance.customTheme.clear")}
+              onChange={(value) => settings.appearance.setChatStyle({ assistantBubbleColor: value })}
+            />
+          </SettingsRow>
+
+          <Show when={hasCustomChatStyle()}>
+            <SettingsRow
+              title={language.t("settings.appearance.chatStyle.reset.title")}
+              description={language.t("settings.appearance.chatStyle.reset.description")}
+            >
+              <Button size="small" variant="neutral" onClick={() => settings.appearance.resetChatStyle()}>
+                {language.t("settings.appearance.chatStyle.reset.action")}
               </Button>
             </SettingsRow>
           </Show>

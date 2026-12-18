@@ -74,6 +74,9 @@ export const {
     sessionID?: string
     /** Whether message meta names the agent; the app follows its Show agent setting. Defaults to true. */
     agents?: boolean
+    bubbleStyle?: "default" | "bubbles" | "cards" | "minimal"
+    userAvatar?: string
+    assistantAvatar?: string
     shellRunning?: (id: string) => boolean
     shellOutput?: (input: ShellOutputInput) => Promise<ShellOutputOutput>
     turnDiff?: TurnDiffSource
@@ -95,6 +98,15 @@ export const {
       },
       get agents() {
         return props.agents ?? true
+      },
+      get bubbleStyle() {
+        return props.bubbleStyle ?? "default"
+      },
+      get userAvatar() {
+        return props.userAvatar
+      },
+      get assistantAvatar() {
+        return props.assistantAvatar
       },
       navigateToSession: props.onNavigateToSession,
       sessionHref: props.onSessionHref,

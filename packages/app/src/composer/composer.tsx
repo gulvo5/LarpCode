@@ -64,6 +64,30 @@ export function Composer(props: {
     ),
   )
 
+  createEffect(
+    on(
+      () => settings.memory.lastDisabledCaptureHint(),
+      (hint) => {
+        if (!hint) return
+        showToast({
+          variant: "default",
+          icon: "brain",
+          title: language.t("memory.toast.disabledHint", { count: hint.count }),
+          description: hint.preview,
+          actions: [
+            {
+              label: language.t("memory.toast.enableAction"),
+              onClick: () => {
+                settings.memory.enableFromHint()
+              },
+            },
+          ],
+        })
+      },
+      { defer: true },
+    ),
+  )
+
   const profileLabel = (profile: WorkflowProfile) =>
     profile.builtin ? language.t(profile.name) : profile.name
 
