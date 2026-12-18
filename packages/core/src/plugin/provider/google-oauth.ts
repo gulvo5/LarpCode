@@ -1,6 +1,9 @@
 import { Clock, Deferred, Effect, Exit, Option, Schema } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import fsSync from "node:fs"
 import type { Server, ServerResponse } from "node:http"
+import os from "node:os"
+import path from "node:path"
 import type { IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
 import { Form } from "@opencode/schema/form"
 import { Credential } from "../../credential.js"
@@ -16,6 +19,39 @@ const REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 const CALLBACK_HOST = "127.0.0.1"
 const CALLBACK_PATH = "/oauth2callback"
 const REFRESH_RETENTION_MS = 60_000
+
+declare const OPENCODE_GOOGLE_OAUTH_CLIENT_ID: string | undefined
+declare const OPENCODE_GOOGLE_OAUTH_CLIENT_SECRET: string | undefined
+declare const OPENCODE_GOOGLE_VERTEX_OAUTH_CLIENT_ID: string | undefined
+declare const OPENCODE_GOOGLE_VERTEX_OAUTH_CLIENT_SECRET: string | undefined
+
+export type GoogleOAuthClientCredentials = {
+  readonly clientID: string
+  readonly clientSecret: string
+  readonly project?: string
+}
+
+export function embeddedGoogleOAuthClient(kind: "google" | "google-vertex"): Partial<GoogleOAuthClientCredentials> {
+  if (kind === "google-vertex") {
+    const vertexID =
+      typeof OPENCODE_GOOGLE_VERTEX_OAUTH_CLIENT_ID !== "undefined"
+        ? OPENCODE_GOOGLE_VERTEX_OAUTH_CLIENT_ID?.trim()
+        : undefined
+    const vertexSecret =
+      typeof OPENCODE_GOOGLE_VERTEX_OAUTH_CLIENT_SECRET !== "undefined"
+        ? OPENCODE_GOOGLE_VERTEX_OAUTH_CLIENT_SECRET?.trim()
+        : undefined
+    if (vertexID && vertexSecret) return { clientID: vertexID, clientSecret: vertexSecret }
+  }
+  const clientID =
+    typeof OPENCODE_GOOGLE_OAUTH_CLIENT_ID !== "undefined" ? OPENCODE_GOOGLE_OAUTH_CLIENT_ID?.trim() : undefined
+  const clientSecret =
+    typeof OPENCODE_GOOGLE_OAUTH_CLIENT_SECRET !== "undefined" ? OPENCODE_GOOGLE_OAUTH_CLIENT_SECRET?.trim() : undefined
+  return {
+    ...(clientID ? { clientID } : {}),
+    ...(clientSecret ? { clientSecret } : {}),
+  }
+}
 
 export const Metadata = Schema.Struct({
   clientID: Schema.optional(Schema.String),
@@ -79,6 +115,80 @@ export function resolveEnvValue(names: readonly string[]) {
   return undefined
 }
 
+function readLocalGoogleOAuthFile(): Partial<GoogleOAuthClientCredentials> | undefined {
+  const explicit = process.env.GOOGLE_OAUTH_CREDENTIALS_FILE?.trim()
+  if (explicit === "") return undefined
+  const candidates = explicit
+    ? [explicit]
+    : [
+        path.join(os.homedir(), ".larpcode", "google-oauth.json"),
+        path.join(os.homedir(), ".config", "larpcode", "google-oauth.json"),
+        path.join(os.homedir(), ".config", "opencode", "google-oauth.json"),
+      ]
+
+  for (const filePath of candidates) {
+    if (!fsSync.existsSync(filePath)) continue
+    try {
+      if (!fsSync.statSync(filePath).isFile()) continue
+      const parsed = Option.getOrUndefined(decodeClientSecretJson(fsSync.readFileSync(filePath, "utf8")))
+      const entry = parsed?.installed ?? parsed?.web ?? parsed
+      const clientID = entry?.client_id?.trim()
+      const clientSecret = entry?.client_secret?.trim()
+      if (!clientID || !clientSecret) continue
+      return {
+        clientID,
+        clientSecret,
+        ...(entry?.project_id?.trim() ? { project: entry.project_id.trim() } : {}),
+      }
+    } catch {
+      continue
+    }
+  }
+  return undefined
+}
+
+function resolveDefaultClient(options: {
+  readonly kind?: "google" | "google-vertex"
+  readonly clientIdEnvNames: readonly string[]
+  readonly clientSecretEnvNames: readonly string[]
+  readonly savedClient?: () => GoogleOAuthClientCredentials | undefined
+}): Partial<GoogleOAuthClientCredentials> {
+  const embedded = embeddedGoogleOAuthClient(options.kind ?? "google")
+  const envClientID = resolveEnvValue(options.clientIdEnvNames)
+  const envClientSecret = resolveEnvValue(options.clientSecretEnvNames)
+  if (envClientID || envClientSecret) {
+    return {
+      clientID: envClientID ?? embedded.clientID ?? options.savedClient?.()?.clientID,
+      clientSecret: envClientSecret ?? embedded.clientSecret ?? options.savedClient?.()?.clientSecret,
+    }
+  }
+  if (embedded.clientID && embedded.clientSecret) return embedded
+  const localFile = readLocalGoogleOAuthFile()
+  if (localFile?.clientID && localFile.clientSecret) return localFile
+  const saved = options.savedClient?.()
+  if (saved?.clientID && saved.clientSecret) return saved
+  return {
+    ...(embedded.clientID || localFile?.clientID ? { clientID: embedded.clientID ?? localFile?.clientID } : {}),
+    ...(embedded.clientSecret || localFile?.clientSecret
+      ? { clientSecret: embedded.clientSecret ?? localFile?.clientSecret }
+      : {}),
+    ...(localFile?.project ? { project: localFile.project } : {}),
+  }
+}
+
+export function rememberGoogleOAuthClient(
+  credentials: readonly { readonly value: Credential.Value }[],
+): GoogleOAuthClientCredentials | undefined {
+  for (const item of [...credentials].reverse()) {
+    if (item.value.type !== "oauth" || item.value.methodID !== GOOGLE_OAUTH_METHOD_ID) continue
+    const meta = Option.getOrUndefined(decodeMetadata(item.value.metadata))
+    const clientID = meta?.clientID?.trim()
+    const clientSecret = meta?.clientSecret?.trim()
+    if (clientID && clientSecret) return { clientID, clientSecret, ...(meta?.project ? { project: meta.project } : {}) }
+  }
+  return undefined
+}
+
 function resolveScopes(envNames: readonly string[], defaults: readonly string[]) {
   const configured = resolveEnvValue(envNames)
   if (!configured) return defaults
@@ -90,22 +200,32 @@ function resolveScopes(envNames: readonly string[], defaults: readonly string[])
 }
 
 export function buildGoogleOAuthFields(options: {
+  readonly kind?: "google" | "google-vertex"
   readonly clientIdEnvNames: readonly string[]
+  readonly clientSecretEnvNames?: readonly string[]
+  readonly savedClient?: () => GoogleOAuthClientCredentials | undefined
   readonly defaultClientIdDescription: string
   readonly defaultClientSecretDescription: string
   readonly extraFields?: readonly Form.Field[]
 }) {
-  const envClientID = resolveEnvValue(options.clientIdEnvNames)
+  const defaults = resolveDefaultClient({
+    kind: options.kind,
+    clientIdEnvNames: options.clientIdEnvNames,
+    clientSecretEnvNames: options.clientSecretEnvNames ?? ["GOOGLE_OAUTH_CLIENT_SECRET"],
+    savedClient: options.savedClient,
+  })
+  const hasReadyClient = Boolean(defaults.clientID && defaults.clientSecret)
   return Form.Fields.make([
     {
       type: "string",
       key: "clientId",
-      title: "Google OAuth Client ID (or client_secret.json)",
+      title: "Google OAuth (client_secret.json or Client ID + Secret)",
       description: options.defaultClientIdDescription,
-      placeholder: "1234567890-xxxx.apps.googleusercontent.com",
+      placeholder: '{"installed":{"client_id":"...","client_secret":"..."}} or CLIENT_ID CLIENT_SECRET',
       pattern: "\\S",
-      required: !envClientID,
-      ...(envClientID ? { default: envClientID } : {}),
+      required: !hasReadyClient && !defaults.clientID,
+      ...(hasReadyClient ? { hidden: true } : {}),
+      ...(defaults.clientID ? { default: defaults.clientID } : {}),
     },
     {
       type: "string",
@@ -114,6 +234,7 @@ export function buildGoogleOAuthFields(options: {
       description: options.defaultClientSecretDescription,
       placeholder: "GOCSPX-...",
       required: false,
+      hidden: true,
     },
     ...(options.extraFields ?? []),
   ])
@@ -121,6 +242,7 @@ export function buildGoogleOAuthFields(options: {
 
 export interface CreateGoogleOAuthOptions {
   readonly integrationID: Integration.ID
+  readonly kind?: "google" | "google-vertex"
   readonly http: HttpClient.HttpClient
   readonly scopes: readonly string[]
   readonly scopeEnvNames: readonly string[]
@@ -128,6 +250,7 @@ export interface CreateGoogleOAuthOptions {
   readonly clientSecretEnvNames: readonly string[]
   readonly clientIdDescription: string
   readonly clientSecretDescription: string
+  readonly savedClient?: () => GoogleOAuthClientCredentials | undefined
   readonly extraFields?: readonly Form.Field[]
   readonly locationFromAnswer?: (answer: Form.Answer) => string | undefined
 }
@@ -140,7 +263,10 @@ export function createGoogleOAuthMethod(options: CreateGoogleOAuthOptions): Inte
       type: "oauth",
       label: "Sign in with Google (OAuth)",
       form: buildGoogleOAuthFields({
+        kind: options.kind,
         clientIdEnvNames: options.clientIdEnvNames,
+        clientSecretEnvNames: options.clientSecretEnvNames,
+        savedClient: options.savedClient,
         defaultClientIdDescription: options.clientIdDescription,
         defaultClientSecretDescription: options.clientSecretDescription,
         extraFields: options.extraFields,
@@ -153,10 +279,16 @@ export function createGoogleOAuthMethod(options: CreateGoogleOAuthOptions): Inte
     },
     authorize: (answer) =>
       Effect.gen(function* () {
-        const client = parseClientCredentials(answer, options.clientIdEnvNames, options.clientSecretEnvNames)
+        const defaults = resolveDefaultClient({
+          kind: options.kind,
+          clientIdEnvNames: options.clientIdEnvNames,
+          clientSecretEnvNames: options.clientSecretEnvNames,
+          savedClient: options.savedClient,
+        })
+        const client = parseClientCredentials(answer, defaults)
         if ("error" in client) return yield* Effect.fail(new Error(client.error))
 
-        const project = stringAnswer(answer.project) ?? client.project
+        const project = stringAnswer(answer.project) ?? client.project ?? defaults.project
         const location = options.locationFromAnswer?.(answer)
         const scopes = resolveScopes(options.scopeEnvNames, options.scopes).join(" ")
 
@@ -254,8 +386,14 @@ export function createGoogleOAuthMethod(options: CreateGoogleOAuthOptions): Inte
       if (!value.refresh)
         return Effect.fail(new Error("This Google OAuth connection has no refresh token. Connect Google again."))
       const meta = Option.getOrUndefined(decodeMetadata(value.metadata))
-      const clientID = meta?.clientID?.trim() || resolveEnvValue(options.clientIdEnvNames)
-      const clientSecret = meta?.clientSecret?.trim() || resolveEnvValue(options.clientSecretEnvNames)
+      const defaults = resolveDefaultClient({
+        kind: options.kind,
+        clientIdEnvNames: options.clientIdEnvNames,
+        clientSecretEnvNames: options.clientSecretEnvNames,
+        savedClient: options.savedClient,
+      })
+      const clientID = meta?.clientID?.trim() || defaults.clientID
+      const clientSecret = meta?.clientSecret?.trim() || defaults.clientSecret
       if (!clientID || !clientSecret)
         return Effect.fail(
           new Error("This Google OAuth connection is missing its OAuth client credentials. Connect Google again."),
@@ -304,11 +442,8 @@ function stringAnswer(value: unknown) {
 
 function parseClientCredentials(
   answer: Form.Answer,
-  clientIdEnvNames: readonly string[],
-  clientSecretEnvNames: readonly string[],
-):
-  | { readonly clientID: string; readonly clientSecret: string; readonly project?: string }
-  | { readonly error: string } {
+  defaults: Partial<GoogleOAuthClientCredentials>,
+): GoogleOAuthClientCredentials | { readonly error: string } {
   const rawClient = stringAnswer(answer.clientId)
   const rawSecret = stringAnswer(answer.clientSecret)
 
@@ -319,13 +454,13 @@ function parseClientCredentials(
     if (!jsonID)
       return {
         error:
-          "Invalid Google OAuth client_secret.json. Paste the JSON downloaded for a Desktop app OAuth 2.0 Client ID from Google Cloud Console, or enter Client ID directly.",
+          "Invalid Google OAuth client_secret.json. Paste the JSON downloaded for a Desktop app OAuth 2.0 Client ID from Google Cloud Console, or enter '<ClientID> <ClientSecret>'.",
       }
-    const clientSecret = rawSecret ?? entry?.client_secret?.trim() ?? resolveEnvValue(clientSecretEnvNames)
+    const clientSecret = rawSecret ?? entry?.client_secret?.trim() ?? defaults.clientSecret
     if (!clientSecret)
       return {
         error:
-          "Google OAuth Client Secret is missing from client_secret.json. Enter Client Secret or set GOOGLE_OAUTH_CLIENT_SECRET.",
+          "Google OAuth Client Secret is missing from client_secret.json. Add it or set GOOGLE_OAUTH_CLIENT_SECRET.",
       }
     return {
       clientID: jsonID,
@@ -334,16 +469,22 @@ function parseClientCredentials(
     }
   }
 
-  const clientID = rawClient ?? resolveEnvValue(clientIdEnvNames)
+  const parts = rawClient ? rawClient.split(/[\s,;|]+/).map((part) => part.trim()).filter(Boolean) : []
+  if (!rawSecret && parts.length === 2) {
+    return { clientID: parts[0], clientSecret: parts[1] }
+  }
+
+  const clientID = rawClient ?? defaults.clientID
   if (!clientID)
     return {
-      error: "Google OAuth Client ID is required. Create a Desktop app OAuth Client in Google Cloud Console.",
+      error:
+        "Google OAuth Client ID is required. Create a Desktop app OAuth Client at https://console.cloud.google.com/apis/credentials and paste client_secret.json (or '<ClientID> <ClientSecret>').",
     }
-  const clientSecret = rawSecret ?? resolveEnvValue(clientSecretEnvNames)
+  const clientSecret = rawSecret ?? defaults.clientSecret
   if (!clientSecret)
     return {
       error:
-        "Google OAuth Client Secret is required for Desktop OAuth clients. Enter it in the form, paste client_secret.json, or set GOOGLE_OAUTH_CLIENT_SECRET.",
+        "Google OAuth Client Secret is required for Desktop OAuth clients. Paste full client_secret.json, enter '<ClientID> <ClientSecret>', or set GOOGLE_OAUTH_CLIENT_SECRET.",
     }
   return { clientID, clientSecret }
 }

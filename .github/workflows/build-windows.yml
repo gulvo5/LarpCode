@@ -65,6 +65,10 @@ jobs:
         env:
           OPENCODE_CHANNEL: prod
           OPENCODE_VERSION: ${{ steps.meta.outputs.version }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          GOOGLE_VERTEX_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_VERTEX_OAUTH_CLIENT_ID }}
+          GOOGLE_VERTEX_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_VERTEX_OAUTH_CLIENT_SECRET }}
         run: |
           bun run --cwd packages/cli build -- --single --baseline --skip-web-ui
           $dist = "packages/cli/dist"

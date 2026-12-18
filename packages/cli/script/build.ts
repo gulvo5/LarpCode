@@ -230,6 +230,12 @@ export default { path: file, version: ${JSON.stringify(opencodePty.version)}, sh
       OPENCODE_LIBC: item.os === "linux" ? `'${item.abi ?? "glibc"}'` : "undefined",
       // FFF_LIBC selects the fff native lib variant: "musl" or "gnu".
       FFF_LIBC: item.os === "linux" ? `'${item.abi ?? "gnu"}'` : "undefined",
+      OPENCODE_GOOGLE_OAUTH_CLIENT_ID: JSON.stringify(process.env.GOOGLE_OAUTH_CLIENT_ID?.trim() ?? ""),
+      OPENCODE_GOOGLE_OAUTH_CLIENT_SECRET: JSON.stringify(process.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim() ?? ""),
+      OPENCODE_GOOGLE_VERTEX_OAUTH_CLIENT_ID: JSON.stringify(process.env.GOOGLE_VERTEX_OAUTH_CLIENT_ID?.trim() ?? ""),
+      OPENCODE_GOOGLE_VERTEX_OAUTH_CLIENT_SECRET: JSON.stringify(
+        process.env.GOOGLE_VERTEX_OAUTH_CLIENT_SECRET?.trim() ?? "",
+      ),
       ...(item.os === "linux" ? { "process.env.OPENTUI_LIBC": JSON.stringify(item.abi ?? "glibc") } : {}),
     },
   })

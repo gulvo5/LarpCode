@@ -1085,6 +1085,23 @@ function ProviderSteps(props: { provider: string; controller: ProviderDialogCont
     return (
       <div class={STEP_CLASS}>
         <p>{language.t("provider.connect.oauth.auto.description", { provider: name() })}</p>
+        <Show when={!code() && connect().authorization?.url}>
+          {(url) => (
+            <label class="flex w-full flex-col gap-2 font-[530] leading-4 text-v2-text-text-base">
+              {language.t("provider.connect.console.copyLink")}
+              <TextInput
+                class="!w-full"
+                appearance="large"
+                value={url()}
+                readOnly
+                showCopyButton
+                onCopyClick={() => void copyText(url())}
+                spellcheck={false}
+                classList={{ "[&_input]:font-mono": true }}
+              />
+            </label>
+          )}
+        </Show>
         <Show when={code()}>
           {(value) => (
             <label class="flex w-full flex-col gap-2 font-[530] leading-4 text-v2-text-text-base">

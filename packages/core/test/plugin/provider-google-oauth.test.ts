@@ -408,4 +408,66 @@ describe("GooglePlugin OAuth", () => {
         }),
     ),
   )
+
+  it.live("skips visible form fields when OAuth env credentials are set and after first credential is saved", () =>
+    withEnv(
+      {
+        GOOGLE_OAUTH_CLIENT_ID: "env-client.apps.googleusercontent.com",
+        GOOGLE_OAUTH_CLIENT_SECRET: "env-secret",
+        GOOGLE_OAUTH_CREDENTIALS_FILE: "",
+      },
+      () =>
+        Effect.gen(function* () {
+          const test = yield* fixture()
+          const google = yield* test.integrations.get(googleID)
+          const method = google?.methods.find((item) => item.type === "oauth")
+          expect(method?.type).toBe("oauth")
+          if (method?.type === "oauth") {
+            expect(method.form?.every((field) => field.type !== "external" && field.hidden === true)).toBe(true)
+          }
+
+          const login = yield* test.connect(googleID, {})
+          expect(login.url.searchParams.get("client_id")).toBe("env-client.apps.googleusercontent.com")
+        }),
+    ),
+  )
+
+  it.live("accepts '<ClientID> <ClientSecret>' pair and remembers client credentials for subsequent logins", () =>
+    withEnv(
+      {
+        GOOGLE_OAUTH_CLIENT_ID: undefined,
+        GOOGLE_OAUTH_CLIENT_SECRET: undefined,
+        GOOGLE_OAUTH_CREDENTIALS_FILE: "",
+      },
+      () =>
+        Effect.gen(function* () {
+          const test = yield* fixture()
+          const login = yield* test.connect(googleID, {
+            clientId: "pair-client.apps.googleusercontent.com pair-secret",
+          })
+          expect(login.url.searchParams.get("client_id")).toBe("pair-client.apps.googleusercontent.com")
+
+          test.replies.push(
+            Response.json({
+              access_token: "pair-access",
+              refresh_token: "pair-refresh",
+              expires_in: 3600,
+              id_token: jwtWithEmail("first@example.com"),
+            }),
+          )
+          yield* Effect.promise(() => fetch(login.callback, { headers: { Connection: "close" } }))
+          expect((yield* test.status(googleID, login.attempt.attemptID)).status).toBe("complete")
+
+          yield* Effect.yieldNow
+          const refreshed = yield* test.integrations.get(googleID)
+          const method = refreshed?.methods.find((item) => item.type === "oauth")
+          if (method?.type === "oauth") {
+            expect(method.form?.every((field) => field.type !== "external" && field.hidden === true)).toBe(true)
+          }
+
+          const secondLogin = yield* test.connect(googleID, {})
+          expect(secondLogin.url.searchParams.get("client_id")).toBe("pair-client.apps.googleusercontent.com")
+        }),
+    ),
+  )
 })

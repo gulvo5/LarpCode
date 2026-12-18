@@ -9,7 +9,13 @@ import { Bus } from "../../bus.js"
 import { Credential } from "../../credential.js"
 import { Provider } from "../../provider.js"
 import { configuredSettings } from "./configured.js"
-import { GOOGLE_OAUTH_METHOD_ID, createGoogleOAuthMethod, decodeMetadata } from "./google-oauth.js"
+import {
+  GOOGLE_OAUTH_METHOD_ID,
+  createGoogleOAuthMethod,
+  decodeMetadata,
+  rememberGoogleOAuthClient,
+  type GoogleOAuthClientCredentials,
+} from "./google-oauth.js"
 
 const ADC_METHOD = "google-adc"
 const VERTEX_OAUTH_SCOPES = ["openid", "email", "https://www.googleapis.com/auth/cloud-platform"] as const
@@ -157,6 +163,11 @@ export const GoogleVertexPlugin = define({
       return {}
     })
     const selected = { settings: yield* load() }
+    const loadSavedClient = Effect.fn("GoogleVertexPlugin.loadSavedClient")(function* () {
+      const list = yield* credentials.list(Provider.ID.googleVertex)
+      return rememberGoogleOAuthClient(list)
+    })
+    const remembered: { client: GoogleOAuthClientCredentials | undefined } = { client: yield* loadSavedClient() }
     const settingsFor = (provider: { id: string; integrationID?: string; settings?: Record<string, unknown> }) => ({
       ...provider.settings,
       ...((provider.integrationID ?? provider.id) === Provider.ID.googleVertex ? selected.settings : {}),
@@ -181,15 +192,17 @@ export const GoogleVertexPlugin = define({
       editor.method.update(
         createGoogleOAuthMethod({
           integrationID: Provider.ID.googleVertex,
+          kind: "google-vertex",
           http,
           scopes: VERTEX_OAUTH_SCOPES,
           scopeEnvNames: ["GOOGLE_VERTEX_OAUTH_SCOPES", "GOOGLE_OAUTH_SCOPES"],
           clientIdEnvNames: ["GOOGLE_VERTEX_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_ID"],
           clientSecretEnvNames: ["GOOGLE_VERTEX_OAUTH_CLIENT_SECRET", "GOOGLE_OAUTH_CLIENT_SECRET"],
+          savedClient: () => remembered.client,
           clientIdDescription:
-            "Create a Desktop app OAuth 2.0 Client in Google Cloud Console -> APIs & Services -> Credentials (enable Vertex AI API) and enter Client ID or paste client_secret.json.",
+            "Create a Desktop app OAuth 2.0 Client in https://console.cloud.google.com/apis/credentials (enable Vertex AI API) and paste client_secret.json or '<ClientID> <ClientSecret>'.",
           clientSecretDescription:
-            "Required for Google Desktop OAuth clients. Leave empty if you pasted client_secret.json above or set GOOGLE_OAUTH_CLIENT_SECRET.",
+            "Optional if you pasted client_secret.json, '<ClientID> <ClientSecret>', or set GOOGLE_OAUTH_CLIENT_SECRET.",
           extraFields: vertexLocationFields(projects, locations),
           locationFromAnswer: (answer) =>
             typeof answer.location === "string" ? answer.location.trim() || "global" : "global",
@@ -254,10 +267,20 @@ export const GoogleVertexPlugin = define({
       Stream.runForEach(() =>
         Effect.gen(function* () {
           const next = yield* load()
-          if (JSON.stringify(next) === JSON.stringify(selected.settings)) return
-          selected.settings = next
-          yield* ctx.provider.reload()
-          yield* ctx.model.reload()
+          const nextClient = yield* loadSavedClient()
+          const settingsChanged = JSON.stringify(next) !== JSON.stringify(selected.settings)
+          const clientChanged =
+            nextClient?.clientID !== remembered.client?.clientID ||
+            nextClient?.clientSecret !== remembered.client?.clientSecret
+          if (settingsChanged) {
+            selected.settings = next
+            yield* ctx.provider.reload()
+            yield* ctx.model.reload()
+          }
+          if (clientChanged) {
+            remembered.client = nextClient
+            yield* ctx.integration.reload()
+          }
         }),
       ),
       Effect.forkScoped({ startImmediately: true }),
