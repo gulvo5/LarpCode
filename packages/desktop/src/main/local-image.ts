@@ -170,6 +170,13 @@ const ComfyHistoryEntrySchema = Schema.Struct({
   ),
 })
 
+const CivitaiErrorSchema = Schema.Struct({
+  error: Schema.optionalKey(Schema.String),
+  message: Schema.optionalKey(Schema.String),
+})
+
+const decodeCivitaiError = Schema.decodeUnknownOption(Schema.fromJsonString(CivitaiErrorSchema))
+
 const decodeHfImageList = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(HfImageItemSchema)))
 const decodeCivitaiResponse = Schema.decodeUnknownOption(Schema.fromJsonString(CivitaiResponseSchema))
 const decodeForgeModels = Schema.decodeUnknownOption(Schema.fromJsonString(ForgeModelsSchema))
@@ -210,6 +217,20 @@ function hasBlockedMinorContent(...parts: (string | undefined)[]): boolean {
   return parts.some((part) => Boolean(part && BLOCKED_MINOR_TERMS_RE.test(part)))
 }
 
+function isCivitaiHost(rawUrl: string): boolean {
+  if (!URL.canParse(rawUrl)) return false
+  const host = new URL(rawUrl).hostname.toLowerCase()
+  return host === "civitai.com" || host === "civitai.red" || host.endsWith(".civitai.com") || host.endsWith(".civitai.red")
+}
+
+function attachCivitaiTokenParam(rawUrl: string, token: string): string {
+  const clean = token.trim()
+  if (!clean || !isCivitaiHost(rawUrl) || !URL.canParse(rawUrl)) return rawUrl
+  const parsed = new URL(rawUrl)
+  if (!parsed.searchParams.has("token")) parsed.searchParams.set("token", clean)
+  return parsed.toString()
+}
+
 function isAllowedDownloadUrl(rawUrl: string): boolean {
   if (!URL.canParse(rawUrl)) return false
 
@@ -219,7 +240,54 @@ function isAllowedDownloadUrl(rawUrl: string): boolean {
 
   const host = parsed.hostname.toLowerCase()
 
-  return ALLOWED_DOWNLOAD_HOSTS.has(host) || host.endsWith(".huggingface.co") || host.endsWith(".civitai.com") || host.endsWith(".civitai.red")
+  return (
+    ALLOWED_DOWNLOAD_HOSTS.has(host) ||
+    host.endsWith(".huggingface.co") ||
+    host.endsWith(".hf.co") ||
+    host.endsWith(".civitai.com") ||
+    host.endsWith(".civitai.red")
+  )
+}
+
+async function fetchModelBinaryWithRedirects(
+  initialUrl: string,
+  token: string,
+  signal: AbortSignal,
+): Promise<Response | Error> {
+  let currentUrl = attachCivitaiTokenParam(initialUrl, token)
+
+  for (let hop = 0; hop < 6; hop++) {
+    const headers: { [key: string]: string } = { "User-Agent": "LarpCode-Desktop" }
+    if (token.trim() && isCivitaiHost(currentUrl)) {
+      headers.Authorization = `Bearer ${token.trim()}`
+    }
+
+    const res = await fetch(currentUrl, {
+      headers,
+      redirect: "manual",
+      signal,
+    }).catch((error) => (error instanceof Error ? error : new Error(String(error))))
+
+    if (res instanceof Error) return res
+
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location")?.trim()
+      await res.body?.cancel().catch(() => undefined)
+      if (!location || !URL.canParse(location, currentUrl)) {
+        return new Error(`Invalid redirect location (HTTP ${res.status})`)
+      }
+      const nextUrl = new URL(location, currentUrl)
+      if (nextUrl.protocol !== "https:") {
+        return new Error("Blocked non-HTTPS download redirect")
+      }
+      currentUrl = attachCivitaiTokenParam(nextUrl.toString(), token)
+      continue
+    }
+
+    return res
+  }
+
+  return new Error("Too many redirects while downloading model")
 }
 
 function pickBestHfWeightFile(siblings: ReadonlyArray<{ readonly rfilename?: string; readonly size?: number }> | undefined) {
@@ -679,27 +747,31 @@ export const downloadImageGenModel = (input: {
     activeDownloadAbort = controller
     setDownloadState({ taskId, phase: "downloading", fileName: safeFileName, percent: 0, downloadedBytes: 0 })
 
-    const headers: { [key: string]: string } = { "User-Agent": "LarpCode-Desktop" }
-    if (input.civitaiToken?.trim() && (cleanUrl.includes("civitai.com") || cleanUrl.includes("civitai.red"))) {
-      headers.Authorization = `Bearer ${input.civitaiToken.trim()}`
-    }
-
-    const res = await fetch(cleanUrl, {
-      headers,
-      redirect: "follow",
-      signal: controller.signal,
-    }).catch((error) => (error instanceof Error ? error : new Error(String(error))))
+    const token = input.civitaiToken?.trim() ?? ""
+    const res = await fetchModelBinaryWithRedirects(cleanUrl, token, controller.signal)
 
     if (res instanceof Error || !res.ok || !res.body) {
+      const rawErrBody = !(res instanceof Error) ? await res.text().catch(() => "") : ""
       await fs.rm(partPath, { force: true }).catch(() => undefined)
       if (controller.signal.aborted) {
         return setDownloadState({ taskId, phase: "cancelled", fileName: safeFileName })
       }
+      if (res instanceof Error) {
+        return setDownloadState({ taskId, phase: "error", fileName: safeFileName, error: res.message })
+      }
+      const parsedErr = decodeCivitaiError(rawErrBody)
+      const apiMessage = Option.isSome(parsedErr) ? parsedErr.value.message?.trim() : undefined
+      const errText =
+        res.status === 401
+          ? `HTTP 401 (Civitai API token required): ${apiMessage || "Creator requires login to download this asset."}`
+          : apiMessage
+            ? `HTTP ${res.status}: ${apiMessage}`
+            : `HTTP ${res.status}`
       return setDownloadState({
         taskId,
         phase: "error",
         fileName: safeFileName,
-        error: res instanceof Error ? res.message : `HTTP ${res.status}`,
+        error: errText,
       })
     }
 
@@ -960,18 +1032,28 @@ export const generateLocalImage = (input: LocalImageGenerateInput): Effect.Effec
 
     if (preferred === "forge") {
       if (!probe.forgeRunning) return { ok: false, error: `Forge WebUI is not responding at ${forgeUrl}` }
-      return runForgeTxt2Img(input, forgeUrl)
+      const requested = input.model?.trim()
+      const matchedForge = requested
+        ? probe.forgeModels.find((item) => item === requested || item.toLowerCase().includes(requested.toLowerCase()))
+        : undefined
+      return runForgeTxt2Img({ ...input, model: matchedForge }, forgeUrl)
     }
 
     if (preferred === "comfyui") {
       if (!probe.comfyRunning) return { ok: false, error: `ComfyUI is not responding at ${comfyUrl}` }
-      const checkpoint = input.model?.trim() || probe.comfyModels[0]
+      const requested = input.model?.trim()
+      const checkpoint =
+        (requested &&
+          probe.comfyModels.find((item) => item === requested || path.basename(item).toLowerCase() === requested.toLowerCase())) ||
+        probe.comfyModels[0]
       if (!checkpoint) return { ok: false, error: "No checkpoints found in ComfyUI models/checkpoints" }
       return runComfyTxt2Img(input, comfyUrl, checkpoint)
     }
 
     if (preferred === "ollama") {
-      const model = input.model?.trim() || probe.ollamaImageModels[0]
+      const requested = input.model?.trim()
+      const model =
+        (requested && probe.ollamaImageModels.find((item) => item === requested)) || probe.ollamaImageModels[0]
       if (!probe.ollamaRunning || !model) {
         return { ok: false, error: "No local Ollama image model installed (e.g. x/z-image-turbo)" }
       }

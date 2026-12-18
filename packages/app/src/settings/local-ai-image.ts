@@ -5,6 +5,8 @@ export const DEFAULT_FORGE_ORIGIN = "http://127.0.0.1:7860"
 export const DEFAULT_COMFYUI_ORIGIN = "http://127.0.0.1:8188"
 const STORAGE_IMAGE_SETTINGS_KEY = "larpcode.localAi.image.v1"
 const STORAGE_ENDPOINTS_KEY = "larpcode.localAi.endpoints.v1"
+const STORAGE_CHAT_IMAGE_MODE_KEY = "larpcode.localAi.chatImageMode.v1"
+export const CHAT_IMAGE_MODE_EVENT = "larpcode:chat-image-mode"
 
 export type LocalImageEngineChoice = "auto" | "forge" | "comfyui" | "ollama"
 
@@ -17,6 +19,8 @@ export type LocalImageStoredSettings = {
   readonly sizePresetId: string
   readonly steps: number
   readonly cfgScale: number
+  readonly civitaiToken?: string
+  readonly activeLora?: string
 }
 
 const DEFAULT_IMAGE_STORED_SETTINGS: LocalImageStoredSettings = {
@@ -28,6 +32,8 @@ const DEFAULT_IMAGE_STORED_SETTINGS: LocalImageStoredSettings = {
   sizePresetId: "1024x1024",
   steps: 20,
   cfgScale: 7,
+  civitaiToken: "",
+  activeLora: "",
 }
 
 function readJsonStringField(raw: string, key: string): string | undefined {
@@ -63,6 +69,8 @@ export function readStoredImageSettings(): LocalImageStoredSettings {
     sizePresetId: readJsonStringField(raw, "sizePresetId") || "1024x1024",
     steps: stepsRaw && stepsRaw >= 1 && stepsRaw <= 80 ? Math.round(stepsRaw) : 20,
     cfgScale: cfgRaw && cfgRaw >= 1 && cfgRaw <= 25 ? cfgRaw : 7,
+    civitaiToken: readJsonStringField(raw, "civitaiToken") || "",
+    activeLora: readJsonStringField(raw, "activeLora") || "",
   }
 }
 
@@ -70,6 +78,22 @@ export function readStoredImageSettings(): LocalImageStoredSettings {
 export function saveStoredImageSettings(next: LocalImageStoredSettings): void {
   if (typeof localStorage === "undefined") return
   localStorage.setItem(STORAGE_IMAGE_SETTINGS_KEY, JSON.stringify(next))
+}
+
+/** Reads whether direct chat-to-local-image mode is currently enabled in composer. */
+export function readChatImageMode(): boolean {
+  if (typeof localStorage === "undefined") return false
+  return localStorage.getItem(STORAGE_CHAT_IMAGE_MODE_KEY) === "1"
+}
+
+/** Enables or disables direct chat-to-local-image mode and notifies active composer listeners. */
+export function saveChatImageMode(enabled: boolean): void {
+  if (typeof localStorage !== "undefined") {
+    localStorage.setItem(STORAGE_CHAT_IMAGE_MODE_KEY, enabled ? "1" : "0")
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(CHAT_IMAGE_MODE_EVENT))
+  }
 }
 
 /** Reads configured Ollama base URL from persisted Local AI settings. */

@@ -252,6 +252,29 @@ export function Composer(props: {
                 <span class="leading-5">{language.t("settings.rules.title")}</span>
               </Button>
             </Tooltip>
+            <Show when={props.model.localImage}>
+              <Tooltip placement="top" value={language.t("composer.localImage.tooltip")}>
+                <Button
+                  type="button"
+                  data-slot="composer-local-image-toggle"
+                  variant="ghost-muted"
+                  size="normal"
+                  aria-pressed={props.model.localImage?.enabled() ?? false}
+                  class="justify-start ![font-weight:440]"
+                  classList={{
+                    "!bg-v2-background-bg-layer-02 !text-v2-text-text-base": props.model.localImage?.enabled() ?? false,
+                  }}
+                  onClick={() => props.model.localImage?.toggle()}
+                >
+                  <Icon name="photo" size="small" class="shrink-0" />
+                  <span class="max-w-[130px] truncate leading-5">
+                    {props.model.localImage?.enabled() && props.model.localImage?.activeModel()
+                      ? `${language.t("composer.localImage.label")}: ${props.model.localImage?.activeModel()}`
+                      : language.t("composer.localImage.label")}
+                  </span>
+                </Button>
+              </Tooltip>
+            </Show>
             <Tooltip placement="top" value={language.t("composer.workflows.tooltip")}>
               <Menu appearance="standard" gutter={6} modal={false} placement="top-start">
                 <Menu.Trigger

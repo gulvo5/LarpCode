@@ -11,7 +11,6 @@ import {
   type ImageModelSource,
   type LocalHardwareProfile,
   type LocalImageDownloadSnapshot,
-  type LocalImageGenerateResult,
   type LocalImageModel,
   type LocalImageRuntimeProbe,
   usePlatform,
@@ -40,6 +39,7 @@ export type LocalAiImageSectionProps = {
   ollamaUrl: string
   ollamaBusy: boolean
   onPullOllamaImage: (tag: string) => Promise<void>
+  onOpenChatImageMode?: () => void
 }
 
 function sourceLabelKey(source: ImageModelSource) {
@@ -102,20 +102,17 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
   const [forgeUrl, setForgeUrl] = createSignal(stored.forgeUrl)
   const [comfyUrl, setComfyUrl] = createSignal(stored.comfyUrl)
   const [modelsDir, setModelsDir] = createSignal(stored.modelsDir)
-  const [civitaiToken, setCivitaiToken] = createSignal("")
+  const [civitaiToken, setCivitaiToken] = createSignal(stored.civitaiToken ?? "")
+  const [activeLora, setActiveLora] = createSignal(stored.activeLora ?? "")
 
   const [runtimeProbe, setRuntimeProbe] = createSignal<LocalImageRuntimeProbe | undefined>(undefined)
   const [probing, setProbing] = createSignal(false)
 
-  const [prompt, setPrompt] = createSignal("")
-  const [negativePrompt, setNegativePrompt] = createSignal("")
   const [engine, setEngine] = createSignal<LocalImageEngineChoice>(stored.engine)
   const [selectedModel, setSelectedModel] = createSignal(stored.model)
   const [sizePresetId, setSizePresetId] = createSignal(stored.sizePresetId)
   const [steps, setSteps] = createSignal(stored.steps)
   const [cfgScale, setCfgScale] = createSignal(stored.cfgScale)
-  const [generating, setGenerating] = createSignal(false)
-  const [genResult, setGenResult] = createSignal<LocalImageGenerateResult | undefined>(undefined)
 
   createEffect(() => {
     saveStoredImageSettings({
@@ -127,6 +124,8 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
       sizePresetId: sizePresetId(),
       steps: steps(),
       cfgScale: cfgScale(),
+      civitaiToken: civitaiToken(),
+      activeLora: activeLora(),
     })
   })
 
@@ -228,25 +227,31 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
     void loadHubModels()
   })
 
-  const activePreset = createMemo(
-    () => IMAGE_SIZE_PRESETS.find((item) => item.id === sizePresetId()) ?? IMAGE_SIZE_PRESETS[0],
-  )
-
   const runtimeModelOptions = createMemo(() => {
     const rt = runtimeProbe()
     if (!rt) return []
 
     const chosen = engine()
+    const downloadedCheckpoints = rt.downloadedFiles
+      .filter((file) => file.kind !== "lora")
+      .map((file) => file.name)
 
-    if (chosen === "forge") return rt.forgeModels
-    if (chosen === "comfyui") return rt.comfyModels
-    if (chosen === "ollama") return rt.ollamaImageModels
+    const engineList =
+      chosen === "forge"
+        ? rt.forgeModels
+        : chosen === "comfyui"
+          ? rt.comfyModels
+          : chosen === "ollama"
+            ? rt.ollamaImageModels
+            : rt.activeEngine === "forge"
+              ? rt.forgeModels
+              : rt.activeEngine === "comfyui"
+                ? rt.comfyModels
+                : rt.activeEngine === "ollama"
+                  ? rt.ollamaImageModels
+                  : [...rt.forgeModels, ...rt.comfyModels, ...rt.ollamaImageModels]
 
-    if (rt.activeEngine === "forge") return rt.forgeModels
-    if (rt.activeEngine === "comfyui") return rt.comfyModels
-    if (rt.activeEngine === "ollama") return rt.ollamaImageModels
-
-    return [...rt.forgeModels, ...rt.comfyModels, ...rt.ollamaImageModels]
+    return [...new Set([...engineList, ...downloadedCheckpoints])]
   })
 
   createEffect(() => {
@@ -378,16 +383,20 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
       setDownloadTask(result)
 
       if (result.phase === "error") {
+        const is401 = Boolean(result.error?.includes("401"))
         showToast({
           variant: "error",
           title: language.t("common.requestFailed"),
-          description: result.error,
+          description: is401 ? language.t("settings.localAi.image.error.http401") : result.error,
         })
         return
       }
 
       if (result.phase === "completed") {
         await refreshRuntimes()
+        if (model.kind !== "lora" && result.savedPath) {
+          setSelectedModel(model.fileName)
+        }
         showToast({
           variant: "success",
           icon: "circle-check",
@@ -406,67 +415,7 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
     setDownloadTask((prev) => ({ ...prev, phase: "cancelled", updatedAt: Date.now() }))
   }
 
-  const handleGenerate = async () => {
-    const cleanPrompt = prompt().trim()
-
-    if (!cleanPrompt) {
-      setGenResult({ ok: false, error: language.t("settings.localAi.image.error.emptyPrompt") })
-      return
-    }
-
-    if (hasBlockedImageTerm(cleanPrompt, negativePrompt())) {
-      setGenResult({ ok: false, error: language.t("settings.localAi.image.error.safetyBlocked") })
-      return
-    }
-
-    if (!platform.generateLocalImage) {
-      setGenResult({ ok: false, error: language.t("settings.localAi.image.desktopNotice") })
-      return
-    }
-
-    setGenerating(true)
-    setGenResult(undefined)
-
-    try {
-      const preset = activePreset()
-      const res = await platform.generateLocalImage({
-        prompt: cleanPrompt,
-        negativePrompt: negativePrompt().trim() || undefined,
-        engine: engine(),
-        model: selectedModel().trim() || undefined,
-        width: preset.width,
-        height: preset.height,
-        steps: steps(),
-        cfgScale: cfgScale(),
-        forgeUrl: forgeUrl(),
-        comfyUrl: comfyUrl(),
-        ollamaUrl: props.ollamaUrl,
-      })
-      setGenResult(res)
-
-      if (!res.ok) {
-        showToast({
-          variant: "error",
-          title: language.t("common.requestFailed"),
-          description: res.error,
-        })
-      }
-    } finally {
-      setGenerating(false)
-    }
-  }
-
-  const savePreviewPng = () => {
-    const dataUrl = genResult()?.dataUrl
-    if (!dataUrl) return
-
-    const link = document.createElement("a")
-    link.href = dataUrl
-    link.download = `larpcode-image-${Date.now()}.png`
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-  }
+  let tokenRowRef: HTMLDivElement | undefined
 
   return (
     <div class="local-ai-image-root" data-settings-target="settings-local-ai-image-studio">
@@ -488,197 +437,110 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
             </div>
             <p class="local-ai-card-desc">{language.t("settings.localAi.image.studio.description")}</p>
           </div>
-          <Button
-            size="small"
-            variant="neutral"
-            icon="refresh"
-            disabled={probing()}
-            onClick={() => void refreshRuntimes()}
-          >
-            {language.t("settings.localAi.image.action.probeEngines")}
-          </Button>
-        </div>
-
-        <div class="local-ai-image-studio-grid">
-          <div class="local-ai-image-form">
-            <label class="local-ai-image-label">
-              <span>{language.t("settings.localAi.image.prompt.label")}</span>
-              <textarea
-                class="local-ai-image-textarea"
-                rows={3}
-                value={prompt()}
-                onInput={(event) => setPrompt(event.currentTarget.value)}
-                placeholder={language.t("settings.localAi.image.prompt.placeholder")}
-              />
-            </label>
-
-            <label class="local-ai-image-label">
-              <span>{language.t("settings.localAi.image.negativePrompt.label")}</span>
-              <TextInput
-                appearance="small"
-                surface="base"
-                value={negativePrompt()}
-                onInput={(event) => setNegativePrompt(event.currentTarget.value)}
-                placeholder={language.t("settings.localAi.image.negativePrompt.placeholder")}
-              />
-            </label>
-
-            <div class="local-ai-image-field-row">
-              <label class="local-ai-image-label">
-                <span>{language.t("settings.localAi.image.engine.label")}</span>
-                <select
-                  class="local-ai-image-select"
-                  value={engine()}
-                  onChange={(event) => setEngine(parseImageEngine(event.currentTarget.value))}
-                >
-                  <option value="auto">{language.t("settings.localAi.image.engine.auto")}</option>
-                  <option value="forge">Forge / Automatic1111</option>
-                  <option value="comfyui">ComfyUI</option>
-                  <option value="ollama">Ollama Image</option>
-                </select>
-              </label>
-
-              <label class="local-ai-image-label">
-                <span>{language.t("settings.localAi.image.model.label")}</span>
-                <Show
-                  when={runtimeModelOptions().length > 0}
-                  fallback={
-                    <TextInput
-                      appearance="small"
-                      surface="base"
-                      value={selectedModel()}
-                      onInput={(event) => setSelectedModel(event.currentTarget.value)}
-                      placeholder={language.t("settings.localAi.image.model.placeholder")}
-                    />
-                  }
-                >
-                  <select
-                    class="local-ai-image-select"
-                    value={selectedModel()}
-                    onChange={(event) => setSelectedModel(event.currentTarget.value)}
-                  >
-                    <For each={runtimeModelOptions()}>{(name) => <option value={name}>{name}</option>}</For>
-                  </select>
-                </Show>
-              </label>
-            </div>
-
-            <div class="local-ai-image-field-row local-ai-image-field-row--triple">
-              <label class="local-ai-image-label">
-                <span>{language.t("settings.localAi.image.size.label")}</span>
-                <select
-                  class="local-ai-image-select"
-                  value={sizePresetId()}
-                  onChange={(event) => setSizePresetId(event.currentTarget.value)}
-                >
-                  <For each={IMAGE_SIZE_PRESETS}>{(item) => <option value={item.id}>{item.label}</option>}</For>
-                </select>
-              </label>
-
-              <label class="local-ai-image-label">
-                <span>{language.t("settings.localAi.image.steps.label")}</span>
-                <input
-                  class="local-ai-image-number"
-                  type="number"
-                  min={1}
-                  max={80}
-                  value={steps()}
-                  onInput={(event) => {
-                    const next = Number(event.currentTarget.value)
-                    if (Number.isFinite(next) && next >= 1) setSteps(Math.round(next))
-                  }}
-                />
-              </label>
-
-              <label class="local-ai-image-label">
-                <span>CFG</span>
-                <input
-                  class="local-ai-image-number"
-                  type="number"
-                  min={1}
-                  max={25}
-                  step={0.5}
-                  value={cfgScale()}
-                  onInput={(event) => {
-                    const next = Number(event.currentTarget.value)
-                    if (Number.isFinite(next) && next >= 1) setCfgScale(next)
-                  }}
-                />
-              </label>
-            </div>
-
-            <div class="local-ai-image-actions">
+          <div class="local-ai-model-actions">
+            <Show when={props.onOpenChatImageMode}>
               <Button
-                size="normal"
+                size="small"
                 variant="contrast"
                 icon="photo"
-                data-action="settings-local-ai-image-generate"
-                disabled={generating() || !isDesktop()}
-                onClick={() => void handleGenerate()}
+                data-action="settings-local-ai-open-chat"
+                onClick={() => props.onOpenChatImageMode?.()}
               >
-                {language.t(
-                  generating()
-                    ? "settings.localAi.image.action.generating"
-                    : "settings.localAi.image.action.generate",
-                )}
+                {language.t("settings.localAi.image.action.openChat")}
               </Button>
-            </div>
-
-            <Show when={!genResult()?.ok ? genResult()?.error : undefined}>
-              {(err) => <div class="text-12-regular text-[var(--v2-state-fg-error)]">{err()}</div>}
             </Show>
+            <Button
+              size="small"
+              variant="neutral"
+              icon="refresh"
+              disabled={probing()}
+              onClick={() => void refreshRuntimes()}
+            >
+              {language.t("settings.localAi.image.action.probeEngines")}
+            </Button>
           </div>
+        </div>
 
-          <div class="local-ai-image-preview-box">
+        <div class="local-ai-image-settings-grid">
+          <label class="local-ai-image-label">
+            <span>{language.t("settings.localAi.image.engine.label")}</span>
+            <select
+              class="local-ai-image-select"
+              value={engine()}
+              onChange={(event) => setEngine(parseImageEngine(event.currentTarget.value))}
+            >
+              <option value="auto">{language.t("settings.localAi.image.engine.auto")}</option>
+              <option value="forge">Forge / Automatic1111</option>
+              <option value="comfyui">ComfyUI</option>
+              <option value="ollama">Ollama Image</option>
+            </select>
+          </label>
+
+          <label class="local-ai-image-label">
+            <span>{language.t("settings.localAi.image.model.label")}</span>
             <Show
-              when={genResult()?.dataUrl}
+              when={runtimeModelOptions().length > 0}
               fallback={
-                <div class="local-ai-image-preview-empty">
-                  <Icon name="photo" size="medium" />
-                  <span class="text-12-regular text-v2-text-text-muted">
-                    {language.t("settings.localAi.image.preview.empty")}
-                  </span>
-                </div>
+                <TextInput
+                  appearance="small"
+                  surface="base"
+                  value={selectedModel()}
+                  onInput={(event) => setSelectedModel(event.currentTarget.value)}
+                  placeholder={language.t("settings.localAi.image.model.placeholder")}
+                />
               }
             >
-              {(url) => (
-                <>
-                  <img
-                    class="local-ai-image-preview-img"
-                    src={url()}
-                    alt={language.t("settings.localAi.image.preview.alt")}
-                  />
-                  <div class="local-ai-image-preview-footer">
-                    <div class="local-ai-badges">
-                      <Show when={genResult()?.engine}>{(e) => <Badge>{e()}</Badge>}</Show>
-                      <Show when={typeof genResult()?.seed === "number"}>
-                        <Badge>seed: {String(genResult()?.seed ?? "")}</Badge>
-                      </Show>
-                    </div>
-                    <div class="local-ai-model-actions">
-                      <Show when={genResult()?.savedPath}>
-                        {(savedPath) => (
-                          <Show when={platform.revealPath}>
-                            <Button
-                              size="small"
-                              variant="neutral"
-                              icon="folder"
-                              onClick={() => void platform.revealPath?.(savedPath())}
-                            >
-                              {language.t("settings.localAi.image.action.revealFile")}
-                            </Button>
-                          </Show>
-                        )}
-                      </Show>
-                      <Button size="small" variant="neutral" icon="download" onClick={savePreviewPng}>
-                        PNG
-                      </Button>
-                    </div>
-                  </div>
-                </>
-              )}
+              <select
+                class="local-ai-image-select"
+                value={selectedModel()}
+                onChange={(event) => setSelectedModel(event.currentTarget.value)}
+              >
+                <For each={runtimeModelOptions()}>{(name) => <option value={name}>{name}</option>}</For>
+              </select>
             </Show>
-          </div>
+          </label>
+
+          <label class="local-ai-image-label">
+            <span>{language.t("settings.localAi.image.size.label")}</span>
+            <select
+              class="local-ai-image-select"
+              value={sizePresetId()}
+              onChange={(event) => setSizePresetId(event.currentTarget.value)}
+            >
+              <For each={IMAGE_SIZE_PRESETS}>{(item) => <option value={item.id}>{item.label}</option>}</For>
+            </select>
+          </label>
+
+          <label class="local-ai-image-label">
+            <span>{language.t("settings.localAi.image.steps.label")}</span>
+            <input
+              class="local-ai-image-number"
+              type="number"
+              min={1}
+              max={80}
+              value={steps()}
+              onInput={(event) => {
+                const next = Number(event.currentTarget.value)
+                if (Number.isFinite(next) && next >= 1) setSteps(Math.round(next))
+              }}
+            />
+          </label>
+
+          <label class="local-ai-image-label">
+            <span>CFG</span>
+            <input
+              class="local-ai-image-number"
+              type="number"
+              min={1}
+              max={25}
+              step={0.5}
+              value={cfgScale()}
+              onInput={(event) => {
+                const next = Number(event.currentTarget.value)
+                if (Number.isFinite(next) && next >= 1) setCfgScale(next)
+              }}
+            />
+          </label>
         </div>
       </div>
 
@@ -798,7 +660,7 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
                 </Button>
               </Show>
             </div>
-            <div class="local-ai-url-row">
+            <div class="local-ai-url-row" ref={tokenRowRef}>
               <TextInput
                 class="local-ai-image-token-input"
                 type="password"
@@ -808,36 +670,61 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
                 onInput={(e) => setCivitaiToken(e.currentTarget.value)}
                 placeholder={language.t("settings.localAi.image.civitaiToken.placeholder")}
               />
+              <ExternalLink
+                class="text-11-regular text-v2-text-text-accent hover:underline shrink-0"
+                href="https://civitai.red/user/account"
+              >
+                {language.t("settings.localAi.image.civitaiToken.getLink")}
+              </ExternalLink>
             </div>
           </div>
 
           <Show when={(runtimeProbe()?.downloadedFiles.length ?? 0) > 0}>
             <div class="local-ai-installed-list">
               <For each={runtimeProbe()?.downloadedFiles ?? []}>
-                {(file) => (
-                  <div class="local-ai-installed-item">
-                    <div class="flex min-w-0 items-center gap-2">
-                      <Badge>{language.t(kindLabelKey(file.kind))}</Badge>
-                      <span class="text-12-medium text-v2-text-text-strong truncate">{file.name}</span>
+                {(file) => {
+                  const loraTag = () => formatLoraPromptTag(file.name)
+                  const isActiveLora = () => file.kind === "lora" && Boolean(loraTag()) && activeLora() === loraTag()
+                  const isActiveCheckpoint = () => file.kind !== "lora" && selectedModel() === file.name
+
+                  return (
+                    <div class="local-ai-installed-item">
+                      <div class="flex min-w-0 items-center gap-2">
+                        <Badge>{language.t(kindLabelKey(file.kind))}</Badge>
+                        <span class="text-12-medium text-v2-text-text-strong truncate">{file.name}</span>
+                      </div>
+                      <div class="local-ai-model-actions">
+                        <Show when={file.kind === "lora" && loraTag()}>
+                          <Button
+                            size="small"
+                            variant={isActiveLora() ? "contrast" : "neutral"}
+                            onClick={() => setActiveLora((prev) => (prev === loraTag() ? "" : loraTag()))}
+                          >
+                            {language.t(
+                              isActiveLora()
+                                ? "settings.localAi.image.action.loraActive"
+                                : "settings.localAi.image.action.toggleLora",
+                            )}
+                          </Button>
+                        </Show>
+                        <Show when={file.kind !== "lora"}>
+                          <Button
+                            size="small"
+                            variant={isActiveCheckpoint() ? "contrast" : "neutral"}
+                            onClick={() => setSelectedModel(file.name)}
+                          >
+                            {language.t(
+                              isActiveCheckpoint()
+                                ? "settings.localAi.image.action.usingModel"
+                                : "settings.localAi.image.action.useModel",
+                            )}
+                          </Button>
+                        </Show>
+                        <span class="text-11-regular text-v2-text-text-muted">{formatImageFileSize(file.sizeBytes)}</span>
+                      </div>
                     </div>
-                    <div class="local-ai-model-actions">
-                      <Show when={file.kind === "lora"}>
-                        <Button
-                          size="small"
-                          variant="neutral"
-                          onClick={() => {
-                            const tag = formatLoraPromptTag(file.name)
-                            if (!tag) return
-                            setPrompt((prev) => (prev.includes(tag) ? prev : prev.trim() ? `${prev.trim()} ${tag}` : tag))
-                          }}
-                        >
-                          {language.t("settings.localAi.image.action.useLora")}
-                        </Button>
-                      </Show>
-                      <span class="text-11-regular text-v2-text-text-muted">{formatImageFileSize(file.sizeBytes)}</span>
-                    </div>
-                  </div>
-                )}
+                  )
+                }}
               </For>
             </div>
           </Show>
@@ -871,7 +758,22 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
             {(saved) => <span class="text-11-regular text-v2-text-text-muted truncate">{saved()}</span>}
           </Show>
           <Show when={downloadTask().phase === "error" && downloadTask().error}>
-            <span class="text-11-regular text-[var(--v2-state-fg-error)]">{downloadTask().error}</span>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-11-regular text-[var(--v2-state-fg-error)]">
+                {downloadTask().error?.includes("401")
+                  ? language.t("settings.localAi.image.error.http401")
+                  : downloadTask().error}
+              </span>
+              <Show when={downloadTask().error?.includes("401")}>
+                <Button
+                  size="small"
+                  variant="neutral"
+                  onClick={() => tokenRowRef?.querySelector("input")?.focus()}
+                >
+                  {language.t("settings.localAi.image.civitaiToken.focus")}
+                </Button>
+              </Show>
+            </div>
           </Show>
         </div>
       </Show>

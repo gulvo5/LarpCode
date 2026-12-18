@@ -2,7 +2,7 @@ import { hasBlockedImageTerm } from "@/settings/local-ai-image"
 
 export type LocalImageGenerationIntent = {
   readonly prompt: string
-  readonly kind: "slash" | "natural"
+  readonly kind: "slash" | "natural" | "direct"
 }
 
 export type ChatGeneratedImageInfo = {
@@ -35,8 +35,11 @@ function cleanPromptBody(raw: string | undefined): string {
     .trim()
 }
 
-/** Detects explicit `/image` commands or natural chat requests asking to generate a photo/image. */
-export function detectLocalImageGenerationRequest(text: string): LocalImageGenerationIntent | undefined {
+/** Detects explicit `/image` commands, direct chat image mode, or natural photo/image prompts. */
+export function detectLocalImageGenerationRequest(
+  text: string,
+  options?: { readonly force?: boolean },
+): LocalImageGenerationIntent | undefined {
   const trimmed = text.trim()
   if (!trimmed) return undefined
 
@@ -45,6 +48,11 @@ export function detectLocalImageGenerationRequest(text: string): LocalImageGener
     const prompt = cleanPromptBody(slash[1])
     if (prompt.length < 2) return undefined
     return { prompt, kind: "slash" }
+  }
+
+  if (options?.force) {
+    if (trimmed.startsWith("/")) return undefined
+    return { prompt: trimmed, kind: "direct" }
   }
 
   if (trimmed.length > 500 || trimmed.includes("\n\n") || CODE_CONTEXT_RE.test(trimmed)) {
@@ -78,6 +86,14 @@ export function detectLocalImageGenerationRequest(text: string): LocalImageGener
 /** Returns true if a chat image prompt violates the non-negotiable minor/underage safety rule. */
 export function isBlockedChatImagePrompt(prompt: string): boolean {
   return hasBlockedImageTerm(prompt)
+}
+
+/** Appends a configured LoRA prompt tag when enabled and not already present in the prompt. */
+export function applyActiveLoraToPrompt(prompt: string, activeLora?: string): string {
+  const tag = activeLora?.trim() ?? ""
+  if (!tag) return prompt
+  if (prompt.includes(tag)) return prompt
+  return `${prompt}, ${tag}`
 }
 
 /** Extracts persisted generated-image metadata stored on a chat user message. */

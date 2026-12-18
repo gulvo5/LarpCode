@@ -22,6 +22,7 @@ import { useSettingsSurface } from "@/settings/surface"
 import { showToast } from "@/shell/notifications/toast"
 import { useTabs } from "@/shell/tabs/tabs"
 import { LocalAiImageSection } from "./local-ai-image-view"
+import { saveChatImageMode } from "./local-ai-image"
 import {
   DEFAULT_LMSTUDIO_ORIGIN,
   DEFAULT_OLLAMA_ORIGIN,
@@ -460,15 +461,6 @@ export const SettingsLocalAi: Component<{
         <div class="settings-tab-header-actions">
           <Button
             size="normal"
-            variant={mode() === "image" ? "contrast" : "neutral"}
-            icon="photo"
-            data-action="settings-local-ai-image-gen"
-            onClick={() => setMode((prev) => (prev === "image" ? "llm" : "image"))}
-          >
-            {language.t("settings.localAi.image.headerButton")}
-          </Button>
-          <Button
-            size="normal"
             variant="neutral"
             icon="refresh"
             disabled={scanning()}
@@ -484,6 +476,7 @@ export const SettingsLocalAi: Component<{
         <div class="local-ai-tabs" role="tablist" data-settings-target="settings-local-ai-image-btn">
           <button
             type="button"
+            data-active={mode() === "llm" ? "true" : undefined}
             class={`local-ai-tab ${mode() === "llm" ? "local-ai-tab--active" : ""}`}
             onClick={() => setMode("llm")}
           >
@@ -492,6 +485,7 @@ export const SettingsLocalAi: Component<{
           <button
             type="button"
             data-action="settings-local-ai-image-tab"
+            data-active={mode() === "image" ? "true" : undefined}
             class={`local-ai-tab ${mode() === "image" ? "local-ai-tab--active" : ""}`}
             onClick={() => setMode("image")}
           >
@@ -528,6 +522,10 @@ export const SettingsLocalAi: Component<{
             ollamaUrl={ollamaUrl()}
             ollamaBusy={taskBusy()}
             onPullOllamaImage={pullOllamaImageModel}
+            onOpenChatImageMode={() => {
+              saveChatImageMode(true)
+              surface.close()
+            }}
           />
         </Show>
 

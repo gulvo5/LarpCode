@@ -24,11 +24,15 @@ import { showToast } from "@/shell/notifications/toast"
 import { toaster } from "@opencode/ui/toast"
 import { formatServerError } from "@/runtime/server/errors"
 import {
+  CHAT_IMAGE_MODE_EVENT,
   IMAGE_SIZE_PRESETS,
+  readChatImageMode,
   readStoredImageSettings,
   readStoredOllamaUrl,
+  saveChatImageMode,
 } from "@/settings/local-ai-image"
 import {
+  applyActiveLoraToPrompt,
   detectLocalImageGenerationRequest,
   isBlockedChatImagePrompt,
 } from "./local-image-intent"
@@ -52,6 +56,12 @@ import { parseClientSlashCommand } from "./client-slash-command"
 
 export type ComposerModel = ComposerEditorModel & {
   readonly model: ComposerControls["model"]
+  readonly localImage?: {
+    readonly enabled: () => boolean
+    readonly toggle: () => void
+    readonly set: (next: boolean) => void
+    readonly activeModel: () => string
+  }
 }
 
 const sendFailedTitle = {
@@ -334,6 +344,17 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
 
   const variants = createMemo(() => ["default", ...adapter.controls().model.selection.variant.list()])
 
+  const [localImageMode, setLocalImageModeState] = createSignal(readChatImageMode())
+  const syncChatImageMode = () => setLocalImageModeState(readChatImageMode())
+  if (typeof window !== "undefined") {
+    window.addEventListener(CHAT_IMAGE_MODE_EVENT, syncChatImageMode)
+    onCleanup(() => window.removeEventListener(CHAT_IMAGE_MODE_EVENT, syncChatImageMode))
+  }
+  const setLocalImageMode = (next: boolean) => {
+    setLocalImageModeState(next)
+    saveChatImageMode(next)
+  }
+
   const submission = createComposerSubmit({
     adapter,
     mode,
@@ -354,11 +375,14 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
     queueFirst: (inboxID) => options?.queue?.first(inboxID),
     localImage: async (rawText) => {
       if (!platform.generateLocalImage) return undefined
-      const intent = detectLocalImageGenerationRequest(rawText)
+      const intent = detectLocalImageGenerationRequest(rawText, { force: localImageMode() })
       if (!intent) return undefined
       if (isBlockedChatImagePrompt(intent.prompt)) {
         throw new Error(language.t("settings.localAi.image.error.safetyBlocked"))
       }
+
+      const stored = readStoredImageSettings()
+      const fullPrompt = applyActiveLoraToPrompt(intent.prompt, stored.activeLora)
 
       const toastId = showToast({
         variant: "loading",
@@ -368,11 +392,10 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
       })
 
       try {
-        const stored = readStoredImageSettings()
         const preset =
           IMAGE_SIZE_PRESETS.find((item) => item.id === stored.sizePresetId) ?? IMAGE_SIZE_PRESETS[0]
         const res = await platform.generateLocalImage({
-          prompt: intent.prompt,
+          prompt: fullPrompt,
           engine: stored.engine,
           model: stored.model.trim() || undefined,
           width: preset.width,
@@ -698,6 +721,14 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
   })
 
   Object.defineProperty(controller, "model", { get: () => adapter.controls().model })
+  Object.defineProperty(controller, "localImage", {
+    value: {
+      enabled: localImageMode,
+      toggle: () => setLocalImageMode(!localImageMode()),
+      set: setLocalImageMode,
+      activeModel: () => readStoredImageSettings().model.trim(),
+    },
+  })
 
   command.register("composer-editor", () => [
     {

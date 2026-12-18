@@ -1024,11 +1024,14 @@ async function admitPrompt(
     generatedNote,
   )
   if (memoryInjection.usedIds.length > 0) recordActiveMemoryHits(memoryInjection.usedIds)
+  const admissionText = generatedImage
+    ? `Local image generation completed via ${generatedImage.engine}. Output saved at "${generatedImage.path}". Reply concisely confirming that the image is displayed in chat.`
+    : request.text
   const admission = {
     id: value.id,
     sessionID: session.id,
     delivery: value.delivery,
-    text: request.text,
+    text: admissionText,
     ...(system ? { system } : {}),
     files: request.files.map((file) => ({
       uri: file.uri,
