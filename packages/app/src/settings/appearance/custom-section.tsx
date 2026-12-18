@@ -1080,7 +1080,7 @@ export function CustomAppearanceSection() {
             title={language.t("settings.appearance.chatStyle.userColor.title")}
             description={language.t("settings.appearance.chatStyle.userColor.description")}
           >
-            <ColorField
+            <ColorControl
               action="settings-chat-user-color"
               value={chatStyle().userBubbleColor}
               fallback={isDark() ? "#1b2434" : "#e8f0fe"}
@@ -1093,7 +1093,7 @@ export function CustomAppearanceSection() {
             title={language.t("settings.appearance.chatStyle.assistantColor.title")}
             description={language.t("settings.appearance.chatStyle.assistantColor.description")}
           >
-            <ColorField
+            <ColorControl
               action="settings-chat-assistant-color"
               value={chatStyle().assistantBubbleColor}
               fallback={isDark() ? "#141821" : "#f4f5f7"}
