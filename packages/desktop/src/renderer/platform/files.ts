@@ -25,6 +25,7 @@ type DesktopFileAPI = Pick<
   | "probeLocalRuntimes"
   | "ensureOllamaReady"
   | "pullLocalModel"
+  | "importLocalGgufModel"
   | "deleteLocalOllamaModel"
   | "getLocalAiTaskStatus"
   | "cancelLocalAiTask"
@@ -137,6 +138,9 @@ export function createDesktopFiles(api: DesktopFileAPI, os: DesktopOS) {
     pullLocalModel(input: { modelTag: string; ollamaUrl?: string }) {
       return api.pullLocalModel(input)
     },
+    importLocalGgufModel(input: { filePath: string; modelName?: string; ollamaUrl?: string }) {
+      return api.importLocalGgufModel(input)
+    },
     deleteLocalOllamaModel(input: { modelTag: string; ollamaUrl?: string }) {
       return api.deleteLocalOllamaModel(input)
     },
@@ -146,7 +150,7 @@ export function createDesktopFiles(api: DesktopFileAPI, os: DesktopOS) {
     cancelLocalAiTask() {
       return api.cancelLocalAiTask()
     },
-    writeLocalProviderConfig(input: { providerID: "ollama" | "lmstudio"; baseURL: string; defaultModel?: string }) {
+    writeLocalProviderConfig(input: { providerID: string; baseURL?: string; defaultModel?: string }) {
       return api.writeLocalProviderConfig(input)
     },
     verifyGitHubToken(input: { token: string }) {

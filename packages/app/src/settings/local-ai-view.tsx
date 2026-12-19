@@ -3,12 +3,14 @@ import { Button } from "@opencode/ui/button"
 import { Icon } from "@opencode/ui/icon"
 import { Switch } from "@opencode/ui/switch"
 import { TextInput } from "@opencode/ui/text-input"
-import { type Component, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js"
+import { type Component, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js"
+import { useConfiguredModel } from "@/providers/models/configured"
 import { useModels } from "@/providers/models/models"
 import { useLanguage } from "@/runtime/i18n/language"
 import { ExternalLink } from "@/runtime/platform/external-link"
 import {
   type LocalAiTaskSnapshot,
+  type LocalGgufFileInfo,
   type LocalHardwareProfile,
   type LocalHuggingFaceModel,
   type LocalRuntimesProbe,
@@ -24,12 +26,15 @@ import { useTabs } from "@/shell/tabs/tabs"
 import { LocalAiImageSection } from "./local-ai-image-view"
 import { saveChatImageMode } from "./local-ai-image"
 import {
+  collectDownloadedLocalModels,
   DEFAULT_LMSTUDIO_ORIGIN,
   DEFAULT_OLLAMA_ORIGIN,
+  type DownloadedLocalModel,
   type EvaluatedLocalModel,
   evaluateLocalHardwareCatalog,
   formatBytesGiB,
   formatDownloadCount,
+  isLocalProviderEndpoint,
   isValidModelTag,
   type LocalExecutionMode,
   type LocalHardwareTier,
@@ -146,12 +151,15 @@ export const SettingsLocalAi: Component<{
   const models = useModels()
   const tabs = useTabs()
   const surface = useSettingsSurface()
+  const configuredModel = useConfiguredModel()
 
   const stored = readStoredEndpoints()
   const [ollamaUrl, setOllamaUrl] = createSignal(stored.ollamaUrl)
   const [lmstudioUrl, setLmstudioUrl] = createSignal(stored.lmstudioUrl)
   const [hardware, setHardware] = createSignal<LocalHardwareProfile | undefined>()
   const [probe, setProbe] = createSignal<LocalRuntimesProbe | undefined>()
+  const [extraGgufFiles, setExtraGgufFiles] = createSignal<LocalGgufFileInfo[]>([])
+  const [selectedDownloadedKey, setSelectedDownloadedKey] = createSignal("")
   const [hfModels, setHfModels] = createSignal<LocalHuggingFaceModel[] | undefined>()
   const [hfLoading, setHfLoading] = createSignal(false)
   const [hfLive, setHfLive] = createSignal(false)
@@ -233,8 +241,9 @@ export const SettingsLocalAi: Component<{
     onCleanup(stopPolling)
   })
 
-  const waitForModelDiscovery = async (providerID: "ollama" | "lmstudio", targetModelID?: string) => {
+  const waitForModelDiscovery = async (providerID: string, targetModelID?: string) => {
     const location = props.directory ? { directory: props.directory } : data.location.default()
+
     for (let attempt = 0; attempt < 14; attempt++) {
       await Promise.all([
         data.location.provider.sync(location).catch(() => undefined),
@@ -242,26 +251,36 @@ export const SettingsLocalAi: Component<{
       ])
       const list = models.list().filter((item) => item.provider.id === providerID)
       const matched = targetModelID ? list.find((item) => item.id === targetModelID) : list[0]
+
       if (matched) {
         global.models.show(list.map((item) => ({ providerID, modelID: item.id })))
         return true
       }
+
       await new Promise((resolve) => setTimeout(resolve, 400))
     }
+
     return false
   }
 
   const syncProviderIntoLarpCode = async (
-    providerID: "ollama" | "lmstudio",
-    baseURL: string,
+    providerID: string,
+    baseURL?: string,
     targetModelID?: string,
     makeDefault = false,
   ) => {
     setSyncingProvider(providerID)
+
     try {
       const defaultModel = makeDefault && targetModelID ? `${providerID}/${targetModelID}` : undefined
       await platform.writeLocalProviderConfig?.({ providerID, baseURL, defaultModel })
-      await waitForModelDiscovery(providerID, targetModelID)
+
+      if (baseURL) {
+        await waitForModelDiscovery(providerID, targetModelID)
+      }
+
+      const location = props.directory ? { directory: props.directory } : data.location.default()
+      await data.location.config.sync(location).catch(() => undefined)
     } finally {
       setSyncingProvider(undefined)
     }
@@ -367,15 +386,19 @@ export const SettingsLocalAi: Component<{
     }
   }
 
-  const activateModelInChat = async (providerID: "ollama" | "lmstudio", modelID: string) => {
+  const activateModelInChat = async (providerID: string, modelID: string) => {
     const dir = props.directory ?? data.location.default()?.directory
+
     if (!dir) return
+
     const key = { providerID, modelID }
     global.models.show([key])
     const found = models.find(key)
-    if (!found) {
+
+    if (!found && (providerID === "ollama" || providerID === "lmstudio")) {
       await syncProviderIntoLarpCode(providerID, providerID === "ollama" ? ollamaUrl() : lmstudioUrl(), modelID)
     }
+
     surface.close()
     await tabs.newDraft(
       { server: ServerConnection.key(serverSdk.server), directory: dir },
@@ -384,13 +407,163 @@ export const SettingsLocalAi: Component<{
     )
   }
 
-  const setAsDefaultModel = async (providerID: "ollama" | "lmstudio", modelID: string) => {
-    const base = providerID === "ollama" ? ollamaUrl() : lmstudioUrl()
-    await syncProviderIntoLarpCode(providerID, base, modelID, true)
+  const providerBaseUrl = (providerID: string) => {
+    if (providerID === "ollama") return ollamaUrl()
+
+    if (providerID === "lmstudio") return lmstudioUrl()
+
+    return undefined
+  }
+
+  const setAsDefaultModel = async (providerID: string, modelID: string) => {
+    await syncProviderIntoLarpCode(providerID, providerBaseUrl(providerID), modelID, true)
     showToast({
       variant: "success",
       title: language.t("settings.localAi.toast.defaultSet", { model: `${providerID}/${modelID}` }),
     })
+  }
+
+  const setDefaultForDownloaded = async (item: DownloadedLocalModel) => {
+    if (!item.providerID || !item.modelID) return
+
+    await setAsDefaultModel(item.providerID, item.modelID)
+  }
+
+  const importGgufFromPath = async (filePath: string, openInChat = false) => {
+    if (!platform.importLocalGgufModel || taskBusy()) return
+
+    setTask({ taskId: "ui-gguf", phase: "configuring", modelTag: filePath, percent: 15, updatedAt: Date.now() })
+    startPolling()
+
+    try {
+      const outcome = await platform.importLocalGgufModel({ filePath, ollamaUrl: ollamaUrl() })
+      setTask(outcome)
+
+      if (outcome.phase === "error") {
+        showToast({ variant: "error", title: language.t("common.requestFailed"), description: outcome.error })
+        return
+      }
+
+      if (outcome.phase === "cancelled") {
+        showToast({ variant: "default", title: language.t("settings.localAi.toast.cancelled") })
+        return
+      }
+
+      const tag = outcome.modelTag
+
+      if (!tag) return
+
+      await syncProviderIntoLarpCode("ollama", ollamaUrl(), tag, true)
+      await scanSystem()
+      setSelectedDownloadedKey(`ollama:${tag}`)
+      showToast({
+        variant: "success",
+        icon: "circle-check",
+        title: language.t("settings.localAi.toast.modelReady", { model: tag }),
+      })
+
+      if (openInChat) {
+        await activateModelInChat("ollama", tag)
+      }
+    } finally {
+      stopPolling()
+    }
+  }
+
+  const pickLocalGgufFile = async () => {
+    if (!platform.openFilePathPickerDialog || taskBusy()) return
+
+    const picked = await platform.openFilePathPickerDialog({
+      multiple: false,
+      extensions: ["gguf"],
+      title: language.t("settings.localAi.installed.pickGgufTitle"),
+    })
+    const filePath = picked?.[0]
+
+    if (!filePath) return
+
+    const parts = filePath.split(/[\\/]/)
+    const name = parts[parts.length - 1] || filePath
+    setExtraGgufFiles((prev) =>
+      prev.some((entry) => entry.path === filePath) ? prev : [{ name, path: filePath, sizeBytes: 0 }, ...prev],
+    )
+    setSelectedDownloadedKey(`gguf:${filePath}`)
+    await importGgufFromPath(filePath, false)
+  }
+
+  const connectedLocalModels = createMemo(() =>
+    models
+      .list()
+      .filter((item) =>
+        isLocalProviderEndpoint({
+          providerID: item.provider.id,
+          providerName: item.provider.name,
+          apiUrl: item.api.url,
+        }),
+      )
+      .map((item) => ({
+        providerID: item.provider.id,
+        providerName: item.provider.name,
+        modelID: item.id,
+        modelName: item.name,
+      })),
+  )
+
+  const downloadedModels = createMemo(() =>
+    collectDownloadedLocalModels({
+      probe: probe(),
+      connectedLocal: connectedLocalModels(),
+      extraGgufFiles: extraGgufFiles(),
+    }),
+  )
+
+  const isDefaultLocalModel = (providerID?: string, modelID?: string) => {
+    const active = configuredModel()
+
+    if (!active || !providerID || !modelID) return false
+
+    return active.providerID === providerID && active.modelID === modelID
+  }
+
+  createEffect(() => {
+    const list = downloadedModels()
+
+    if (list.length === 0) {
+      setSelectedDownloadedKey("")
+      return
+    }
+
+    const currentKey = selectedDownloadedKey()
+
+    if (currentKey && list.some((item) => item.key === currentKey)) return
+
+    const matchedDefault = list.find((item) => isDefaultLocalModel(item.providerID, item.modelID))
+    setSelectedDownloadedKey((matchedDefault ?? list[0]).key)
+  })
+
+  const selectedDownloadedModel = createMemo(() =>
+    downloadedModels().find((item) => item.key === selectedDownloadedKey()) ?? downloadedModels()[0],
+  )
+
+  const activateDownloadedSelection = async (item: DownloadedLocalModel) => {
+    if (item.source === "gguf" && item.filePath) {
+      await importGgufFromPath(item.filePath, true)
+      return
+    }
+
+    if (item.providerID && item.modelID) {
+      await activateModelInChat(item.providerID, item.modelID)
+    }
+  }
+
+  const downloadedSourceLabel = (source: DownloadedLocalModel["source"], providerName?: string) => {
+    if (source === "ollama") return "Ollama"
+
+    if (source === "lmstudio") return "LM Studio"
+
+    if (source === "gguf") return "GGUF"
+
+    return providerName || "Local"
   }
 
   const installedTags = createMemo(() => (probe()?.ollama.models ?? []).map((item) => item.name))
@@ -582,6 +755,162 @@ export const SettingsLocalAi: Component<{
                   </div>
                 </div>
               )}
+            </Show>
+          </div>
+
+          <div class="local-ai-card" data-settings-target="settings-local-ai-installed">
+            <div class="local-ai-card-header">
+              <div class="flex min-w-0 flex-1 flex-col gap-1">
+                <div class="local-ai-card-title-row">
+                  <Icon name="models" size="small" />
+                  <span class="local-ai-card-title">{language.t("settings.localAi.installed.title")}</span>
+                  <Badge>{downloadedModels().length}</Badge>
+                  <Show when={configuredModel()}>
+                    {(active) => (
+                      <Badge variant="accent">
+                        {language.t("settings.localAi.installed.defaultBadge", {
+                          model: `${active().providerID}/${active().modelID}`,
+                        })}
+                      </Badge>
+                    )}
+                  </Show>
+                </div>
+                <p class="local-ai-card-desc">{language.t("settings.localAi.installed.description")}</p>
+              </div>
+              <div class="local-ai-model-actions">
+                <Show when={platform.openFilePathPickerDialog}>
+                  <Button
+                    size="small"
+                    variant="neutral"
+                    icon="folder"
+                    disabled={taskBusy()}
+                    onClick={() => void pickLocalGgufFile()}
+                  >
+                    {language.t("settings.localAi.installed.pickGguf")}
+                  </Button>
+                </Show>
+              </div>
+            </div>
+
+            <Show
+              when={downloadedModels().length > 0}
+              fallback={<p class="local-ai-card-desc">{language.t("settings.localAi.installed.empty")}</p>}
+            >
+              <div class="local-ai-installed-picker-row">
+                <select
+                  class="local-ai-installed-select"
+                  value={selectedDownloadedKey()}
+                  onChange={(event) => setSelectedDownloadedKey(event.currentTarget.value)}
+                >
+                  <For each={downloadedModels()}>
+                    {(item) => (
+                      <option value={item.key}>
+                        [{downloadedSourceLabel(item.source, item.providerName)}] {item.label}
+                        {item.sizeBytes ? ` (${formatBytesGiB(item.sizeBytes)})` : ""}
+                      </option>
+                    )}
+                  </For>
+                </select>
+                <Show when={selectedDownloadedModel()}>
+                  {(picked) => (
+                    <div class="local-ai-model-actions">
+                      <Button
+                        size="small"
+                        variant="contrast"
+                        icon="arrow-right"
+                        disabled={taskBusy()}
+                        onClick={() => void activateDownloadedSelection(picked())}
+                      >
+                        {picked().source === "gguf"
+                          ? language.t("settings.localAi.installed.importAndUse")
+                          : language.t("settings.localAi.action.useInChat")}
+                      </Button>
+                      <Show when={picked().providerID && picked().modelID}>
+                        <Button
+                          size="small"
+                          variant="neutral"
+                          disabled={syncingProvider() !== undefined || taskBusy()}
+                          onClick={() => void setDefaultForDownloaded(picked())}
+                        >
+                          {language.t("settings.localAi.action.setDefault")}
+                        </Button>
+                      </Show>
+                    </div>
+                  )}
+                </Show>
+              </div>
+
+              <div class="local-ai-installed-list">
+                <For each={downloadedModels()}>
+                  {(item) => {
+                    const isDefault = () => isDefaultLocalModel(item.providerID, item.modelID)
+
+                    return (
+                      <div
+                        class="local-ai-installed-item"
+                        data-active={selectedDownloadedKey() === item.key || isDefault() ? "true" : undefined}
+                        onClick={() => setSelectedDownloadedKey(item.key)}
+                      >
+                        <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <div class="local-ai-card-title-row">
+                            <span class="text-12-medium text-v2-text-text-strong truncate">{item.label}</span>
+                            <Badge>{downloadedSourceLabel(item.source, item.providerName)}</Badge>
+                            <Show when={isDefault()}>
+                              <Badge variant="accent">{language.t("settings.localAi.installed.activeTag")}</Badge>
+                            </Show>
+                            <Show when={item.loaded}>
+                              <Badge>{language.t("settings.localAi.runtime.running")}</Badge>
+                            </Show>
+                          </div>
+                          <span class="text-11-regular text-v2-text-text-muted truncate">
+                            {item.sizeBytes ? formatBytesGiB(item.sizeBytes) : ""}
+                            <Show when={item.sizeBytes && item.detail}> · </Show>
+                            {item.detail}
+                            <Show when={item.connected}>
+                              {" "}
+                              · {language.t("settings.localAi.runtime.connectedToApp")}
+                            </Show>
+                          </span>
+                        </div>
+                        <div class="local-ai-model-actions" onClick={(event) => event.stopPropagation()}>
+                          <Button
+                            size="small"
+                            variant={isDefault() ? "contrast" : "neutral"}
+                            disabled={taskBusy()}
+                            onClick={() => void activateDownloadedSelection(item)}
+                          >
+                            {item.source === "gguf"
+                              ? language.t("settings.localAi.installed.importAndUse")
+                              : language.t("settings.localAi.action.useInChat")}
+                          </Button>
+                          <Show when={item.providerID && item.modelID}>
+                            <Button
+                              size="small"
+                              variant="ghost-muted"
+                              disabled={syncingProvider() !== undefined || taskBusy()}
+                              onClick={() => void setDefaultForDownloaded(item)}
+                            >
+                              {language.t("settings.localAi.action.setDefault")}
+                            </Button>
+                          </Show>
+                          <Show when={item.source === "ollama" && item.modelID}>
+                            {(tag) => (
+                              <Button
+                                size="small"
+                                variant="ghost-muted"
+                                icon="trash"
+                                disabled={deletingTag() === tag() || taskBusy()}
+                                aria-label={language.t("common.delete")}
+                                onClick={() => void handleDeleteModel(tag())}
+                              />
+                            )}
+                          </Show>
+                        </div>
+                      </div>
+                    )
+                  }}
+                </For>
+              </div>
             </Show>
           </div>
 
@@ -862,13 +1191,22 @@ export const SettingsLocalAi: Component<{
                             <span class="text-12-medium text-v2-text-text-strong truncate">{item.name}</span>
                             <span class="text-11-regular text-v2-text-text-muted">{item.id}</span>
                           </div>
-                          <Button
-                            size="small"
-                            variant="neutral"
-                            onClick={() => void activateModelInChat("lmstudio", item.id)}
-                          >
-                            {language.t("settings.localAi.action.useInChat")}
-                          </Button>
+                          <div class="local-ai-model-actions">
+                            <Button
+                              size="small"
+                              variant="neutral"
+                              onClick={() => void activateModelInChat("lmstudio", item.id)}
+                            >
+                              {language.t("settings.localAi.action.useInChat")}
+                            </Button>
+                            <Button
+                              size="small"
+                              variant="ghost-muted"
+                              onClick={() => void setAsDefaultModel("lmstudio", item.id)}
+                            >
+                              {language.t("settings.localAi.action.setDefault")}
+                            </Button>
+                          </div>
                         </div>
                       )}
                     </For>

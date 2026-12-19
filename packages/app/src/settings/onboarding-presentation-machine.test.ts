@@ -39,6 +39,7 @@ describe("onboarding presentation machine", () => {
     const jumped = replay([
       { type: "open" },
       { type: "step.select", step: "features" },
+      { type: "feature.select", feature: "workflow" },
       { type: "feature.select", feature: "liquidGlass" },
     ])
 

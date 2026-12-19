@@ -89,12 +89,13 @@ export type ElectronAPI = {
   probeLocalRuntimes(input?: { ollamaUrl?: string; lmstudioUrl?: string }): Promise<LocalRuntimesProbe>
   ensureOllamaReady(input?: { ollamaUrl?: string }): Promise<LocalAiTaskSnapshot>
   pullLocalModel(input: { modelTag: string; ollamaUrl?: string }): Promise<LocalAiTaskSnapshot>
+  importLocalGgufModel(input: { filePath: string; modelName?: string; ollamaUrl?: string }): Promise<LocalAiTaskSnapshot>
   deleteLocalOllamaModel(input: { modelTag: string; ollamaUrl?: string }): Promise<{ ok: boolean; error?: string }>
   getLocalAiTaskStatus(): Promise<LocalAiTaskSnapshot>
   cancelLocalAiTask(): Promise<{ cancelled: boolean }>
   writeLocalProviderConfig(input: {
-    providerID: "ollama" | "lmstudio"
-    baseURL: string
+    providerID: string
+    baseURL?: string
     defaultModel?: string
   }): Promise<{ path: string }>
   verifyGitHubToken(input: { token: string }): Promise<GitHubVerifyResult>

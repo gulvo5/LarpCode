@@ -72,6 +72,12 @@ export type LocalLmStudioModelInfo = {
   loaded?: boolean
 }
 
+export type LocalGgufFileInfo = {
+  name: string
+  path: string
+  sizeBytes: number
+}
+
 export type LocalRuntimesProbe = {
   ollama: {
     status: "running" | "stopped" | "not_installed"
@@ -89,6 +95,7 @@ export type LocalRuntimesProbe = {
     models: LocalLmStudioModelInfo[]
     error?: string
   }
+  ggufFiles?: LocalGgufFileInfo[]
 }
 
 export type LocalHuggingFaceModel = {
@@ -464,6 +471,13 @@ type PlatformBase = {
   /** Auto-install/start Ollama if needed and pull the specified model tag (desktop only) */
   pullLocalModel?(input: { modelTag: string; ollamaUrl?: string }): Promise<LocalAiTaskSnapshot>
 
+  /** Register a locally downloaded .gguf model file in Ollama (desktop only) */
+  importLocalGgufModel?(input: {
+    filePath: string
+    modelName?: string
+    ollamaUrl?: string
+  }): Promise<LocalAiTaskSnapshot>
+
   /** Delete a locally pulled Ollama model (desktop only) */
   deleteLocalOllamaModel?(input: { modelTag: string; ollamaUrl?: string }): Promise<{ ok: boolean; error?: string }>
 
@@ -475,8 +489,8 @@ type PlatformBase = {
 
   /** Persist local provider endpoint / optional default model in global config and trigger immediate rescan */
   writeLocalProviderConfig?(input: {
-    providerID: "ollama" | "lmstudio"
-    baseURL: string
+    providerID: string
+    baseURL?: string
     defaultModel?: string
   }): Promise<{ path: string }>
 

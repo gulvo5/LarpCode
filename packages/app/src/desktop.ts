@@ -19,6 +19,7 @@ export {
   type ImageModelSource,
   type LocalAiTaskPhase,
   type LocalAiTaskSnapshot,
+  type LocalGgufFileInfo,
   type LocalGpuInfo,
   type LocalHardwareProfile,
   type LocalHuggingFaceModel,

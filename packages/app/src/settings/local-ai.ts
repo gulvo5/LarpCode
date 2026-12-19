@@ -1,4 +1,23 @@
-import type { LocalHardwareProfile, LocalHuggingFaceModel } from "@/runtime/platform/platform"
+import type {
+  LocalGgufFileInfo,
+  LocalHardwareProfile,
+  LocalHuggingFaceModel,
+  LocalRuntimesProbe,
+} from "@/runtime/platform/platform"
+
+export type DownloadedLocalModel = {
+  readonly key: string
+  readonly source: "ollama" | "lmstudio" | "provider" | "gguf"
+  readonly label: string
+  readonly providerID?: string
+  readonly modelID?: string
+  readonly providerName?: string
+  readonly sizeBytes?: number
+  readonly detail?: string
+  readonly filePath?: string
+  readonly connected?: boolean
+  readonly loaded?: boolean
+}
 
 export const DEFAULT_OLLAMA_ORIGIN = "http://127.0.0.1:11434"
 export const DEFAULT_LMSTUDIO_ORIGIN = "http://127.0.0.1:1234"
@@ -574,4 +593,117 @@ export function evaluateLocalHardwareCatalog(
     evaluations,
     topPick,
   }
+}
+
+export function isLocalProviderEndpoint(input: {
+  readonly providerID: string
+  readonly providerName?: string
+  readonly apiUrl?: string
+}): boolean {
+  const id = input.providerID.toLowerCase()
+
+  if (id === "ollama" || id === "lmstudio") return true
+
+  const name = (input.providerName ?? "").toLowerCase()
+
+  if (/\b(?:local|ollama|lm studio|lmstudio|llama\.cpp|llamacpp)\b/.test(name)) return true
+
+  const url = (input.apiUrl ?? "").toLowerCase()
+
+  return /^https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?/i.test(url)
+}
+
+export function collectDownloadedLocalModels(input: {
+  readonly probe?: LocalRuntimesProbe
+  readonly connectedLocal?: readonly {
+    readonly providerID: string
+    readonly providerName: string
+    readonly modelID: string
+    readonly modelName: string
+  }[]
+  readonly extraGgufFiles?: readonly LocalGgufFileInfo[]
+}): readonly DownloadedLocalModel[] {
+  const results: DownloadedLocalModel[] = []
+  const connectedKeys = new Set(
+    (input.connectedLocal ?? []).map((item) => `${item.providerID}:${item.modelID}`),
+  )
+
+  for (const model of input.probe?.ollama.models ?? []) {
+    const key = `ollama:${model.name}`
+    const detail = [model.parameterSize, model.quantization].filter(Boolean).join(" · ")
+    results.push({
+      key,
+      source: "ollama",
+      label: model.name,
+      providerID: "ollama",
+      modelID: model.name,
+      providerName: "Ollama",
+      sizeBytes: model.sizeBytes > 0 ? model.sizeBytes : undefined,
+      detail: detail || undefined,
+      connected: connectedKeys.has(key),
+      loaded: input.probe?.ollama.runningModels.includes(model.name) ?? false,
+    })
+  }
+
+  for (const model of input.probe?.lmstudio.models ?? []) {
+    const key = `lmstudio:${model.id}`
+    const detail = [
+      model.architecture,
+      model.contextLength ? `${Math.round(model.contextLength / 1024)}K ctx` : undefined,
+    ]
+      .filter(Boolean)
+      .join(" · ")
+    results.push({
+      key,
+      source: "lmstudio",
+      label: model.name || model.id,
+      providerID: "lmstudio",
+      modelID: model.id,
+      providerName: "LM Studio",
+      detail: detail || model.id,
+      connected: connectedKeys.has(key),
+      loaded: model.loaded,
+    })
+  }
+
+  const knownKeys = new Set(results.map((item) => item.key))
+
+  for (const item of input.connectedLocal ?? []) {
+    const key = `${item.providerID}:${item.modelID}`
+
+    if (knownKeys.has(key)) continue
+
+    knownKeys.add(key)
+    results.push({
+      key,
+      source: "provider",
+      label: item.modelName || item.modelID,
+      providerID: item.providerID,
+      modelID: item.modelID,
+      providerName: item.providerName,
+      detail: item.modelID !== item.modelName ? item.modelID : item.providerName,
+      connected: true,
+    })
+  }
+
+  const seenPaths = new Set<string>()
+  const ggufs = [...(input.extraGgufFiles ?? []), ...(input.probe?.ggufFiles ?? [])]
+
+  for (const file of ggufs) {
+    const normalizedPath = file.path.trim()
+
+    if (!normalizedPath || seenPaths.has(normalizedPath)) continue
+
+    seenPaths.add(normalizedPath)
+    results.push({
+      key: `gguf:${normalizedPath}`,
+      source: "gguf",
+      label: file.name,
+      sizeBytes: file.sizeBytes > 0 ? file.sizeBytes : undefined,
+      filePath: normalizedPath,
+      detail: normalizedPath,
+    })
+  }
+
+  return results
 }

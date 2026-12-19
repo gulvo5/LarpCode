@@ -1,6 +1,6 @@
 export type PresentationStep = "intro" | "account" | "features"
 
-export type QuickFeatureId = "memory" | "liquidGlass" | "background" | "chatStyle" | "notifications"
+export type QuickFeatureId = "memory" | "liquidGlass" | "background" | "chatStyle" | "workflow" | "notifications"
 
 export type PresentationDirection = "forward" | "backward"
 

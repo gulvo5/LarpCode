@@ -66,11 +66,88 @@ const BACKGROUND_PRESETS: readonly {
     | "onboarding.presentation.feature.background.presetAurora"
     | "onboarding.presentation.feature.background.presetPrism"
     | "onboarding.presentation.feature.background.presetEarth"
+    | "onboarding.presentation.feature.background.presetPlanets"
+    | "onboarding.presentation.feature.background.presetMesh"
+    | "onboarding.presentation.feature.background.presetGrain"
 }[] = [
   { kind: "none", labelKey: "onboarding.presentation.feature.background.presetNone" },
   { kind: "aurora", labelKey: "onboarding.presentation.feature.background.presetAurora" },
   { kind: "black-prism", labelKey: "onboarding.presentation.feature.background.presetPrism" },
   { kind: "earthrise", labelKey: "onboarding.presentation.feature.background.presetEarth" },
+  { kind: "planet-scale", labelKey: "onboarding.presentation.feature.background.presetPlanets" },
+  { kind: "mesh", labelKey: "onboarding.presentation.feature.background.presetMesh" },
+  { kind: "grain", labelKey: "onboarding.presentation.feature.background.presetGrain" },
+]
+
+const PANEL_DENSITY_PRESETS: readonly {
+  readonly value: number
+  readonly labelKey:
+    | "onboarding.presentation.feature.background.opacitySolid"
+    | "onboarding.presentation.feature.background.opacityBalanced"
+    | "onboarding.presentation.feature.background.opacityAiry"
+}[] = [
+  { value: 0.86, labelKey: "onboarding.presentation.feature.background.opacitySolid" },
+  { value: 0.72, labelKey: "onboarding.presentation.feature.background.opacityBalanced" },
+  { value: 0.55, labelKey: "onboarding.presentation.feature.background.opacityAiry" },
+]
+
+const GLASS_INTENSITY_PRESETS: readonly {
+  readonly id: "light" | "balanced" | "deep"
+  readonly labelKey:
+    | "onboarding.presentation.feature.liquidGlass.presetLight"
+    | "onboarding.presentation.feature.liquidGlass.presetBalanced"
+    | "onboarding.presentation.feature.liquidGlass.presetDeep"
+  readonly blur: number
+  readonly refraction: number
+  readonly vibrancy: number
+  readonly highlight: number
+  readonly dispersion: number
+  readonly tintOpacity: number
+}[] = [
+  {
+    id: "light",
+    labelKey: "onboarding.presentation.feature.liquidGlass.presetLight",
+    blur: 4,
+    refraction: 18,
+    vibrancy: 1.45,
+    highlight: 0.38,
+    dispersion: 0.15,
+    tintOpacity: 0.24,
+  },
+  {
+    id: "balanced",
+    labelKey: "onboarding.presentation.feature.liquidGlass.presetBalanced",
+    blur: 6,
+    refraction: 32,
+    vibrancy: 1.65,
+    highlight: 0.55,
+    dispersion: 0.38,
+    tintOpacity: 0.2,
+  },
+  {
+    id: "deep",
+    labelKey: "onboarding.presentation.feature.liquidGlass.presetDeep",
+    blur: 10,
+    refraction: 48,
+    vibrancy: 1.9,
+    highlight: 0.72,
+    dispersion: 0.75,
+    tintOpacity: 0.16,
+  },
+]
+
+const GLASS_SCROLL_LINES: readonly {
+  readonly text: string
+  readonly tone: "display" | "code" | "accent" | "base"
+}[] = [
+  { text: "LARPCODE // LIQUID GLASS", tone: "display" },
+  { text: "const refraction = sampleRoundedRectLensOffset(nx, ny)", tone: "code" },
+  { text: "Optical Refraction · Chromatic Bevel · Specular Rim", tone: "base" },
+  { text: "Qwen4-35B-A3B · GitHub MCP · Cross-Session Memory", tone: "accent" },
+  { text: "backdrop-filter: blur(6px) url(#oc-liquid-glass-panel)", tone: "code" },
+  { text: "AI Workspace · Streaming Responses · Instant Diffs", tone: "base" },
+  { text: "LIQUID GLASS SHADER", tone: "display" },
+  { text: "vibrancy: 1.65 · highlight: 0.55 · dispersion: 0.38", tone: "code" },
 ]
 
 const [presentationSignal, setPresentationSignal] = createSignal<PresentationState>(INITIAL_PRESENTATION_STATE)
@@ -93,9 +170,18 @@ function statusLabelKey(status: ProfileStatus) {
 }
 
 function asciiPreviewPiece(kind: AppearanceBackgroundKind): ActiveAsciiBackgroundPieceId | undefined {
-  if ((kind === "black-prism" || kind === "earthrise") && isActiveAsciiBackgroundPieceId(kind)) return kind
+  if (
+    (kind === "black-prism" || kind === "earthrise" || kind === "planet-scale") &&
+    isActiveAsciiBackgroundPieceId(kind)
+  ) {
+    return kind
+  }
 
   return undefined
+}
+
+function isShaderBackground(kind: AppearanceBackgroundKind): kind is "aurora" | "mesh" | "grain" {
+  return kind === "aurora" || kind === "mesh" || kind === "grain"
 }
 
 function FullscreenOnboardingPresentation() {
@@ -252,9 +338,14 @@ function FullscreenOnboardingPresentation() {
   }
 
   const memoryEnabled = () => settings.memory.enabled()
-  const liquidGlassEnabled = () => settings.appearance.liquidGlass().enabled
-  const backgroundKind = () => settings.appearance.background().kind
+  const memoryAutoCapture = () => settings.memory.autoCapture()
+  const shareProfileWithAi = () => settings.profile.includeInPrompt()
+  const liquidGlassState = () => settings.appearance.liquidGlass()
+  const liquidGlassEnabled = () => liquidGlassState().enabled
+  const backgroundState = () => settings.appearance.background()
+  const backgroundKind = () => backgroundState().kind
   const chatBubblesEnabled = () => settings.appearance.chatStyle().bubbleStyle === "bubbles"
+  const steerEnabled = () => settings.general.followUpBehavior() === "steer"
   const alertsEnabled = () => settings.notifications.agent() || settings.sounds.agentEnabled()
 
   const toggleMemory = (value: boolean) => {
@@ -264,6 +355,26 @@ function FullscreenOnboardingPresentation() {
   const toggleLiquidGlass = (value: boolean) => {
     settings.appearance.setLiquidGlass({ enabled: value })
   }
+
+  const applyGlassPreset = (preset: (typeof GLASS_INTENSITY_PRESETS)[number]) => {
+    settings.appearance.setLiquidGlass({
+      enabled: true,
+      blur: preset.blur,
+      refraction: preset.refraction,
+      vibrancy: preset.vibrancy,
+      highlight: preset.highlight,
+      dispersion: preset.dispersion,
+      tintOpacity: preset.tintOpacity,
+    })
+  }
+
+  const activeGlassPresetId = createMemo(() => {
+    const state = liquidGlassState()
+
+    if (!state.enabled) return undefined
+
+    return GLASS_INTENSITY_PRESETS.find((preset) => Math.abs(preset.refraction - state.refraction) <= 4)?.id
+  })
 
   const setQuickBackground = (kind: AppearanceBackgroundKind) => {
     settings.appearance.setBackground({ kind })
@@ -277,6 +388,10 @@ function FullscreenOnboardingPresentation() {
     settings.appearance.setChatStyle({ bubbleStyle: value ? "bubbles" : "default" })
   }
 
+  const toggleSteerMode = (value: boolean) => {
+    settings.general.setFollowUpBehavior(value ? "steer" : "queue")
+  }
+
   const toggleAlerts = (value: boolean) => {
     settings.notifications.setAgent(value)
     settings.notifications.setErrors(value)
@@ -285,17 +400,20 @@ function FullscreenOnboardingPresentation() {
 
   const enableRecommended = () => {
     toggleMemory(true)
+    settings.memory.setAutoCapture(true)
+    settings.profile.setIncludeInPrompt(true)
     toggleLiquidGlass(true)
 
     if (backgroundKind() === "none") setQuickBackground("aurora")
     toggleChatBubbles(true)
+    toggleSteerMode(true)
     toggleAlerts(true)
   }
 
   const quickFeatureRows = createMemo<
     readonly {
       readonly id: QuickFeatureId
-      readonly icon: "brain" | "appearance" | "sliders" | "comment" | "notifications"
+      readonly icon: "brain" | "appearance" | "sliders" | "comment" | "arrow-right" | "notifications"
       readonly title: string
       readonly description: string
       readonly checked: () => boolean
@@ -333,6 +451,14 @@ function FullscreenOnboardingPresentation() {
       description: language.t("onboarding.presentation.feature.chatStyle.description"),
       checked: chatBubblesEnabled,
       onToggle: toggleChatBubbles,
+    },
+    {
+      id: "workflow",
+      icon: "arrow-right",
+      title: language.t("onboarding.presentation.feature.workflow.title"),
+      description: language.t("onboarding.presentation.feature.workflow.description"),
+      checked: steerEnabled,
+      onToggle: toggleSteerMode,
     },
     {
       id: "notifications",
@@ -781,27 +907,47 @@ function FullscreenOnboardingPresentation() {
                         <div class="welcome-example-swap">
                           <SolidSwitch>
                         <Match when={activeFeature() === "memory"}>
-                          <div class="flex flex-col gap-2.5">
-                            <div class="welcome-example-chat-msg" data-role="user" data-bubble="bubbles">
-                              {language.t("onboarding.presentation.feature.memory.exampleUser1", {
-                                name: displayName(),
-                              })}
-                            </div>
-                            <Show when={memoryEnabled()}>
-                              <div class="flex items-center gap-2 text-11-medium text-v2-text-text-accent">
-                                <Icon name="brain" size="small" />
-                                <span>{language.t("onboarding.presentation.feature.memory.exampleSaved")}</span>
+                          <div class="flex flex-col gap-3">
+                            <div class="flex flex-col gap-2">
+                              <div class="welcome-example-chat-msg" data-role="user" data-bubble="bubbles">
+                                {language.t("onboarding.presentation.feature.memory.exampleUser1", {
+                                  name: displayName(),
+                                })}
                               </div>
-                            </Show>
-                            <div class="welcome-example-chat-msg" data-role="user" data-bubble="bubbles">
-                              {language.t("onboarding.presentation.feature.memory.exampleUser2")}
+                              <Show when={memoryEnabled()}>
+                                <div class="flex items-center gap-2 text-11-medium text-v2-text-text-accent">
+                                  <Icon name="brain" size="small" />
+                                  <span>{language.t("onboarding.presentation.feature.memory.exampleSaved")}</span>
+                                </div>
+                              </Show>
+                              <div class="welcome-example-chat-msg" data-role="user" data-bubble="bubbles">
+                                {language.t("onboarding.presentation.feature.memory.exampleUser2")}
+                              </div>
+                              <div class="welcome-example-chat-msg" data-bubble="bubbles">
+                                {memoryEnabled()
+                                  ? language.t("onboarding.presentation.feature.memory.exampleReplyOn", {
+                                      name: displayName(),
+                                    })
+                                  : language.t("onboarding.presentation.feature.memory.exampleReplyOff")}
+                              </div>
                             </div>
-                            <div class="welcome-example-chat-msg" data-bubble="bubbles">
-                              {memoryEnabled()
-                                ? language.t("onboarding.presentation.feature.memory.exampleReplyOn", {
-                                    name: displayName(),
-                                  })
-                                : language.t("onboarding.presentation.feature.memory.exampleReplyOff")}
+
+                            <div class="welcome-subcontrols">
+                              <label class="welcome-subtoggle-row">
+                                <span>{language.t("onboarding.presentation.feature.memory.autoCapture")}</span>
+                                <Switch
+                                  checked={memoryAutoCapture()}
+                                  disabled={!memoryEnabled()}
+                                  onChange={(checked) => settings.memory.setAutoCapture(checked)}
+                                />
+                              </label>
+                              <label class="welcome-subtoggle-row">
+                                <span>{language.t("onboarding.presentation.feature.memory.shareProfile")}</span>
+                                <Switch
+                                  checked={shareProfileWithAi()}
+                                  onChange={(checked) => settings.profile.setIncludeInPrompt(checked)}
+                                />
+                              </label>
                             </div>
                           </div>
                         </Match>
@@ -809,25 +955,83 @@ function FullscreenOnboardingPresentation() {
                         <Match when={activeFeature() === "liquidGlass"}>
                           <div class="flex flex-col gap-3">
                             <div class="welcome-glass-demo-stage">
-                              <div
-                                class="welcome-glass-demo-panel"
-                                data-glass={liquidGlassEnabled() ? "true" : undefined}
-                              >
-                                <div class="flex flex-col gap-0.5">
-                                  <span class="text-13-semibold text-v2-text-text-strong">
-                                    {language.t("onboarding.presentation.feature.liquidGlass.cardTitle")}
-                                  </span>
-                                  <span class="text-11-regular text-v2-text-text-muted">
-                                    {liquidGlassEnabled()
-                                      ? language.t("onboarding.presentation.feature.liquidGlass.cardOn")
-                                      : language.t("onboarding.presentation.feature.liquidGlass.cardOff")}
-                                  </span>
+                              <div class="welcome-glass-scroll-viewport" aria-hidden="true">
+                                <div class="welcome-glass-scroll-track">
+                                  <For each={[0, 1]}>
+                                    {() => (
+                                      <div class="welcome-glass-scroll-block">
+                                        <For each={GLASS_SCROLL_LINES}>
+                                          {(line) => (
+                                            <span class="welcome-glass-scroll-line" data-tone={line.tone}>
+                                              {line.text}
+                                            </span>
+                                          )}
+                                        </For>
+                                      </div>
+                                    )}
+                                  </For>
                                 </div>
-                                <Button size="small" variant="contrast" onClick={() => toggleLiquidGlass(!liquidGlassEnabled())}>
+                              </div>
+
+                              <button
+                                type="button"
+                                class="welcome-glass-square"
+                                data-glass={liquidGlassEnabled() ? "true" : undefined}
+                                style={{
+                                  "--welcome-lg-blur": `${Math.max(4, Math.round(liquidGlassState().blur))}px`,
+                                  "--welcome-lg-tint": `${Number(liquidGlassState().tintOpacity.toFixed(2))}`,
+                                }}
+                                onClick={() => toggleLiquidGlass(!liquidGlassEnabled())}
+                              >
+                                <Icon name="appearance" size="large" />
+                                <span class="text-14-semibold text-v2-text-text-strong">
+                                  {language.t("onboarding.presentation.feature.liquidGlass.cardTitle")}
+                                </span>
+                                <Badge appearance="compact" variant={liquidGlassEnabled() ? "accent" : "subtle"}>
                                   {liquidGlassEnabled()
                                     ? language.t("onboarding.presentation.features.enabled")
                                     : language.t("onboarding.presentation.features.disabled")}
-                                </Button>
+                                </Badge>
+                              </button>
+                            </div>
+
+                            <div class="welcome-subcontrols">
+                              <div class="welcome-preset-strip">
+                                <div class="welcome-bg-preset-row">
+                                  <For each={GLASS_INTENSITY_PRESETS}>
+                                    {(preset) => (
+                                      <button
+                                        type="button"
+                                        class="profile-chip"
+                                        data-active={activeGlassPresetId() === preset.id ? "true" : undefined}
+                                        onClick={() => applyGlassPreset(preset)}
+                                      >
+                                        {language.t(preset.labelKey)}
+                                      </button>
+                                    )}
+                                  </For>
+                                  <button
+                                    type="button"
+                                    class="profile-chip"
+                                    data-active={
+                                      liquidGlassEnabled() && liquidGlassState().dispersion > 0.25 ? "true" : undefined
+                                    }
+                                    onClick={() =>
+                                      settings.appearance.setLiquidGlass({
+                                        enabled: true,
+                                        dispersion: liquidGlassState().dispersion > 0.25 ? 0 : 0.65,
+                                      })
+                                    }
+                                  >
+                                    {language.t("onboarding.presentation.feature.liquidGlass.chromatic")}
+                                  </button>
+                                </div>
+                                <span class="text-11-regular text-v2-text-text-faint">
+                                  {language.t("onboarding.presentation.feature.liquidGlass.metrics", {
+                                    blur: String(Math.round(liquidGlassState().blur)),
+                                    refraction: String(Math.round(liquidGlassState().refraction)),
+                                  })}
+                                </span>
                               </div>
                             </div>
                           </div>
@@ -839,10 +1043,10 @@ function FullscreenOnboardingPresentation() {
                               <Show when={asciiPreviewPiece(backgroundKind())}>
                                 {(piece) => <AsciiBackground piece={piece()} class="app-background-media" />}
                               </Show>
-                              <Show when={backgroundKind() === "aurora"}>
+                              <Show when={isShaderBackground(backgroundKind())}>
                                 <div
                                   class="app-background-media app-background-shader"
-                                  data-shader="aurora"
+                                  data-shader={backgroundKind()}
                                   style={{
                                     "--bg-shader-base": "var(--v2-background-bg-deep)",
                                     "--bg-shader-accent": "var(--v2-background-bg-accent)",
@@ -866,30 +1070,127 @@ function FullscreenOnboardingPresentation() {
                                 )}
                               </For>
                             </div>
+
+                            <div class="welcome-subcontrols">
+                              <div class="welcome-preset-strip">
+                                <span class="text-11-medium text-v2-text-text-muted">
+                                  {language.t("onboarding.presentation.feature.background.opacityLabel")}
+                                </span>
+                                <div class="welcome-bg-preset-row">
+                                  <For each={PANEL_DENSITY_PRESETS}>
+                                    {(preset) => (
+                                      <button
+                                        type="button"
+                                        class="profile-chip"
+                                        data-active={
+                                          Math.abs(backgroundState().panelOpacity - preset.value) <= 0.04
+                                            ? "true"
+                                            : undefined
+                                        }
+                                        onClick={() =>
+                                          settings.appearance.setBackground({ panelOpacity: preset.value })
+                                        }
+                                      >
+                                        {language.t(preset.labelKey)}
+                                      </button>
+                                    )}
+                                  </For>
+                                </div>
+                              </div>
+                            </div>
                           </div>
                         </Match>
 
                         <Match when={activeFeature() === "chatStyle"}>
-                          <div class="flex flex-col gap-2.5">
-                            <div
-                              class="welcome-example-chat-msg"
-                              data-role="user"
-                              data-bubble={chatBubblesEnabled() ? "bubbles" : "default"}
-                            >
-                              {language.t("onboarding.presentation.feature.chatStyle.samplePrompt")}
+                          <div class="flex flex-col gap-3">
+                            <div class="flex flex-col gap-2">
+                              <div
+                                class="welcome-example-chat-msg"
+                                data-role="user"
+                                data-bubble={chatBubblesEnabled() ? "bubbles" : "default"}
+                              >
+                                {language.t("onboarding.presentation.feature.chatStyle.samplePrompt")}
+                              </div>
+                              <div
+                                class="welcome-example-chat-msg"
+                                data-bubble={chatBubblesEnabled() ? "bubbles" : "default"}
+                              >
+                                {language.t("onboarding.presentation.feature.chatStyle.sampleReply")}
+                              </div>
                             </div>
-                            <div
-                              class="welcome-example-chat-msg"
-                              data-bubble={chatBubblesEnabled() ? "bubbles" : "default"}
-                            >
-                              {language.t("onboarding.presentation.feature.chatStyle.sampleReply")}
+
+                            <div class="welcome-subcontrols">
+                              <div class="welcome-subtoggle-row">
+                                <span>{language.t("onboarding.presentation.feature.chatStyle.tabsLabel")}</span>
+                                <div class="welcome-bg-preset-row">
+                                  <button
+                                    type="button"
+                                    class="profile-chip"
+                                    data-active={settings.appearance.tabPosition() === "vertical" ? "true" : undefined}
+                                    onClick={() => settings.appearance.setTabLayout("vertical")}
+                                  >
+                                    {language.t("onboarding.presentation.feature.chatStyle.tabsSide")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="profile-chip"
+                                    data-active={settings.appearance.tabPosition() === "horizontal" ? "true" : undefined}
+                                    onClick={() => settings.appearance.setTabLayout("horizontal")}
+                                  >
+                                    {language.t("onboarding.presentation.feature.chatStyle.tabsTop")}
+                                  </button>
+                                </div>
+                              </div>
+                              <label class="welcome-subtoggle-row">
+                                <span>{language.t("onboarding.presentation.feature.chatStyle.wrapCode")}</span>
+                                <Switch
+                                  checked={settings.general.wrapCodeBlocks()}
+                                  onChange={(checked) => settings.general.setWrapCodeBlocks(checked)}
+                                />
+                              </label>
+                              <label class="welcome-subtoggle-row">
+                                <span>{language.t("onboarding.presentation.feature.chatStyle.turnDiffs")}</span>
+                                <Switch
+                                  checked={settings.general.showTurnDiffs()}
+                                  onChange={(checked) => settings.general.setShowTurnDiffs(checked)}
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        </Match>
+
+                        <Match when={activeFeature() === "workflow"}>
+                          <div class="flex flex-col gap-3">
+                            <div class="welcome-example-chat-msg" data-role="user" data-bubble="bubbles">
+                              {steerEnabled()
+                                ? language.t("onboarding.presentation.feature.workflow.steerMode")
+                                : language.t("onboarding.presentation.feature.workflow.queueMode")}
+                            </div>
+                            <div class="welcome-example-chat-msg" data-bubble="bubbles">
+                              {steerEnabled()
+                                ? language.t("onboarding.presentation.feature.workflow.sampleOn")
+                                : language.t("onboarding.presentation.feature.workflow.sampleOff")}
+                            </div>
+
+                            <div class="welcome-subcontrols">
+                              <label class="welcome-subtoggle-row">
+                                <span>{language.t("onboarding.presentation.feature.workflow.steerMode")}</span>
+                                <Switch checked={steerEnabled()} onChange={toggleSteerMode} />
+                              </label>
+                              <label class="welcome-subtoggle-row">
+                                <span>{language.t("onboarding.presentation.feature.workflow.autoApprove")}</span>
+                                <Switch
+                                  checked={settings.permissions.autoApproveDefault()}
+                                  onChange={(checked) => settings.permissions.setAutoApproveDefault(checked)}
+                                />
+                              </label>
                             </div>
                           </div>
                         </Match>
 
                         <Match when={activeFeature() === "notifications"}>
                           <div class="flex flex-col gap-3">
-                            <div class="profile-hero-card p-4">
+                            <div class="profile-hero-card p-3.5">
                               <div class="flex items-start justify-between gap-3">
                                 <div class="flex items-start gap-2.5">
                                   <Icon
@@ -918,6 +1219,40 @@ function FullscreenOnboardingPresentation() {
                                     : language.t("onboarding.presentation.features.disabled")}
                                 </Badge>
                               </div>
+                            </div>
+
+                            <div class="welcome-subcontrols">
+                              <label class="welcome-subtoggle-row">
+                                <span>{language.t("onboarding.presentation.feature.notifications.agent")}</span>
+                                <Switch
+                                  checked={settings.notifications.agent()}
+                                  onChange={(checked) => settings.notifications.setAgent(checked)}
+                                />
+                              </label>
+                              <label class="welcome-subtoggle-row">
+                                <span>{language.t("onboarding.presentation.feature.notifications.prompts")}</span>
+                                <Switch
+                                  checked={settings.notifications.permissions() || settings.notifications.questions()}
+                                  onChange={(checked) => {
+                                    settings.notifications.setPermissions(checked)
+                                    settings.notifications.setQuestions(checked)
+                                  }}
+                                />
+                              </label>
+                              <label class="welcome-subtoggle-row">
+                                <span>{language.t("onboarding.presentation.feature.notifications.soundAgent")}</span>
+                                <Switch
+                                  checked={settings.sounds.agentEnabled()}
+                                  onChange={(checked) => settings.sounds.setAgentEnabled(checked)}
+                                />
+                              </label>
+                              <label class="welcome-subtoggle-row">
+                                <span>{language.t("onboarding.presentation.feature.notifications.soundUi")}</span>
+                                <Switch
+                                  checked={settings.sounds.interfaceEnabled()}
+                                  onChange={(checked) => settings.sounds.setInterfaceEnabled(checked)}
+                                />
+                              </label>
                             </div>
                           </div>
                         </Match>

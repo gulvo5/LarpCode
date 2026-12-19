@@ -1,5 +1,6 @@
 import type {
   LocalAiTaskSnapshot,
+  LocalGgufFileInfo,
   LocalGpuInfo,
   LocalHardwareProfile,
   LocalHuggingFaceModel,
@@ -473,7 +474,82 @@ async function findLmStudioBinary() {
   return resolveExecutable(candidates, "lms")
 }
 
-/** Probes running/installed Ollama and LM Studio servers and retrieves local model inventories. */
+const MIN_GGUF_BYTES = 50 * 1024 * 1024
+const MAX_SCANNED_GGUF_FILES = 60
+
+async function scanLocalGgufFiles(): Promise<LocalGgufFileInfo[]> {
+  const home = os.homedir()
+  const roots = [
+    path.join(home, "Downloads"),
+    path.join(home, ".lmstudio", "models"),
+    path.join(home, ".cache", "lm-studio", "models"),
+    path.join(home, ".larpcode", "models"),
+    path.join(home, ".cache", "huggingface", "hub"),
+    path.join(home, "Models"),
+  ]
+
+  const found: LocalGgufFileInfo[] = []
+  const seenPaths = new Set<string>()
+  const deadline = Date.now() + 1_200
+
+  const walk = async (dir: string, depth: number) => {
+    if (depth > 4 || found.length >= MAX_SCANNED_GGUF_FILES || Date.now() > deadline) return
+
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => [])
+
+    for (const entry of entries) {
+      if (found.length >= MAX_SCANNED_GGUF_FILES || Date.now() > deadline) break
+
+      const full = path.join(dir, entry.name)
+
+      if (entry.isDirectory()) {
+        if (entry.name.startsWith("node_modules") || entry.name === ".git") continue
+        await walk(full, depth + 1)
+        continue
+      }
+
+      if (!entry.isFile() || !/\.gguf$/i.test(entry.name)) continue
+
+      if (/mmproj/i.test(entry.name)) continue
+
+      const real = await fs.realpath(full).catch(() => full)
+
+      if (seenPaths.has(real)) continue
+
+      const stat = await fs.stat(real).catch(() => undefined)
+
+      if (!stat || !stat.isFile() || stat.size < MIN_GGUF_BYTES) continue
+
+      seenPaths.add(real)
+      found.push({
+        name: entry.name,
+        path: real,
+        sizeBytes: stat.size,
+      })
+    }
+  }
+
+  for (const root of roots) {
+    if (fsSync.existsSync(root)) {
+      await walk(root, 0)
+    }
+  }
+
+  return found.toSorted((a, b) => b.sizeBytes - a.sizeBytes)
+}
+
+function sanitizeOllamaModelNameFromPath(filePath: string, overrideName?: string) {
+  const base = overrideName?.trim() || path.basename(filePath).replace(/\.gguf$/i, "")
+  const normalized = base
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 72)
+
+  return normalized || `local-gguf-${Date.now()}`
+}
+
+/** Probes running/installed Ollama and LM Studio servers and retrieves local model inventories and GGUF files. */
 export const probeLocalRuntimes = (input?: {
   readonly ollamaUrl?: string
   readonly lmstudioUrl?: string
@@ -482,13 +558,14 @@ export const probeLocalRuntimes = (input?: {
     const ollamaUrl = normalizeHttpRoot(input?.ollamaUrl, DEFAULT_OLLAMA_URL)
     const lmstudioUrl = normalizeHttpRoot(input?.lmstudioUrl, DEFAULT_LMSTUDIO_URL)
 
-    const [ollamaVerRaw, ollamaTagsRaw, ollamaPsRaw, ollamaBinary, lmV1Raw, lmBinary] = await Promise.all([
+    const [ollamaVerRaw, ollamaTagsRaw, ollamaPsRaw, ollamaBinary, lmV1Raw, lmBinary, ggufFiles] = await Promise.all([
       fetchText(`${ollamaUrl}/api/version`),
       fetchText(`${ollamaUrl}/api/tags`),
       fetchText(`${ollamaUrl}/api/ps`),
       findOllamaBinary(),
       fetchText(`${lmstudioUrl}/api/v1/models`),
       findLmStudioBinary(),
+      scanLocalGgufFiles(),
     ])
 
     const ollamaVer = ollamaVerRaw ? decodeOllamaVersionText(ollamaVerRaw) : Option.none()
@@ -566,6 +643,7 @@ export const probeLocalRuntimes = (input?: {
         binaryPath: lmBinary,
         models: lmModels,
       },
+      ggufFiles,
     }
   })
 
@@ -983,6 +1061,107 @@ export const pullLocalModel = (input: {
     }
   })
 
+/** Registers a local .gguf model file into Ollama via a generated Modelfile and returns its Ollama tag. */
+export const importLocalGgufModel = (input: {
+  readonly filePath: string
+  readonly modelName?: string
+  readonly ollamaUrl?: string
+}): Effect.Effect<LocalAiTaskSnapshot> =>
+  Effect.promise(async () => {
+    if (ACTIVE_PHASES.has(taskState.phase)) return taskState
+
+    const resolvedPath = path.resolve(input.filePath.trim())
+
+    if (!resolvedPath || !/\.gguf$/i.test(resolvedPath) || /[\r\n"]/.test(resolvedPath)) {
+      return setTaskState({ taskId: makeTaskId("gguf"), phase: "error", error: "Invalid GGUF file path" })
+    }
+
+    const stat = await fs.stat(resolvedPath).catch(() => undefined)
+
+    if (!stat || !stat.isFile()) {
+      return setTaskState({ taskId: makeTaskId("gguf"), phase: "error", error: "GGUF file does not exist on disk" })
+    }
+
+    const modelTag = sanitizeOllamaModelNameFromPath(resolvedPath, input.modelName)
+    const taskId = makeTaskId("gguf")
+    const ollamaUrl = normalizeHttpRoot(input.ollamaUrl, DEFAULT_OLLAMA_URL)
+    const controller = new AbortController()
+    activeAbort = controller
+    const modelfilePath = path.join(os.tmpdir(), `larpcode-modelfile-${Date.now()}.txt`)
+
+    try {
+      await ensureOllamaInternal(ollamaUrl, taskId, controller.signal, modelTag)
+      const ollamaBinary = await findOllamaBinary()
+
+      if (!ollamaBinary) {
+        throw new Error("Ollama CLI binary not found on disk. Install or repair Ollama first.")
+      }
+
+      setTaskState({
+        taskId,
+        phase: "configuring",
+        modelTag,
+        percent: 35,
+        detail: "importing_gguf",
+      })
+
+      await fs.writeFile(modelfilePath, `FROM "${resolvedPath}"\n`, "utf8")
+
+      const parsedUrl = new URL(ollamaUrl)
+      const env = { ...process.env, OLLAMA_HOST: parsedUrl.host }
+
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(ollamaBinary, ["create", modelTag, "-f", modelfilePath], {
+          windowsHide: true,
+          env,
+          stdio: ["ignore", "pipe", "pipe"],
+        })
+
+        let stderrText = ""
+        const onAbort = () => {
+          child.kill()
+          reject(new DOMException("Aborted", "AbortError"))
+        }
+
+        controller.signal.addEventListener("abort", onAbort, { once: true })
+        child.stderr?.on("data", (chunk: Buffer) => {
+          stderrText = `${stderrText}${chunk.toString()}`.slice(-1000)
+        })
+        child.on("error", (err) => {
+          controller.signal.removeEventListener("abort", onAbort)
+          reject(err)
+        })
+        child.on("close", (code) => {
+          controller.signal.removeEventListener("abort", onAbort)
+
+          if (code === 0) {
+            resolve()
+            return
+          }
+
+          reject(new Error(stderrText.trim() || `ollama create exited with status ${String(code)}`))
+        })
+      })
+
+      return setTaskState({ taskId, phase: "completed", modelTag, percent: 100, detail: "success" })
+    } catch (error) {
+      if (controller.signal.aborted) {
+        return setTaskState({ taskId, phase: "cancelled", modelTag, detail: "cancelled" })
+      }
+
+      return setTaskState({
+        taskId,
+        phase: "error",
+        modelTag,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    } finally {
+      await fs.unlink(modelfilePath).catch(() => undefined)
+
+      if (activeAbort === controller) activeAbort = undefined
+    }
+  })
+
 /** Deletes an installed Ollama model from local storage. */
 export const deleteLocalOllamaModel = (input: {
   readonly modelTag: string
@@ -1014,27 +1193,27 @@ export const cancelLocalAiTask = (): Effect.Effect<{ readonly cancelled: boolean
     return { cancelled: true }
   })
 
-/** Updates global opencode config for a local provider endpoint (and optional default model) cleanly. */
+/** Updates global opencode config for a local provider endpoint and/or default model cleanly. */
 export const writeLocalProviderConfig = (input: {
-  readonly providerID: "ollama" | "lmstudio"
-  readonly baseURL: string
+  readonly providerID: string
+  readonly baseURL?: string
   readonly defaultModel?: string
 }): Effect.Effect<{ readonly path: string }, Error> =>
   updateGlobalOpencodeConfig((rootMap) => {
-    const providersMap = toJsonMap(rootMap.get("providers"))
-    const entryMap = toJsonMap(providersMap.get(input.providerID))
-    const settingsMap = toJsonMap(entryMap.get("settings"))
+    if (input.baseURL?.trim()) {
+      const providersMap = toJsonMap(rootMap.get("providers"))
+      const entryMap = toJsonMap(providersMap.get(input.providerID))
+      const settingsMap = toJsonMap(entryMap.get("settings"))
 
-    const normalizedRoot = normalizeHttpRoot(
-      input.baseURL,
-      input.providerID === "lmstudio" ? DEFAULT_LMSTUDIO_URL : DEFAULT_OLLAMA_URL,
-    )
-    settingsMap.set("baseURL", `${normalizedRoot}/v1`)
-    settingsMap.set("syncSeq", String(Date.now()))
+      const fallback = input.providerID === "lmstudio" ? DEFAULT_LMSTUDIO_URL : DEFAULT_OLLAMA_URL
+      const normalizedRoot = normalizeHttpRoot(input.baseURL, fallback)
+      settingsMap.set("baseURL", `${normalizedRoot}/v1`)
+      settingsMap.set("syncSeq", String(Date.now()))
 
-    entryMap.set("settings", Object.fromEntries(settingsMap))
-    providersMap.set(input.providerID, Object.fromEntries(entryMap))
-    rootMap.set("providers", Object.fromEntries(providersMap))
+      entryMap.set("settings", Object.fromEntries(settingsMap))
+      providersMap.set(input.providerID, Object.fromEntries(entryMap))
+      rootMap.set("providers", Object.fromEntries(providersMap))
+    }
 
     if (input.defaultModel?.trim()) {
       rootMap.set("model", input.defaultModel.trim())

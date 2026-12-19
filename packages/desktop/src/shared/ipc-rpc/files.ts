@@ -144,6 +144,12 @@ const LocalLmStudioModelSchema = Schema.Struct({
   loaded: Schema.optional(Schema.Boolean),
 })
 
+const LocalGgufFileSchema = Schema.Struct({
+  name: Schema.String,
+  path: Schema.String,
+  sizeBytes: Schema.Number,
+})
+
 const LocalRuntimesProbeSchema = Schema.Struct({
   ollama: Schema.Struct({
     status: Schema.Literals(["running", "stopped", "not_installed"]),
@@ -161,6 +167,7 @@ const LocalRuntimesProbeSchema = Schema.Struct({
     models: Schema.Array(LocalLmStudioModelSchema),
     error: Schema.optional(Schema.String),
   }),
+  ggufFiles: Schema.optional(Schema.Array(LocalGgufFileSchema)),
 })
 
 const LocalAiTaskSchema = Schema.Struct({
@@ -234,6 +241,15 @@ export const FilesPullLocalModel = Rpc.make("FilesPullLocalModel", {
   success: LocalAiTaskSchema,
 })
 
+export const FilesImportLocalGguf = Rpc.make("FilesImportLocalGguf", {
+  payload: {
+    filePath: Schema.String,
+    modelName: Schema.optional(Schema.String),
+    ollamaUrl: Schema.optional(Schema.String),
+  },
+  success: LocalAiTaskSchema,
+})
+
 export const FilesDeleteLocalOllamaModel = Rpc.make("FilesDeleteLocalOllamaModel", {
   payload: {
     modelTag: Schema.String,
@@ -255,8 +271,8 @@ export const FilesCancelLocalAiTask = Rpc.make("FilesCancelLocalAiTask", {
 
 export const FilesWriteLocalProviderConfig = Rpc.make("FilesWriteLocalProviderConfig", {
   payload: {
-    providerID: Schema.Literals(["ollama", "lmstudio"]),
-    baseURL: Schema.String,
+    providerID: Schema.String,
+    baseURL: Schema.optional(Schema.String),
     defaultModel: Schema.optional(Schema.String),
   },
   success: Schema.Struct({ path: Schema.String }),
@@ -533,6 +549,7 @@ export const FileRpcs = RpcGroup.make(
   FilesProbeLocalRuntimes,
   FilesEnsureOllamaReady,
   FilesPullLocalModel,
+  FilesImportLocalGguf,
   FilesDeleteLocalOllamaModel,
   FilesGetLocalAiTaskStatus,
   FilesCancelLocalAiTask,

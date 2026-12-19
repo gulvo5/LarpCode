@@ -70,6 +70,7 @@ export const api: ElectronAPI = {
   probeLocalRuntimes: (input) => invoke("FilesProbeLocalRuntimes", input ?? {}).then(mutable),
   ensureOllamaReady: (input) => invoke("FilesEnsureOllamaReady", input ?? {}).then(mutable),
   pullLocalModel: (input) => invoke("FilesPullLocalModel", input).then(mutable),
+  importLocalGgufModel: (input) => invoke("FilesImportLocalGguf", input).then(mutable),
   deleteLocalOllamaModel: (input) => invoke("FilesDeleteLocalOllamaModel", input).then(mutable),
   getLocalAiTaskStatus: () => invoke("FilesGetLocalAiTaskStatus").then(mutable),
   cancelLocalAiTask: () => invoke("FilesCancelLocalAiTask").then(mutable),
