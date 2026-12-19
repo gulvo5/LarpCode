@@ -27,6 +27,11 @@ export type NotchLiveTask = {
   readonly variant?: NotchVariant
 }
 
+export type NotchBounds = {
+  readonly left: number
+  readonly right: number
+}
+
 let nextId = 1
 const timers = new Map<number, ReturnType<typeof setTimeout>>()
 
@@ -36,6 +41,7 @@ const [liveTask, setLiveTask] = createSignal<NotchLiveTask | undefined>(undefine
 const [notchHovered, setNotchHovered] = createSignal(false)
 const [notchExpanded, setNotchExpanded] = createSignal(false)
 const [notchPulseKey, setNotchPulseKey] = createSignal(0)
+const [notchBounds, setNotchBounds] = createSignal<NotchBounds | undefined>(undefined)
 
 function clearTimer(id: number) {
   const existing = timers.get(id)
@@ -119,10 +125,12 @@ export function clearNotchLiveTask(id: string) {
 export {
   currentNotification,
   liveTask,
+  notchBounds,
   notchExpanded,
   notchHovered,
   notchPulseKey,
   notificationHistory,
+  setNotchBounds,
   setNotchExpanded,
   setNotchHovered,
 }

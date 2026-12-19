@@ -1,21 +1,27 @@
-import { createEffect, createMemo, on } from "solid-js"
+import { createEffect, createMemo, on, useContext } from "solid-js"
 import { useData } from "@/runtime/server/current"
-import { useWorkspaceLocation } from "@/workspaces/location"
+import { WorkspaceLocationContext } from "@/workspaces/location"
 import { useServerSDK } from "@/runtime/server/client"
 
-export function useConfiguredModel() {
+export function useConfiguredModel(directoryOverride?: () => string | undefined) {
   const data = useData()
-  const location = useWorkspaceLocation()
+  const location = useContext(WorkspaceLocationContext)
   const server = useServerSDK()
+  const directory = () => directoryOverride?.() ?? location?.().directory ?? data.location.default()?.directory
+
   createEffect(
     on(
-      () => [location().directory, server.connection.status()] as const,
-      ([directory]) => {
-        void data.location.config.sync({ directory }).catch(() => undefined)
+      () => [directory(), server.connection.status()] as const,
+      ([dir]) => {
+        if (!dir) return
+        void data.location.config.sync({ directory: dir }).catch(() => undefined)
       },
     ),
   )
-  const documents = () => data.location.config.list({ directory: location().directory })
+  const documents = () => {
+    const dir = directory()
+    return dir ? data.location.config.list({ directory: dir }) : undefined
+  }
 
   const model = createMemo(() => {
     const entry = documents()?.findLast((entry) => entry.type === "document" && entry.info.model !== undefined)

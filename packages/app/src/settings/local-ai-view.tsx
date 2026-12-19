@@ -151,7 +151,7 @@ export const SettingsLocalAi: Component<{
   const models = useModels()
   const tabs = useTabs()
   const surface = useSettingsSurface()
-  const configuredModel = useConfiguredModel()
+  const configuredModel = useConfiguredModel(() => props.directory)
 
   const stored = readStoredEndpoints()
   const [ollamaUrl, setOllamaUrl] = createSignal(stored.ollamaUrl)

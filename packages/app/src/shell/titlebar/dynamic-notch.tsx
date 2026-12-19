@@ -1,7 +1,7 @@
 import { Button } from "@opencode/ui/button"
 import { Icon } from "@opencode/ui/icon"
 import { prefersReducedMotion } from "@opencode/ui/motion"
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useGlobalActivity, type AgentActivityPhase } from "@/shell/global-activity"
 import {
@@ -12,6 +12,7 @@ import {
   notchExpanded,
   notchPulseKey,
   notificationHistory,
+  setNotchBounds,
   setNotchExpanded,
   setNotchHovered,
 } from "@/shell/notifications/notch-store"
@@ -51,6 +52,42 @@ export function TitlebarDynamicNotch() {
     clearTimeout(hoverExpandTimer)
     clearTimeout(hoverCollapseTimer)
     clearTimeout(pulseTimer)
+    setNotchBounds(undefined)
+  })
+
+  const measureBounds = () => {
+    if (!rootRef) return
+    const rect = rootRef.getBoundingClientRect()
+    if (rect.width <= 0) {
+      setNotchBounds(undefined)
+      return
+    }
+    setNotchBounds((prev) =>
+      prev && Math.abs(prev.left - rect.left) < 0.5 && Math.abs(prev.right - rect.right) < 0.5
+        ? prev
+        : { left: rect.left, right: rect.right },
+    )
+  }
+
+  onMount(() => {
+    measureBounds()
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(() => measureBounds()) : undefined
+    if (rootRef) {
+      observer?.observe(rootRef)
+      rootRef.addEventListener("transitionend", measureBounds)
+    }
+    window.addEventListener("resize", measureBounds)
+    onCleanup(() => {
+      observer?.disconnect()
+      rootRef?.removeEventListener("transitionend", measureBounds)
+      window.removeEventListener("resize", measureBounds)
+    })
+  })
+
+  createEffect(() => {
+    mode()
+    const frameId = window.requestAnimationFrame(measureBounds)
+    onCleanup(() => window.cancelAnimationFrame(frameId))
   })
 
   createEffect(() => {
@@ -300,7 +337,7 @@ export function TitlebarDynamicNotch() {
               <Show when={notificationHistory().length > 0}>
                 <button
                   type="button"
-                  class="text-[11px] text-v2-text-text-muted hover:text-v2-text-text-base cursor-pointer bg-transparent border-0"
+                  class="text-[11px] text-white/60 hover:text-white cursor-pointer bg-transparent border-0"
                   onClick={() => clearNotchHistory()}
                 >
                   {language.t("notch.history.clear")}
@@ -310,7 +347,7 @@ export function TitlebarDynamicNotch() {
 
             <Show
               when={notificationHistory().length > 0}
-              fallback={<div class="text-[11.5px] text-v2-text-text-muted py-1">{language.t("notch.history.empty")}</div>}
+              fallback={<div class="text-[11.5px] text-white/55 py-1">{language.t("notch.history.empty")}</div>}
             >
               <div class="dynamic-notch-history-list">
                 <For each={notificationHistory()}>
@@ -321,9 +358,9 @@ export function TitlebarDynamicNotch() {
                         data-tone={entry.variant === "success" ? "success" : entry.variant === "error" ? "error" : "active"}
                       />
                       <div class="min-w-0 flex-1">
-                        <div class="text-[11.5px] font-[520] text-v2-text-text-base truncate">{entry.title}</div>
+                        <div class="text-[11.5px] font-[520] text-[#f4f6f9] truncate">{entry.title}</div>
                         <Show when={entry.description}>
-                          {(desc) => <div class="text-[11px] text-v2-text-text-muted truncate">{desc()}</div>}
+                          {(desc) => <div class="text-[11px] text-[#9ba3b2] truncate">{desc()}</div>}
                         </Show>
                       </div>
                       <span class="dynamic-notch-history-time">{formatNotchTime(entry.createdAt)}</span>
