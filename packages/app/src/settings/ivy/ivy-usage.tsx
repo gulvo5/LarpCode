@@ -1,5 +1,4 @@
-import { createMemo, For, onMount, Show } from "solid-js"
-import { createStore } from "solid-js/store"
+import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { Button } from "@opencode/ui/button"
 import { Loader } from "@opencode/ui/loader"
 import { useLanguage } from "@/runtime/i18n/language"
@@ -17,36 +16,62 @@ export function IvyUsageSection() {
   const language = useLanguage()
   const data = useData()
   const format = useUsageFormat()
-  const [state, setState] = createStore<IvyUsageState>({ ...initialIvyUsage })
+  const [state, setState] = createSignal<IvyUsageState>(initialIvyUsage)
+  let attempt = 0
+  let disposed = false
+
+  onCleanup(() => {
+    disposed = true
+  })
 
   // The server default location is the only one the settings shell knows about; resolving it first lets the
-  // usage cache publish and read under the same key.
-  const load = async () => {
-    setState(transitionIvyUsage(state, { type: "load" }))
+  // usage cache invalidate, sync, and read under the same key.
+  const load = (refresh = false) => {
+    const currentAttempt = ++attempt
+    setState((prev) => transitionIvyUsage(prev, { type: "load" }))
 
-    try {
-      await data.location.syncInfo()
-      await data.location.usage.sync()
-      const limits = data.location.usage.limits()
+    void data.location
+      .syncInfo()
+      .then(() => {
+        if (refresh) data.location.usage.invalidate()
 
-      // The server answers null when signed out; a load that leaves nothing cached found nothing to show.
-      if (limits === undefined) throw new Error(language.t("settings.iii.limits.error"))
+        return data.location.usage.sync()
+      })
+      .then(() => {
+        if (disposed || currentAttempt !== attempt) return
+        const limits = data.location.usage.limits()
 
-      setState(transitionIvyUsage(state, { type: "load.succeeded", info: limits }))
-    } catch (error) {
-      setState(
-        transitionIvyUsage(state, {
-          type: "load.failed",
-          message: error instanceof Error ? error.message : String(error),
-        }),
-      )
-    }
+        // The server answers null when signed out; a load that leaves nothing cached found nothing to show.
+        if (limits === undefined) {
+          setState((prev) =>
+            transitionIvyUsage(prev, { type: "load.failed", message: language.t("settings.iii.limits.error") }),
+          )
+
+          return
+        }
+
+        setState((prev) => transitionIvyUsage(prev, { type: "load.succeeded", info: limits }))
+      })
+      .catch((error) => {
+        if (disposed || currentAttempt !== attempt) return
+
+        setState((prev) =>
+          transitionIvyUsage(prev, {
+            type: "load.failed",
+            message: error instanceof Error ? error.message : String(error),
+          }),
+        )
+      })
   }
 
-  onMount(() => void load())
+  onMount(() => load(true))
 
-  // A memo narrows the store read so the loaded branch reads one value no other branch has narrowed.
-  const loaded = createMemo(() => (state.info === null || state.info === undefined ? undefined : state.info))
+  // A memo narrows the signal read so the loaded branch reads one value no other branch has narrowed.
+  const loaded = createMemo(() => {
+    const info = state().info
+
+    return info === null || info === undefined ? undefined : info
+  })
 
   const duration = (until: number) => {
     const minutes = Math.max(1, Math.floor((until - Date.now()) / 60_000))
@@ -90,12 +115,12 @@ export function IvyUsageSection() {
         price: format.money(label.price, "auto"),
       })
 
+    const first = label.names[0]
+    const second = label.names[1]
+
     const names =
-      label.names.length > 2
-        ? language.plural("usage.budget.modelsMore", label.names.length - 2, {
-            first: label.names[0]!,
-            second: label.names[1]!,
-          })
+      label.names.length > 2 && first !== undefined && second !== undefined
+        ? language.plural("usage.budget.modelsMore", label.names.length - 2, { first, second })
         : vendors(label.names)
 
     return label.each ? language.t("usage.budget.modelsEach", { models: names }) : names
@@ -105,23 +130,29 @@ export function IvyUsageSection() {
     <div class="settings-section">
       <div class="flex items-center justify-between gap-2">
         <h3 class="settings-section-title">{language.t("settings.iii.limits.title")}</h3>
-        <Button type="button" size="small" variant="neutral" disabled={state.busy} onClick={() => void load()}>
+        <Button type="button" size="small" variant="neutral" disabled={state().busy} onClick={() => load(true)}>
           {language.t("settings.iii.limits.refresh")}
         </Button>
       </div>
       <p class="m-0 text-11-regular text-v2-text-text-muted">{language.t("settings.iii.limits.description")}</p>
 
-      <Show when={state.info === null}>
+      <Show when={state().info === null}>
         <p class="m-0 pt-2 text-11-regular text-v2-text-text-muted">{language.t("settings.iii.limits.signedOut")}</p>
       </Show>
 
       <Show when={loaded()}>
         {(info) => {
-          const view = usageView(info())
+          const view = createMemo(() => usageView(info()))
+
+          const footerReset = createMemo(() => {
+            const footer = view().footer
+
+            return footer.kind === "credits-only" ? undefined : footer
+          })
 
           return (
             <div data-action="settings-ivy-usage" class="flex flex-col gap-2 pt-2">
-              <Show when={view.go}>
+              <Show when={view().go}>
                 {(rows) => (
                   <div class="flex flex-col gap-1.5">
                     <For each={rows()}>
@@ -148,8 +179,8 @@ export function IvyUsageSection() {
                 )}
               </Show>
 
-              <Show when={view.budgets.length > 0}>
-                <For each={view.budgets}>
+              <Show when={view().budgets.length > 0}>
+                <For each={view().budgets}>
                   {(row) => (
                     <div class="flex items-center justify-between gap-2">
                       <span class="min-w-0 truncate text-11-regular text-v2-text-text-base">{budgetLabel(row)}</span>
@@ -172,16 +203,18 @@ export function IvyUsageSection() {
                     </div>
                   )}
                 </For>
-                {view.footer.kind !== "credits-only" && (
-                  <p class="m-0 text-11-regular text-v2-text-text-faint">
-                    {language.t(view.footer.kind === "budgets-reset" ? "usage.footer.budgetsReset" : "usage.footer.resets", {
-                      time: format.time(view.footer.resetsAt),
-                    })}
-                  </p>
-                )}
+                <Show when={footerReset()}>
+                  {(footer) => (
+                    <p class="m-0 text-11-regular text-v2-text-text-faint">
+                      {language.t(footer().kind === "budgets-reset" ? "usage.footer.budgetsReset" : "usage.footer.resets", {
+                        time: format.time(footer().resetsAt),
+                      })}
+                    </p>
+                  )}
+                </Show>
               </Show>
 
-              <Show when={view.budgets.length === 0 && !view.go}>
+              <Show when={view().budgets.length === 0 && !view().go}>
                 <p class="m-0 text-11-regular text-v2-text-text-muted">{language.t("settings.iii.limits.empty")}</p>
               </Show>
             </div>
@@ -189,13 +222,13 @@ export function IvyUsageSection() {
         }}
       </Show>
 
-      <Show when={state.busy && state.info === undefined}>
+      <Show when={state().busy && state().info === undefined}>
         <div class="flex items-center gap-2 pt-2">
           <Loader width={16} height={16} />
           <span class="text-11-regular text-v2-text-text-muted">{language.t("settings.iii.limits.loading")}</span>
         </div>
       </Show>
-      <Show when={state.error}>
+      <Show when={state().error}>
         {(message) => (
           <p data-slot="settings-ivy-usage-error" class="m-0 pt-2 text-11-regular text-v2-state-fg-danger">
             {message()}

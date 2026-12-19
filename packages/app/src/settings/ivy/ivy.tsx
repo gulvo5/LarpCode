@@ -19,6 +19,7 @@ import { SettingsRow } from "@/settings/row"
 import "@/settings/settings.css"
 
 const strategies: ("sticky" | "rotate" | "random")[] = ["sticky", "rotate", "random"]
+
 const fingerprintPresets = ["chrome", "firefox", "safari", "edge", "chrome-android", "safari-ios"] as const
 
 /**
@@ -68,11 +69,11 @@ export function SettingsIii(props: { controller?: EgressController }) {
     }),
   )
 
-  const fail = (error: unknown) =>
+  const fail = (cause: unknown) =>
     showToast({
       variant: "error",
       title: language.t("settings.iii.action.failed"),
-      description: error instanceof Error ? error.message : String(error),
+      description: cause instanceof Error ? cause.message : String(cause),
     })
 
   const apply = (input: Parameters<typeof egress.configure>[0]) => {
@@ -91,16 +92,25 @@ export function SettingsIii(props: { controller?: EgressController }) {
 
   const counters = () => pool()?.stats
 
-  // Token rotation cooldowns are server truth, so they render straight from the pool. One store tracks the
-  // render clock so the "left" text counts down while a token is cooling.
+  // Token rotation cooldowns are server truth, so they render straight from the pool. One signal tracks the
+  // render clock so the "left" text counts down cleanly until the latest active cooldown expires.
   const [cooldownNow, setCooldownNow] = createSignal(Date.now())
 
   createEffect(() => {
-    const cooling = pool()?.accounts.some((account) => account.quotaUntil !== null && account.quotaUntil > cooldownNow())
+    const accounts = pool()?.accounts ?? []
+    const latest = accounts.reduce((max, account) => Math.max(max, account.quotaUntil ?? 0), 0)
+    const now = Date.now()
+    setCooldownNow(now)
 
-    if (!cooling) return
+    if (latest <= now) return
 
-    const timer = setInterval(() => setCooldownNow(Date.now()), 1_000)
+    const timer = setInterval(() => {
+      const tick = Date.now()
+      setCooldownNow(tick)
+
+      if (tick >= latest) clearInterval(timer)
+    }, 1_000)
+
     onCleanup(() => clearInterval(timer))
   })
 
@@ -368,15 +378,18 @@ export function SettingsIii(props: { controller?: EgressController }) {
                 <For each={fingerprintPresets}>
                   {(preset) => {
                     const selected = () => spoof()?.fingerprintPresets?.includes(preset) ?? false
+
                     return (
                       <Button
                         size="small"
                         variant={selected() ? "contrast" : "neutral"}
                         onClick={() => {
                           const current = spoof()?.fingerprintPresets ?? []
+
                           const next = selected()
                             ? current.filter((p) => p !== preset)
                             : [...current, preset]
+
                           apply({ spoof: { fingerprintPresets: next } })
                         }}
                       >
@@ -450,10 +463,11 @@ export function SettingsIii(props: { controller?: EgressController }) {
                     if (!draft.tokensEdited) return
                     setDraft("tokensEdited", false)
                     apply({
-                      accountTokens: draft.accountTokens
-                        .split("\n")
-                        .map((line) => line.trim())
-                        .filter(Boolean),
+                      accountTokens: draft.accountTokens.split("\n").flatMap((line) => {
+                        const trimmed = line.trim()
+
+                        return trimmed ? [trimmed] : []
+                      }),
                     })
                   }}
                 />

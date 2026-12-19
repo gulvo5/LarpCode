@@ -494,14 +494,23 @@ async function startWarpDesktop(signal?: AbortSignal): Promise<ManagedDaemon> {
     // Nothing is listening yet: try to turn on Proxy mode and connect through warp-cli,
     // then poll until the local SOCKS proxy answers, like rotateWarpDesktop does.
     const cli = resolveWarpCli()
-    await execute(cli, ["mode", "proxy"], { windowsHide: true, timeout: 10_000 }).catch(() => undefined)
+    let missingCli = false
+    const onCliError = (error: unknown) => {
+      if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") {
+        missingCli = true
+      }
+    }
+    await execute(cli, ["mode", "proxy"], { windowsHide: true, timeout: 10_000 }).catch(onCliError)
     if (signal?.aborted) throw new Error("WARP connection cancelled.")
-    await execute(cli, ["connect"], { windowsHide: true, timeout: 10_000 }).catch(() => undefined)
-    const deadline = Date.now() + 15_000
-    while (Date.now() < deadline) {
+    if (!missingCli) {
+      await execute(cli, ["connect"], { windowsHide: true, timeout: 10_000 }).catch(onCliError)
       if (signal?.aborted) throw new Error("WARP connection cancelled.")
-      if (await listening(socksPort)) break
-      await waitDelay(400, signal)
+      const deadline = Date.now() + 15_000
+      while (Date.now() < deadline) {
+        if (signal?.aborted) throw new Error("WARP connection cancelled.")
+        if (await listening(socksPort)) break
+        await waitDelay(400, signal)
+      }
     }
     if (!(await listening(socksPort))) {
       throw new Error(
@@ -1440,7 +1449,7 @@ export class EgressPool {
       spoof: payload.spoof,
       jitterMin: this.jitterMin,
       jitterMax: this.jitterMax,
-      accountTokens: this.accountTokens,
+      accountTokens: Array.isArray(payload.accountTokens) ? this.accountTokens : undefined,
     })
     if (typeof payload.torBridges === "boolean") this.torBridges = payload.torBridges
     if (payload.country !== undefined) this.country = normalizeCountry(payload.country)

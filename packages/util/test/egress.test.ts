@@ -163,7 +163,7 @@ describe("EgressRouter", () => {
     router.upsertProxy({ url: "http://10.0.0.1:8080", label: "pub-1", tier: "public", weight: 1, healthy: true })
     router.setActive("http://10.0.0.1:8080", "public", null)
 
-    const seen: Array<string | undefined> = []
+    const seen: Array<string | null> = []
     const wrapped = router.fetch(async (_input, init) => {
       seen.push(new Headers(init?.headers).get("authorization"))
       return new Response("rate limited", { status: 429, headers: { "retry-after": "120" } })
@@ -181,5 +181,38 @@ describe("EgressRouter", () => {
     const accounts = router.snapshot().accounts
     expect(accounts.map((account) => account.index)).toEqual([0, 1])
     expect(accounts.every((account) => account.quotaUntil !== null && account.quotaUntil > Date.now())).toBe(true)
+
+    router.clear()
+    expect(router.snapshot().accounts.every((account) => account.quotaUntil === null)).toBe(true)
+  })
+
+  test("clamps past retry-after dates to at least 1s cooldown and ignores replaced token slots", async () => {
+    const router = new EgressRouter()
+    router.configure({ accountTokens: ["old-a"] })
+    router.upsertProxy({ url: "http://10.0.0.1:8080", label: "pub-1", tier: "public", weight: 1, healthy: true })
+    router.setActive("http://10.0.0.1:8080", "public", null)
+
+    const pastDate = router.fetch(async () => new Response("rate limited", {
+      status: 429,
+      headers: { "retry-after": "Thu, 01 Jan 1970 00:00:00 GMT" },
+    }))
+    await pastDate("https://example.com/1")
+    expect(router.snapshot().accounts[0]?.quotaUntil).toBeGreaterThan(Date.now())
+
+    const slow = router.fetch(async () => {
+      router.configure({ accountTokens: ["new-a"] })
+      return new Response("rate limited", { status: 429, headers: { "retry-after": "120" } })
+    })
+    await slow("https://example.com/2")
+    expect(router.snapshot().accounts[0]?.quotaUntil).toBeNull()
+
+    // Adding a new token or updating unrelated options preserves active cooldowns on existing tokens.
+    const cooled = router.fetch(async () => new Response("rate limited", { status: 429, headers: { "retry-after": "120" } }))
+    await cooled("https://example.com/3")
+    const cooledUntil = router.snapshot().accounts[0]?.quotaUntil
+    expect(cooledUntil).toBeGreaterThan(Date.now())
+    router.configure({ strategy: "rotate", accountTokens: ["new-a", "new-b"] })
+    expect(router.snapshot().accounts[0]?.quotaUntil).toBe(cooledUntil)
+    expect(router.snapshot().accounts[1]?.quotaUntil).toBeNull()
   })
 })

@@ -319,7 +319,7 @@ export class EgressRouter {
           }
         }),
       },
-      accounts: this.accountTokens.map((token, index) => {
+      accounts: this.accountTokens.map((_token, index) => {
         const until = this.accountCooldownUntil[index]
         return { index, quotaUntil: until !== undefined && until > Date.now() ? until : null }
       }),
@@ -381,9 +381,18 @@ export class EgressRouter {
       this.jitterMax = this.jitterMin
     }
     if (config.accountTokens !== undefined) {
-      this.accountTokens = [...config.accountTokens]
-      this.accountIndex = 0
-      this.accountCooldownUntil = this.accountTokens.map(() => 0)
+      const next = [...config.accountTokens]
+      const previous = new Map<string, number>()
+      const now = Date.now()
+      this.accountTokens.forEach((token, idx) => {
+        const until = this.accountCooldownUntil[idx] ?? 0
+        if (until > now) previous.set(token, Math.max(previous.get(token) ?? 0, until))
+      })
+      const sameOrder =
+        next.length === this.accountTokens.length && next.every((token, idx) => token === this.accountTokens[idx])
+      this.accountTokens = next
+      if (!sameOrder) this.accountIndex = 0
+      this.accountCooldownUntil = next.map((token) => previous.get(token) ?? 0)
     }
   }
 
@@ -589,16 +598,17 @@ export class EgressRouter {
   }
 
   /** Puts the token used for a rate limited request on cooldown until its retry-after hint expires. */
-  private coolAccountToken(index: number | null, response: Response) {
-    if (index === null) return
+  private coolAccountToken(index: number | null, expectedToken: string | undefined, response: Response) {
+    if (index === null || expectedToken === undefined || this.accountTokens[index] !== expectedToken) return
+    const now = Date.now()
     const retryAfter = response.headers.get("retry-after")
     const parsed = retryAfter ? Number(retryAfter) : NaN
     const until = Number.isFinite(parsed)
-      ? Date.now() + Math.max(1, parsed) * 1000
+      ? now + Math.max(1, parsed) * 1000
       : retryAfter && !Number.isNaN(Date.parse(retryAfter))
-        ? Date.parse(retryAfter)
-        : Date.now() + DEFAULT_ACCOUNT_COOLDOWN_MS
-    this.accountCooldownUntil[index] = Math.min(until, Date.now() + MAX_ACCOUNT_COOLDOWN_MS)
+        ? Math.max(now + 1000, Date.parse(retryAfter))
+        : now + DEFAULT_ACCOUNT_COOLDOWN_MS
+    this.accountCooldownUntil[index] = Math.min(until, now + MAX_ACCOUNT_COOLDOWN_MS)
   }
 
   fetch(base: Fetch): Fetch {
@@ -639,10 +649,11 @@ export class EgressRouter {
           // Rotate session ID and account token
           const sessionId = this.rotateSession()
           const accountIndex = this.nextAccountToken()
+          const accountToken = accountIndex !== null ? this.accountTokens[accountIndex] : undefined
 
           headers.set("x-opencode-session", sessionId)
-          if (accountIndex !== null) {
-            headers.set("authorization", `Bearer ${this.accountTokens[accountIndex]}`)
+          if (accountToken !== undefined) {
+            headers.set("authorization", `Bearer ${accountToken}`)
           }
 
           const proxyUrl = this.isolateUrl(exit, headers)
@@ -662,7 +673,7 @@ export class EgressRouter {
                   ? Date.parse(retryAfter)
                   : Date.now() + 60_000
               stat.quotaUntil = until
-              this.coolAccountToken(accountIndex, response)
+              this.coolAccountToken(accountIndex, accountToken, response)
               this.stickyByHost.delete(targetUrl.hostname)
               this.onFailover?.({ from: exit, status: 429 })
             }
@@ -676,7 +687,7 @@ export class EgressRouter {
               : retryAfter && !Number.isNaN(Date.parse(retryAfter))
                 ? Date.parse(retryAfter)
                 : Date.now() + 60_000
-            this.coolAccountToken(accountIndex, response)
+            this.coolAccountToken(accountIndex, accountToken, response)
           }
           this.stickyByHost.delete(targetUrl.hostname)
           lastResponse = response
