@@ -6,6 +6,7 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { ExternalLink } from "@/runtime/platform/external-link"
 import { usePlatform } from "@/runtime/platform/platform"
 import { ConfiguredAsciiWordmark } from "@/settings/ascii-wordmark"
+import { openOnboardingPresentation } from "@/settings/onboarding-presentation"
 import { showToast } from "@/shell/notifications/toast"
 import { FALLBACK_OTHER_CONTRIBUTORS, loadOtherContributorCount } from "./contributors"
 import {
@@ -273,6 +274,9 @@ export function SettingsAbout(props: { active: boolean }) {
           <span>{language.t("settings.about.typeset")}</span>
           <button type="button" class="settings-about-link" onClick={() => showNotices()}>
             {language.t("settings.about.notices.title")}
+          </button>
+          <button type="button" class="settings-about-link" onClick={openOnboardingPresentation}>
+            {language.t("onboarding.presentation.replay")}
           </button>
         </div>
       </div>

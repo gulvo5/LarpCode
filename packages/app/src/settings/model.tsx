@@ -665,6 +665,7 @@ const userProfileSchema = Persistence.struct({
   bio: Persistence.optional(Schema.String),
   includeInPrompt: Persistence.optional(Schema.Boolean),
   prompted: Persistence.optional(Schema.Boolean),
+  presentationSeen: Persistence.optional(Schema.Boolean),
   githubToken: Persistence.optional(Schema.String),
   githubAccount: Persistence.optional(githubAccountSchema),
 })
@@ -932,6 +933,7 @@ export const {
       DEFAULT_USER_PROFILE.includeInPrompt,
     )
     const profilePrompted = withFallback(() => store.profile?.prompted, DEFAULT_USER_PROFILE.prompted)
+    const profilePresentationSeen = withFallback(() => store.profile?.presentationSeen, false)
     const profileGitHubToken = createMemo(() => sanitizeGitHubToken(store.profile?.githubToken))
     const profileGitHubAccount = createMemo(() => store.profile?.githubAccount)
     const profileGitHubConnected = createMemo(() => Boolean(profileGitHubToken() && profileGitHubAccount()?.login))
@@ -949,6 +951,7 @@ export const {
       bio: profileBio(),
       includeInPrompt: profileIncludeInPrompt(),
       prompted: profilePrompted(),
+      presentationSeen: store.profile?.presentationSeen,
       githubToken: profileGitHubToken(),
       githubAccount: profileGitHubAccount(),
     })
@@ -963,6 +966,7 @@ export const {
       bio?: string | undefined
       includeInPrompt?: boolean
       prompted?: boolean
+      presentationSeen?: boolean
       githubToken?: string | undefined
       githubAccount?: GitHubProfileAccount | undefined
     }) => {
@@ -976,6 +980,7 @@ export const {
       const bio = "bio" in patch ? sanitizeProfileBio(patch.bio) : current.bio
       const includeInPrompt = patch.includeInPrompt ?? current.includeInPrompt
       const prompted = patch.prompted ?? current.prompted
+      const presentationSeen = patch.presentationSeen ?? current.presentationSeen
       const githubToken = "githubToken" in patch ? sanitizeGitHubToken(patch.githubToken) : current.githubToken
       const githubAccount = "githubAccount" in patch ? patch.githubAccount : current.githubAccount
 
@@ -989,6 +994,7 @@ export const {
         bio,
         includeInPrompt,
         prompted,
+        presentationSeen,
         githubToken,
         githubAccount,
       })
@@ -1019,6 +1025,8 @@ export const {
         includeInPrompt: state.includeInPrompt,
         prompted: state.prompted,
       }
+
+      if (state.presentationSeen !== undefined) result.presentationSeen = state.presentationSeen
 
       if (state.nickname !== undefined) result.nickname = state.nickname
       if (state.avatar !== undefined) result.avatar = state.avatar
@@ -1102,6 +1110,7 @@ export const {
                 prompted:
                   backup.profile.prompted ??
                   Boolean(backup.profile.nickname || cleanBackupToken || recoveredAccount),
+                presentationSeen: backup.profile.presentationSeen,
                 githubToken: cleanBackupToken,
                 githubAccount: recoveredAccount,
               })
@@ -1125,6 +1134,10 @@ export const {
               }
               if (!current.prompted && (backup.profile.prompted || changed)) {
                 patch.prompted = true
+                changed = true
+              }
+              if (!current.presentationSeen && backup.profile.presentationSeen) {
+                patch.presentationSeen = true
                 changed = true
               }
 
@@ -1227,6 +1240,7 @@ export const {
 
       const hasProfileData = Boolean(
         profile.prompted ||
+          profile.presentationSeen ||
           profile.nickname ||
           profile.githubToken ||
           profile.githubAccount ||
@@ -2333,6 +2347,7 @@ export const {
         bio: profileBio,
         includeInPrompt: profileIncludeInPrompt,
         prompted: profilePrompted,
+        presentationSeen: profilePresentationSeen,
         githubToken: profileGitHubToken,
         githubAccount: profileGitHubAccount,
         githubConnected: profileGitHubConnected,
@@ -2373,6 +2388,9 @@ export const {
         },
         markPrompted() {
           writeProfilePatch({ prompted: true })
+        },
+        markPresentationSeen() {
+          writeProfilePatch({ prompted: true, presentationSeen: true })
         },
         answerOnboarding(input: {
           nickname?: string

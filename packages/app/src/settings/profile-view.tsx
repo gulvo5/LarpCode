@@ -10,6 +10,7 @@ import { ExternalLink } from "@/runtime/platform/external-link"
 import { usePlatform } from "@/runtime/platform/platform"
 import { SettingsList } from "@/settings/list"
 import { useSettings } from "@/settings/model"
+import { openOnboardingPresentation } from "@/settings/onboarding-presentation"
 import { SettingsRow } from "@/settings/row"
 import {
   downloadTextFile,
@@ -681,6 +682,9 @@ export function SettingsProfile() {
                 </Button>
                 <Button size="small" variant="outline" icon="cloud-upload" onClick={() => backupImportInputRef?.click()}>
                   {language.t("settings.profile.backup.import")}
+                </Button>
+                <Button size="small" variant="ghost" icon="appearance" onClick={openOnboardingPresentation}>
+                  {language.t("onboarding.presentation.replay")}
                 </Button>
               </div>
             </SettingsRow>

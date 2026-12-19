@@ -281,6 +281,7 @@ export type DesktopBackupProfile = {
   bio?: string
   includeInPrompt?: boolean
   prompted?: boolean
+  presentationSeen?: boolean
   githubToken?: string
   githubAccount?: DesktopBackupGitHubAccount
 }

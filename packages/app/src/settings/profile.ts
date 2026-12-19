@@ -34,6 +34,7 @@ export type UserProfileSettings = {
   readonly bio?: string
   readonly includeInPrompt: boolean
   readonly prompted: boolean
+  readonly presentationSeen?: boolean
   readonly githubToken?: string
   readonly githubAccount?: GitHubProfileAccount
 }

@@ -106,6 +106,7 @@ test("reads and persists durable desktop backup with opencode.json fallback reco
         status: "coding",
         includeInPrompt: true,
         prompted: true,
+        presentationSeen: true,
       },
     }),
   )
@@ -114,4 +115,5 @@ test("reads and persists durable desktop backup with opencode.json fallback reco
   expect(afterDisconnect.locale).toBe("ru")
   expect(afterDisconnect.profile?.githubToken).toBeUndefined()
   expect(afterDisconnect.profile?.prompted).toBe(true)
+  expect(afterDisconnect.profile?.presentationSeen).toBe(true)
 })

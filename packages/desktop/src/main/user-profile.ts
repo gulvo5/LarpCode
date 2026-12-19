@@ -149,6 +149,7 @@ const BackupProfileSchema = Schema.Struct({
   bio: Schema.optionalKey(Schema.String),
   includeInPrompt: Schema.optionalKey(Schema.Boolean),
   prompted: Schema.optionalKey(Schema.Boolean),
+  presentationSeen: Schema.optionalKey(Schema.Boolean),
   githubToken: Schema.optionalKey(Schema.String),
   githubAccount: Schema.optionalKey(BackupGitHubAccountSchema),
 })
@@ -277,6 +278,7 @@ function cloneBackupProfile(
   if (profile.bio) result.bio = profile.bio
   if (profile.includeInPrompt !== undefined) result.includeInPrompt = profile.includeInPrompt
   if (profile.prompted !== undefined) result.prompted = profile.prompted
+  if (profile.presentationSeen !== undefined) result.presentationSeen = profile.presentationSeen
   if (profile.githubToken) result.githubToken = profile.githubToken
   const githubAccount = cloneGitHubAccount(profile.githubAccount)
   if (githubAccount) result.githubAccount = githubAccount
