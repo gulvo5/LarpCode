@@ -13,6 +13,7 @@ import {
   type UiPluralCategory,
 } from "@opencode/ui/context/i18n"
 import { Persist, persisted } from "@/runtime/persistence/storage"
+import { usePlatform } from "@/runtime/platform/platform"
 import { Persistence } from "@/runtime/persistence/schema"
 import en from "@/runtime/i18n/en"
 import { dict } from "@opencode/ui/i18n/en"
@@ -212,12 +213,12 @@ export const languageSchema = Persistence.struct({
   locale: StoredLocaleSchema.fields.locale,
 })
 
-function readStoredLocale() {
+function readLocaleStorageKey(key: string) {
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- probing for a browser global
   if (typeof localStorage !== "object") return
 
   try {
-    const raw = localStorage.getItem("opencode.global.dat:language")
+    const raw = localStorage.getItem(key)
 
     if (!raw) return
     const next = Schema.decodeUnknownOption(Schema.fromJsonString(StoredLocaleSchema))(raw)
@@ -228,6 +229,19 @@ function readStoredLocale() {
   } catch {
     return
   }
+}
+
+function readStoredLocale() {
+  return readLocaleStorageKey("opencode.global.dat:language") ?? readLocaleStorageKey("opencode.desktop.language")
+}
+
+function writeDesktopLocaleCache(locale: Locale) {
+  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- probing for a browser global
+  if (typeof localStorage !== "object") return
+
+  try {
+    localStorage.setItem("opencode.desktop.language", JSON.stringify({ locale }))
+  } catch {}
 }
 
 const warm = readStoredLocale() ?? detectLocale()
@@ -248,8 +262,9 @@ export const { use: useLanguage, provider: LanguageProvider } = createSimpleCont
   name: "Language",
   gate: false,
   init: (props: { locale?: Locale; onNativeTranslations?: (bundle: DesktopNativeBundle) => void }) => {
+    const platform = usePlatform()
     const initial = props.locale ?? readStoredLocale() ?? detectLocale()
-    const [store, setStore, _, ready] = persisted(Persist.global("language"), languageSchema, { locale: initial })
+    const [store, setStore, initValue, ready] = persisted(Persist.global("language"), languageSchema, { locale: initial })
 
     const stored = untrack(() => store.locale)
 
@@ -262,6 +277,12 @@ export const { use: useLanguage, provider: LanguageProvider } = createSimpleCont
 
     const [machine, setMachine] = createSignal(boot.state)
     let timer: ReturnType<typeof setTimeout> | undefined
+    let backupSettled = false
+    let userPicked = false
+    const hasInitialStored = Promise.resolve(initValue).then(
+      (raw) => raw !== null && raw !== undefined,
+      () => false,
+    )
 
     const dispatch = (event: LanguageEvent<Dictionary>) =>
       batch(() => {
@@ -295,6 +316,8 @@ export const { use: useLanguage, provider: LanguageProvider } = createSimpleCont
 
       if (effect.type === "persist") {
         if (untrack(() => store.locale) !== effect.locale) setStore("locale", effect.locale)
+        writeDesktopLocaleCache(effect.locale)
+        if (backupSettled) void platform.writeDesktopBackup?.({ locale: effect.locale }).catch(() => undefined)
 
         return
       }
@@ -409,14 +432,62 @@ export const { use: useLanguage, provider: LanguageProvider } = createSimpleCont
       )
     })
 
+    // Startup preloader can settle slightly after LanguageProvider mounts while storage is still resolving.
+    createEffect(
+      on(
+        () => props.locale,
+        (next) => {
+          if (!next) return
+          dispatch({ type: "locale.synced", locale: next, cached: dicts.get(next) })
+        },
+        { defer: true },
+      ),
+    )
+
     // Storage hydrating after mount, or another window picking a language.
     createEffect(
       on(
         () => store.locale,
-        (next) => dispatch({ type: "locale.synced", locale: next, cached: dicts.get(next) }),
+        (next) => {
+          writeDesktopLocaleCache(next)
+          dispatch({ type: "locale.synced", locale: next, cached: dicts.get(next) })
+        },
         { defer: true },
       ),
     )
+
+    let checkedBackup = false
+    createEffect(() => {
+      if (!ready() || checkedBackup) return
+      checkedBackup = true
+
+      void Promise.all([hasInitialStored, platform.readDesktopBackup?.().catch(() => undefined)]).then(
+        ([hadStored, backup]) => {
+          if (userPicked) {
+            backupSettled = true
+            return
+          }
+
+          const backupRaw = backup?.locale?.trim()
+          const backupLocale = backupRaw ? normalizeLocale(backupRaw) : undefined
+
+          if (!hadStored && backupLocale && backupLocale === backupRaw) {
+            backupSettled = true
+            writeDesktopLocaleCache(backupLocale)
+            dispatch({ type: "locale.requested", locale: backupLocale, cached: dicts.get(backupLocale) })
+            return
+          }
+
+          backupSettled = true
+          const committed = untrack(() => store.locale)
+
+          if (hadStored && committed && committed !== backup?.locale) {
+            writeDesktopLocaleCache(committed)
+            void platform.writeDesktopBackup?.({ locale: committed }).catch(() => undefined)
+          }
+        },
+      )
+    })
 
     onCleanup(() => dispatch({ type: "disposed" }))
     boot.effects.forEach(run)
@@ -438,6 +509,8 @@ export const { use: useLanguage, provider: LanguageProvider } = createSimpleCont
       rich,
       list,
       setLocale(next: Locale) {
+        userPicked = true
+        backupSettled = true
         const target = normalizeLocale(next)
         dispatch({ type: "locale.requested", locale: target, cached: dicts.get(target) })
       },

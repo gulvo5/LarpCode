@@ -1,30 +1,65 @@
 import { loadLocaleDict, normalizeLocale, type Locale, type Platform } from "@opencode/app/desktop"
 import { storedLocaleValue } from "./locale-value"
 
-// The stored language lives in the main process's SQLite store, behind the IPC port. A copy of the
-// last answer in localStorage lets the shell mount without waiting for the port; the store is still
-// asked every launch and the copy refreshed, and the language provider hydrates from the store
-// itself, so a stale copy costs one visible switch, not a wrong language.
+// The stored language lives in the main process's SQLite store, behind the IPC port, with a home-dir
+// durable backup beside it so updates/reinstalls never lose the chosen language. A copy of the last
+// valid answer in localStorage lets the shell mount fast when non-empty; SQLite & backup are still
+// checked every launch so an empty or stale cache never locks the UI in English.
 const cacheKey = "opencode.desktop.language"
+const legacyCacheKey = "opencode.global.dat:language"
+
+function cacheLocale(locale: Locale) {
+  try {
+    localStorage.setItem(cacheKey, JSON.stringify({ locale }))
+  } catch {}
+}
+
+function readCachedLocale(): Locale | undefined {
+  try {
+    return storedLocale(localStorage.getItem(cacheKey)) ?? storedLocale(localStorage.getItem(legacyCacheKey))
+  } catch {
+    return undefined
+  }
+}
 
 export async function preloadStoredLocale(platform: Platform) {
-  const fresh = Promise.resolve(platform.storage?.("opencode.global.dat").getItem("language")).then(
-    (raw) => {
-      localStorage.setItem(cacheKey, raw ?? "")
+  const resolveFresh = async (): Promise<Locale | undefined> => {
+    const raw = await Promise.resolve(platform.storage?.("opencode.global.dat").getItem("language")).catch(() => null)
+    const fromStore = storedLocale(raw)
 
-      return raw
-    },
-    () => undefined,
-  )
+    if (fromStore) {
+      cacheLocale(fromStore)
 
-  const cached = localStorage.getItem(cacheKey)
-  const locale = storedLocale(cached ?? (await fresh))
+      return fromStore
+    }
 
-  if (!locale) return
+    const backup = await platform.readDesktopBackup?.().catch(() => undefined)
+    const backupRaw = backup?.locale?.trim()
 
-  if (locale !== "en") await loadLocaleDict(locale)
+    if (!backupRaw) return undefined
+    const normalized = normalizeLocale(backupRaw)
+    cacheLocale(normalized)
 
-  return locale
+    return normalized
+  }
+
+  const cached = readCachedLocale()
+
+  if (cached) {
+    void resolveFresh()
+
+    if (cached !== "en") await loadLocaleDict(cached)
+
+    return cached
+  }
+
+  const fresh = await resolveFresh()
+
+  if (!fresh) return undefined
+
+  if (fresh !== "en") await loadLocaleDict(fresh)
+
+  return fresh
 }
 
 export function storedLocale(raw: string | null | undefined): Locale | undefined {

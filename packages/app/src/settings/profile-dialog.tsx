@@ -213,7 +213,7 @@ export function ProfileOnboardingEffect() {
   createEffect(() => {
     if (typeof window === "undefined") return
 
-    if (!settings.ready() || settings.profile.prompted() || opened) return
+    if (!settings.ready() || !(settings.backupReady?.() ?? true) || settings.profile.prompted() || opened) return
 
     if (settings.profile.nickname() || settings.profile.githubConnected()) {
       untrack(() => settings.profile.markPrompted())

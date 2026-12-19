@@ -1,9 +1,10 @@
 import { access, unlink } from "node:fs/promises"
 import http from "node:http"
+import nodePath from "node:path"
 import { getCACertificates, setDefaultCACertificates } from "node:tls"
 import { app, shell } from "electron"
 import { Effect, Path } from "effect"
-import { APP_USER_MODEL_ID } from "../constants"
+import { APP_NAME, APP_USER_MODEL_ID, CHANNEL } from "../constants"
 import { isCollidingDevShortcut } from "../identity"
 import { DesktopPaths } from "../paths"
 import { getUserShell, loadShellEnv } from "../service/shell-env"
@@ -72,6 +73,7 @@ export const prepareDesktop = Effect.gen(function* () {
   setDockIcon(path, paths)
   applySpellcheck()
   yield* removeCollidingDevShortcut
+  yield* repairProdShortcuts
 })
 
 // Earlier unpackaged dev runs shared `ai.opencode.desktop.dev`, so Electron's Windows toast
@@ -114,6 +116,65 @@ const removeCollidingDevShortcut = Effect.gen(function* () {
     ),
     Effect.catch((error) => Effect.logWarning("failed to remove colliding Electron Start Menu shortcut", { error })),
   )
+})
+
+// Repoints stale Taskbar / Start Menu / Desktop shortcuts left behind by older per-machine builds
+// (e.g. C:\Program Files\LarpCode\LarpCode.exe) so launching via pins opens the current installation.
+const repairProdShortcuts = Effect.gen(function* () {
+  if (process.platform !== "win32" || !app.isPackaged || CHANNEL !== "prod") return
+
+  const currentExe = nodePath.win32.normalize(process.execPath).toLowerCase()
+  const exeName = nodePath.win32.basename(process.execPath).toLowerCase()
+
+  const candidates = [
+    nodePath.join(
+      app.getPath("appData"),
+      "Microsoft",
+      "Internet Explorer",
+      "Quick Launch",
+      "User Pinned",
+      "TaskBar",
+      `${APP_NAME}.lnk`,
+    ),
+    nodePath.join(app.getPath("appData"), "Microsoft", "Windows", "Start Menu", "Programs", `${APP_NAME}.lnk`),
+    nodePath.join(app.getPath("desktop"), `${APP_NAME}.lnk`),
+  ]
+
+  for (const shortcutPath of candidates) {
+    const exists = yield* Effect.tryPromise(() => access(shortcutPath)).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    )
+
+    if (!exists) continue
+
+    const shortcut = yield* Effect.try(() => shell.readShortcutLink(shortcutPath)).pipe(
+      Effect.orElseSucceed(() => undefined),
+    )
+
+    if (!shortcut?.target) continue
+
+    const target = nodePath.win32.normalize(shortcut.target).toLowerCase()
+
+    if (target === currentExe || nodePath.win32.basename(target) !== exeName) continue
+
+    const updated = yield* Effect.try(() =>
+      shell.writeShortcutLink(shortcutPath, "update", {
+        target: process.execPath,
+        icon: process.execPath,
+        iconIndex: 0,
+        appUserModelId: APP_USER_MODEL_ID,
+      }),
+    ).pipe(Effect.orElseSucceed(() => false))
+
+    if (updated) {
+      yield* Effect.logInfo("repaired stale application shortcut", {
+        shortcutPath,
+        from: shortcut.target,
+        to: process.execPath,
+      })
+    }
+  }
 })
 
 export const loadProxyEnvironment = Effect.gen(function* () {

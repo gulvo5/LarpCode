@@ -448,6 +448,71 @@ export const FilesTranscribeLocalAudio = Rpc.make("FilesTranscribeLocalAudio", {
   }),
 })
 
+const DesktopBackupGitHubAccountSchema = Schema.Struct({
+  login: Schema.String,
+  name: Schema.optional(Schema.String),
+  avatarUrl: Schema.String,
+  htmlUrl: Schema.String,
+  bio: Schema.optional(Schema.String),
+  scopes: Schema.Array(Schema.String),
+  verifiedAt: Schema.optional(Schema.Number),
+})
+
+const DesktopBackupProfileSchema = Schema.Struct({
+  nickname: Schema.optional(Schema.String),
+  avatar: Schema.optional(Schema.String),
+  banner: Schema.optional(Schema.Literals(["none", "aurora", "obsidian", "cyber", "sunset", "emerald"])),
+  bannerImage: Schema.optional(Schema.String),
+  status: Schema.optional(Schema.Literals(["none", "coding", "review", "focus", "afk"])),
+  statusText: Schema.optional(Schema.String),
+  bio: Schema.optional(Schema.String),
+  includeInPrompt: Schema.optional(Schema.Boolean),
+  prompted: Schema.optional(Schema.Boolean),
+  githubToken: Schema.optional(Schema.String),
+  githubAccount: Schema.optional(DesktopBackupGitHubAccountSchema),
+})
+
+const DesktopBackupMemoryItemSchema = Schema.Struct({
+  id: Schema.String,
+  content: Schema.String,
+  category: Schema.Literals(["preference", "fact", "rule", "decision"]),
+  scope: Schema.Literals(["global", "project"]),
+  projectKey: Schema.optional(Schema.String),
+  projectDirectory: Schema.optional(Schema.String),
+  projectName: Schema.optional(Schema.String),
+  enabled: Schema.Boolean,
+  pinned: Schema.optional(Schema.Boolean),
+  source: Schema.Literals(["auto", "manual", "assistant", "digest"]),
+  sourceModel: Schema.optional(Schema.String),
+  sourceSessionId: Schema.optional(Schema.String),
+  hits: Schema.Number,
+  createdAt: Schema.Number,
+  updatedAt: Schema.Number,
+})
+
+const DesktopBackupMemorySchema = Schema.Struct({
+  enabled: Schema.optional(Schema.Boolean),
+  autoCapture: Schema.optional(Schema.Boolean),
+  maxInjectedChars: Schema.optional(Schema.Number),
+  prompted: Schema.optional(Schema.Boolean),
+  items: Schema.optional(Schema.Array(DesktopBackupMemoryItemSchema)),
+})
+
+const DesktopBackupStateFields = {
+  locale: Schema.optional(Schema.String),
+  profile: Schema.optional(DesktopBackupProfileSchema),
+  memory: Schema.optional(DesktopBackupMemorySchema),
+}
+
+export const FilesReadDesktopBackup = Rpc.make("FilesReadDesktopBackup", {
+  success: Schema.Struct(DesktopBackupStateFields),
+})
+
+export const FilesWriteDesktopBackup = Rpc.make("FilesWriteDesktopBackup", {
+  payload: DesktopBackupStateFields,
+  success: Schema.Struct({ path: Schema.String }),
+})
+
 export const FileRpcs = RpcGroup.make(
   FilesOpenDirectoryPicker,
   FilesOpenFilePicker,
@@ -474,6 +539,8 @@ export const FileRpcs = RpcGroup.make(
   FilesWriteLocalProviderConfig,
   FilesVerifyGitHubToken,
   FilesWriteUserProfileConfig,
+  FilesReadDesktopBackup,
+  FilesWriteDesktopBackup,
   FilesFetchImageGenModels,
   FilesProbeImageGenRuntimes,
   FilesDownloadImageGenModel,

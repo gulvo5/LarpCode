@@ -1,4 +1,5 @@
 import type {
+  DesktopBackupState,
   GitHubVerifyResult,
   ImageModelKind,
   ImageModelSource,
@@ -102,6 +103,8 @@ export type ElectronAPI = {
     githubToken?: string
     githubConnected: boolean
   }): Promise<{ path: string }>
+  readDesktopBackup(): Promise<DesktopBackupState>
+  writeDesktopBackup(input: DesktopBackupState): Promise<{ path: string }>
   fetchImageGenModels(input: {
     source: "all" | ImageModelSource
     kind?: "all" | ImageModelKind

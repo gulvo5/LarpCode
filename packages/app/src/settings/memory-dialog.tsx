@@ -640,7 +640,7 @@ export function MemoryOnboardingEffect() {
   createEffect(() => {
     if (typeof window === "undefined") return
 
-    if (!settings.ready() || !settings.profile.prompted() || settings.memory.prompted() || opened) return
+    if (!settings.ready() || !(settings.backupReady?.() ?? true) || !settings.profile.prompted() || settings.memory.prompted() || opened) return
 
     if (settings.memory.items().length > 0) {
       untrack(() => settings.memory.markPrompted())

@@ -261,6 +261,62 @@ export type GitHubVerifyResult = {
   error?: string
 }
 
+export type DesktopBackupGitHubAccount = {
+  readonly login: string
+  readonly name?: string
+  readonly avatarUrl: string
+  readonly htmlUrl: string
+  readonly bio?: string
+  readonly scopes: readonly string[]
+  readonly verifiedAt?: number
+}
+
+export type DesktopBackupProfile = {
+  nickname?: string
+  avatar?: string
+  banner?: "none" | "aurora" | "obsidian" | "cyber" | "sunset" | "emerald"
+  bannerImage?: string
+  status?: "none" | "coding" | "review" | "focus" | "afk"
+  statusText?: string
+  bio?: string
+  includeInPrompt?: boolean
+  prompted?: boolean
+  githubToken?: string
+  githubAccount?: DesktopBackupGitHubAccount
+}
+
+export type DesktopBackupMemoryItem = {
+  id: string
+  content: string
+  category: "preference" | "fact" | "rule" | "decision"
+  scope: "global" | "project"
+  projectKey?: string
+  projectDirectory?: string
+  projectName?: string
+  enabled: boolean
+  pinned?: boolean
+  source: "auto" | "manual" | "assistant" | "digest"
+  sourceModel?: string
+  sourceSessionId?: string
+  hits: number
+  createdAt: number
+  updatedAt: number
+}
+
+export type DesktopBackupMemory = {
+  readonly enabled?: boolean
+  readonly autoCapture?: boolean
+  readonly maxInjectedChars?: number
+  readonly prompted?: boolean
+  readonly items?: readonly DesktopBackupMemoryItem[]
+}
+
+export type DesktopBackupState = {
+  locale?: string
+  profile?: DesktopBackupProfile
+  memory?: DesktopBackupMemory
+}
+
 type PlatformBase = {
   requestMicrophone?(): Promise<boolean>
   setVoiceCallActive?(active: boolean): Promise<void>
@@ -432,6 +488,12 @@ type PlatformBase = {
     githubToken?: string
     githubConnected: boolean
   }): Promise<{ path: string }>
+
+  /** Read durable backup state (locale, profile, GitHub account, memory) from user home directory (desktop only) */
+  readDesktopBackup?(): Promise<DesktopBackupState>
+
+  /** Atomically persist durable backup state (locale, profile, GitHub account, memory) to user home directory (desktop only) */
+  writeDesktopBackup?(input: DesktopBackupState): Promise<{ path: string }>
 
   /** Browse HuggingFace, Civitai, and 18+-gated Civitai Red image generation models (desktop only) */
   fetchImageGenModels?(input: {

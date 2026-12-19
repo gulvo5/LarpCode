@@ -1,5 +1,5 @@
 import { produce, reconcile, unwrap } from "solid-js/store"
-import { createEffect, createMemo, createSignal } from "solid-js"
+import { createEffect, createMemo, createSignal, untrack } from "solid-js"
 import { createMediaQuery } from "@solid-primitives/media"
 import { Effect, Option, Predicate, Schema, SchemaGetter } from "effect"
 import { createSimpleContext } from "@opencode/ui/context"
@@ -12,7 +12,12 @@ import {
 import { timelinePresets, type TimelineCategory, type TimelineDetail } from "@opencode/session-ui/timeline/detail"
 import { persisted } from "@/runtime/persistence/storage"
 import { Persistence } from "@/runtime/persistence/schema"
-import { usePlatform } from "@/runtime/platform/platform"
+import {
+  type DesktopBackupMemory,
+  type DesktopBackupMemoryItem,
+  type DesktopBackupProfile,
+  usePlatform,
+} from "@/runtime/platform/platform"
 import { ScopedKey, type ServerScope } from "@/runtime/server/scope"
 import { uuid } from "@opencode/util/uuid"
 import {
@@ -63,6 +68,7 @@ import {
   sanitizeProfileStatus,
   sanitizeProfileStatusText,
   sanitizeSafeImageSource,
+  verifyGitHubTokenWithPlatform,
   type GitHubProfileAccount,
   type ProfileBackupBundle,
   type ProfileBannerPreset,
@@ -645,7 +651,7 @@ const githubAccountSchema = Persistence.struct({
   avatarUrl: Schema.String,
   htmlUrl: Schema.String,
   bio: Persistence.optional(Schema.String),
-  scopes: Schema.Array(Schema.String),
+  scopes: Persistence.array(Schema.String),
   verifiedAt: Persistence.optional(Schema.Number),
 })
 
@@ -668,7 +674,7 @@ const memorySettingsSchema = Persistence.struct({
   autoCapture: Schema.Boolean,
   maxInjectedChars: Schema.Number,
   prompted: Persistence.optional(Schema.Boolean),
-  items: Schema.Array(memoryItemSchema),
+  items: Persistence.array(memoryItemSchema),
 })
 
 export const settingsSchema = Persistence.struct({
@@ -688,8 +694,9 @@ export const settingsSchema = Persistence.struct({
   webhooks: Persistence.optional(webhooksSchema),
   scratchpad: Persistence.optional(Persistence.record(projectScratchpadSchema)),
   workflowProfiles: Persistence.optional(workflowProfilesSchema),
-  memory: Persistence.optional(memorySettingsSchema),
-  profile: Persistence.optional(userProfileSchema),
+  // Keep `memory` and `profile` as direct structs so `Persistence` recovers each field independently.
+  memory: memorySettingsSchema,
+  profile: userProfileSchema,
 })
 
 function storedTimelineCategory(category: TimelineCategory) {
@@ -820,6 +827,8 @@ export const defaultSettings: Settings = {
     interfaceEnabled: true,
   },
   rules: { presets: [] },
+  memory: { ...DEFAULT_MEMORY_SETTINGS, items: [] },
+  profile: { ...DEFAULT_USER_PROFILE },
 }
 
 function withFallback<T>(read: () => T | undefined, fallback: T) {
@@ -852,6 +861,7 @@ export const {
     const [store, setStore, , ready] = persisted({ key: "settings.v3" }, settingsPersistence, defaultSettings)
 
     const platform = usePlatform()
+    const [backupSettled, setBackupSettled] = createSignal(!platform.readDesktopBackup)
     const prototypes = recentSessionsAvailable(platform.platform, import.meta.env.VITE_OPENCODE_CHANNEL)
 
     const sidebarOrganizeOptions: SidebarOrganize[] = prototypes
@@ -988,19 +998,200 @@ export const {
       activeProfileSystemText = buildUserProfileSystem(currentProfileState())
     })
 
+    const buildBackupProfile = (state: UserProfileSettings): DesktopBackupProfile => {
+      let account: GitHubProfileAccount | undefined
+
+      if (state.githubAccount) {
+        account = {
+          login: state.githubAccount.login,
+          avatarUrl: state.githubAccount.avatarUrl,
+          htmlUrl: state.githubAccount.htmlUrl,
+          scopes: [...state.githubAccount.scopes],
+        }
+        if (state.githubAccount.name !== undefined) account.name = state.githubAccount.name
+        if (state.githubAccount.bio !== undefined) account.bio = state.githubAccount.bio
+        if (state.githubAccount.verifiedAt !== undefined) account.verifiedAt = state.githubAccount.verifiedAt
+      }
+
+      const result: DesktopBackupProfile = {
+        banner: state.banner,
+        status: state.status,
+        includeInPrompt: state.includeInPrompt,
+        prompted: state.prompted,
+      }
+
+      if (state.nickname !== undefined) result.nickname = state.nickname
+      if (state.avatar !== undefined) result.avatar = state.avatar
+      if (state.bannerImage !== undefined) result.bannerImage = state.bannerImage
+      if (state.statusText !== undefined) result.statusText = state.statusText
+      if (state.bio !== undefined) result.bio = state.bio
+      if (state.githubToken !== undefined) result.githubToken = state.githubToken
+      if (account !== undefined) result.githubAccount = account
+
+      return result
+    }
+
+    const buildBackupMemoryItem = (item: MemoryItem): DesktopBackupMemoryItem => {
+      const result: DesktopBackupMemoryItem = {
+        id: item.id,
+        content: item.content,
+        category: item.category,
+        scope: item.scope,
+        enabled: item.enabled,
+        source: item.source,
+        hits: item.hits,
+        createdAt: item.createdAt,
+        updatedAt: item.updatedAt,
+      }
+
+      if (item.projectKey !== undefined) result.projectKey = item.projectKey
+      if (item.projectDirectory !== undefined) result.projectDirectory = item.projectDirectory
+      if (item.projectName !== undefined) result.projectName = item.projectName
+      if (item.pinned !== undefined) result.pinned = item.pinned
+      if (item.sourceModel !== undefined) result.sourceModel = item.sourceModel
+      if (item.sourceSessionId !== undefined) result.sourceSessionId = item.sourceSessionId
+
+      return result
+    }
+
+    let startedBackupRestore = false
+    createEffect(() => {
+      if (!ready() || startedBackupRestore) return
+      startedBackupRestore = true
+
+      if (!platform.readDesktopBackup) {
+        setBackupSettled(true)
+        return
+      }
+
+      void platform
+        .readDesktopBackup()
+        .then(async (backup) => {
+          if (backup.profile) {
+            const current = untrack(currentProfileState)
+            const currentEmpty =
+              !current.prompted && !current.nickname && !current.githubToken && !current.githubAccount
+            const cleanBackupToken = sanitizeGitHubToken(backup.profile.githubToken)
+            let recoveredAccount: GitHubProfileAccount | undefined = backup.profile.githubAccount
+              ? {
+                  ...backup.profile.githubAccount,
+                  scopes: [...backup.profile.githubAccount.scopes],
+                }
+              : undefined
+
+            if (cleanBackupToken && !recoveredAccount && platform.verifyGitHubToken) {
+              const verified = await verifyGitHubTokenWithPlatform(cleanBackupToken, platform.verifyGitHubToken).catch(
+                () => undefined,
+              )
+
+              if (verified?.ok && verified.user) {
+                recoveredAccount = { ...verified.user, verifiedAt: Date.now() }
+              }
+            }
+
+            if (currentEmpty) {
+              writeProfilePatch({
+                nickname: backup.profile.nickname,
+                avatar: backup.profile.avatar,
+                banner: backup.profile.banner ?? current.banner,
+                bannerImage: backup.profile.bannerImage,
+                status: backup.profile.status ?? current.status,
+                statusText: backup.profile.statusText,
+                bio: backup.profile.bio,
+                includeInPrompt: backup.profile.includeInPrompt ?? current.includeInPrompt,
+                prompted:
+                  backup.profile.prompted ??
+                  Boolean(backup.profile.nickname || cleanBackupToken || recoveredAccount),
+                githubToken: cleanBackupToken,
+                githubAccount: recoveredAccount,
+              })
+            }
+
+            if (!currentEmpty) {
+              const patch: Parameters<typeof writeProfilePatch>[0] = {}
+              let changed = false
+
+              if (!current.nickname && backup.profile.nickname) {
+                patch.nickname = backup.profile.nickname
+                changed = true
+              }
+              if (!current.githubToken && cleanBackupToken) {
+                patch.githubToken = cleanBackupToken
+                changed = true
+              }
+              if (!current.githubAccount && recoveredAccount) {
+                patch.githubAccount = recoveredAccount
+                changed = true
+              }
+              if (!current.prompted && (backup.profile.prompted || changed)) {
+                patch.prompted = true
+                changed = true
+              }
+
+              if (changed) writeProfilePatch(patch)
+            }
+          }
+
+          if (backup.memory) {
+            const currentMem = untrack(currentMemoryState)
+            const memEmpty = !currentMem.prompted && currentMem.items.length === 0
+
+            if (memEmpty) {
+              writeMemoryPatch({
+                enabled: backup.memory.enabled ?? currentMem.enabled,
+                autoCapture: backup.memory.autoCapture ?? currentMem.autoCapture,
+                maxInjectedChars: backup.memory.maxInjectedChars ?? currentMem.maxInjectedChars,
+                prompted: backup.memory.prompted ?? currentMem.prompted,
+                items: backup.memory.items ?? currentMem.items,
+              })
+            }
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          setBackupSettled(true)
+        })
+    })
+
+    // Also re-verify an offline-recovered PAT once a window runs with an active token but no cached GitHub account.
+    let attemptedPendingTokenVerify = false
+    createEffect(() => {
+      if (!ready() || !backupSettled() || attemptedPendingTokenVerify || !platform.verifyGitHubToken) return
+
+      const token = profileGitHubToken()
+      const account = profileGitHubAccount()
+
+      if (!token || account?.login) return
+      attemptedPendingTokenVerify = true
+
+      void verifyGitHubTokenWithPlatform(token, platform.verifyGitHubToken)
+        .then((verified) => {
+          if (!verified.ok || !verified.user) return
+          if (untrack(profileGitHubToken) !== token) return
+
+          writeProfilePatch({
+            githubToken: token,
+            githubAccount: { ...verified.user, verifiedAt: Date.now() },
+            prompted: true,
+          })
+        })
+        .catch(() => undefined)
+    })
+
     let initializedProfileConfigSync = false
     let lastProfileConfigKey = ""
     createEffect(() => {
-      if (!ready() || !platform.writeUserProfileConfig) return
+      if (!ready() || !backupSettled() || !platform.writeUserProfileConfig) return
 
       const nickname = profileNickname()
       const githubToken = profileGitHubToken()
       const githubConnected = profileGitHubConnected()
-      const key = JSON.stringify({ nickname, githubToken, githubConnected })
+      const effectiveToken = githubToken
+      const key = JSON.stringify({ nickname, githubToken: effectiveToken, githubConnected })
 
       if (!initializedProfileConfigSync) {
         initializedProfileConfigSync = true
-        if (!nickname && !githubConnected) {
+        if (!nickname && !effectiveToken) {
           lastProfileConfigKey = key
           return
         }
@@ -1008,7 +1199,57 @@ export const {
 
       if (key === lastProfileConfigKey) return
       lastProfileConfigKey = key
-      void platform.writeUserProfileConfig({ nickname, githubToken, githubConnected }).catch(() => undefined)
+      void platform
+        .writeUserProfileConfig({
+          nickname,
+          githubToken: effectiveToken,
+          githubConnected: Boolean(effectiveToken && (githubConnected || githubToken)),
+        })
+        .catch(() => undefined)
+    })
+
+    let initializedBackupSync = false
+    let lastBackupKey = ""
+    createEffect(() => {
+      if (!ready() || !backupSettled() || !platform.writeDesktopBackup) return
+
+      const profile = currentProfileState()
+      const mem = currentMemoryState()
+      const backupProfile = buildBackupProfile(profile)
+      const backupMemory: DesktopBackupMemory = {
+        enabled: mem.enabled,
+        autoCapture: mem.autoCapture,
+        maxInjectedChars: mem.maxInjectedChars,
+        prompted: mem.prompted,
+        items: mem.items.map(buildBackupMemoryItem),
+      }
+      const key = JSON.stringify({ profile: backupProfile, memory: backupMemory })
+
+      const hasProfileData = Boolean(
+        profile.prompted ||
+          profile.nickname ||
+          profile.githubToken ||
+          profile.githubAccount ||
+          profile.avatar ||
+          profile.bannerImage ||
+          profile.bio ||
+          profile.statusText ||
+          profile.banner !== DEFAULT_USER_PROFILE.banner ||
+          profile.status !== DEFAULT_USER_PROFILE.status,
+      )
+      const hasMemoryData = Boolean(mem.prompted || mem.enabled || mem.items.length > 0)
+
+      if (!initializedBackupSync) {
+        initializedBackupSync = true
+        if (!hasProfileData && !hasMemoryData) {
+          lastBackupKey = key
+          return
+        }
+      }
+
+      if (key === lastBackupKey) return
+      lastBackupKey = key
+      void platform.writeDesktopBackup({ profile: backupProfile, memory: backupMemory }).catch(() => undefined)
     })
     const memoryMaxInjectedChars = withFallback(
       () => store.memory?.maxInjectedChars,
@@ -1260,6 +1501,7 @@ export const {
 
     return {
       ready,
+      backupReady: backupSettled,
       get current() {
         return store
       },

@@ -155,6 +155,12 @@ export function createDesktopFiles(api: DesktopFileAPI, os: DesktopOS) {
     writeUserProfileConfig(input: { nickname?: string; githubToken?: string; githubConnected: boolean }) {
       return api.writeUserProfileConfig(input)
     },
+    readDesktopBackup() {
+      return api.readDesktopBackup()
+    },
+    writeDesktopBackup(input) {
+      return api.writeDesktopBackup(input)
+    },
     fetchImageGenModels: (input) => api.fetchImageGenModels(input),
     probeImageGenRuntimes: (input) => api.probeImageGenRuntimes(input),
     downloadImageGenModel: (input) => api.downloadImageGenModel(input),

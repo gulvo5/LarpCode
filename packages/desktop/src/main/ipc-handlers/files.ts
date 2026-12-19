@@ -22,7 +22,7 @@ import {
 } from "../local-image"
 import { getLocalVoiceStatus, transcribeLocalAudio } from "../local-voice"
 import { syncTuiAppearance } from "../tui-sync"
-import { verifyGitHubToken, writeUserProfileConfig } from "../user-profile"
+import { readDesktopBackup, verifyGitHubToken, writeDesktopBackup, writeUserProfileConfig } from "../user-profile"
 import { sendWebhookPayload } from "../webhooks"
 import { IpcPortHandoff } from "../ipc-transport"
 import { sender } from "./context"
@@ -73,6 +73,8 @@ export const fileHandlers = FileRpcs.toLayer(
       FilesWriteLocalProviderConfig: (input) => writeLocalProviderConfig(input).pipe(Effect.orDie),
       FilesVerifyGitHubToken: (input) => verifyGitHubToken(input),
       FilesWriteUserProfileConfig: (input) => writeUserProfileConfig(input).pipe(Effect.orDie),
+      FilesReadDesktopBackup: () => readDesktopBackup(),
+      FilesWriteDesktopBackup: (input) => writeDesktopBackup(input).pipe(Effect.orDie),
       FilesFetchImageGenModels: (input) => fetchImageGenModels(input),
       FilesProbeImageGenRuntimes: (input) => probeImageGenRuntimes(input),
       FilesDownloadImageGenModel: (input) => downloadImageGenModel(input),

@@ -7,6 +7,11 @@ export { currentRoute, type LayoutRoute, useCurrentRoute } from "./shell/state/l
 export { loadLocaleDict, normalizeLocale, type Locale, useLanguage } from "./runtime/i18n/language"
 
 export {
+  type DesktopBackupGitHubAccount,
+  type DesktopBackupMemory,
+  type DesktopBackupMemoryItem,
+  type DesktopBackupProfile,
+  type DesktopBackupState,
   type FatalRendererErrorLog,
   type GitHubProfileUser,
   type GitHubVerifyResult,
