@@ -13,7 +13,7 @@ import { Switch } from "@opencode/ui/switch"
 import { TextInput } from "@opencode/ui/text-input"
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch as SolidSwitch, untrack } from "solid-js"
 import { Portal } from "solid-js/web"
-import { useLanguage, type Locale } from "@/runtime/i18n/language"
+import { useLanguage } from "@/runtime/i18n/language"
 import { usePlatform } from "@/runtime/platform/platform"
 import { useSettings, type AppearanceBackgroundKind } from "@/settings/model"
 import {
@@ -46,8 +46,6 @@ import { showToast } from "@/shell/notifications/toast"
 import "@/shell/background.css"
 import "@/settings/profile.css"
 import "./onboarding-presentation.css"
-
-const QUICK_LOCALES: readonly Locale[] = ["ru", "en"]
 
 const STEP_LIST: readonly {
   readonly id: PresentationStep
@@ -170,8 +168,6 @@ function FullscreenOnboardingPresentation() {
       label: language.label(locale),
     })),
   )
-
-  const quickLocales = createMemo(() => QUICK_LOCALES.filter((locale) => language.locales.includes(locale)))
 
   const finishAndClose = () => {
     settings.profile.markPresentationSeen()
@@ -357,13 +353,16 @@ function FullscreenOnboardingPresentation() {
       <div
         class="welcome-presentation"
         data-floating-overlay
+        data-color-scheme="dark"
         data-desktop={platform.platform === "desktop" ? "true" : undefined}
         role="dialog"
         aria-modal="true"
         aria-label={language.t("onboarding.presentation.intro.badge")}
       >
         <div class="welcome-presentation-ambient" aria-hidden="true" />
-        <div class="welcome-presentation-grid" aria-hidden="true" />
+        <Show when={platform.platform === "desktop"}>
+          <div class="welcome-presentation-drag" data-tauri-drag-region aria-hidden="true" />
+        </Show>
 
         <header class="welcome-presentation-chrome">
           <div class="welcome-presentation-brand">
@@ -430,31 +429,29 @@ function FullscreenOnboardingPresentation() {
                     </div>
                   </div>
 
-                  <div class="welcome-lang-row">
-                    <span class="text-12-regular text-v2-text-text-faint">
-                      {language.t("onboarding.presentation.intro.language")}:
-                    </span>
-                    <For each={quickLocales()}>
-                      {(locale) => (
-                        <button
-                          type="button"
-                          class="welcome-lang-btn"
-                          data-active={language.locale() === locale ? "true" : undefined}
-                          onClick={() => language.setLocale(locale)}
-                        >
-                          {language.label(locale)}
-                        </button>
-                      )}
-                    </For>
-                    <Select
-                      options={localeOptions()}
-                      current={localeOptions().find((item) => item.value === language.locale())}
-                      value={(item) => item.value}
-                      label={(item) => item.label}
-                      placement="bottom-end"
-                      gutter={6}
-                      onSelect={(item) => item && language.setLocale(item.value)}
-                    />
+                  <div class="welcome-hero-actions">
+                    <Button
+                      class="welcome-start-btn"
+                      variant="submit"
+                      onClick={() => dispatchPresentation({ type: "next" })}
+                    >
+                      {language.t("onboarding.presentation.intro.start")}
+                    </Button>
+
+                    <div class="welcome-lang-row">
+                      <span class="text-12-regular text-v2-text-text-faint">
+                        {language.t("onboarding.presentation.intro.language")}:
+                      </span>
+                      <Select
+                        options={localeOptions()}
+                        current={localeOptions().find((item) => item.value === language.locale())}
+                        value={(item) => item.value}
+                        label={(item) => item.label}
+                        placement="bottom-end"
+                        gutter={6}
+                        onSelect={(item) => item && language.setLocale(item.value)}
+                      />
+                    </div>
                   </div>
                 </div>
               </section>
@@ -780,7 +777,9 @@ function FullscreenOnboardingPresentation() {
                     </div>
 
                     <div class="welcome-example-box">
-                      <SolidSwitch>
+                      <Show when={activeFeature()} keyed>
+                        <div class="welcome-example-swap">
+                          <SolidSwitch>
                         <Match when={activeFeature() === "memory"}>
                           <div class="flex flex-col gap-2.5">
                             <div class="welcome-example-chat-msg" data-role="user" data-bubble="bubbles">
@@ -923,6 +922,8 @@ function FullscreenOnboardingPresentation() {
                           </div>
                         </Match>
                       </SolidSwitch>
+                        </div>
+                      </Show>
                     </div>
                   </div>
                 </div>
@@ -931,44 +932,39 @@ function FullscreenOnboardingPresentation() {
           </SolidSwitch>
         </main>
 
-        <footer class="welcome-presentation-footer">
-          <div>
-            <Show when={currentStep() !== "intro"}>
+        <Show when={currentStep() !== "intro"}>
+          <footer class="welcome-presentation-footer">
+            <div>
               <Button variant="outline" onClick={() => dispatchPresentation({ type: "back" })}>
                 {language.t("onboarding.presentation.nav.back")}
               </Button>
-            </Show>
-          </div>
+            </div>
 
-          <div class="flex items-center gap-2.5">
-            <SolidSwitch>
-              <Match when={currentStep() === "intro"}>
-                <Button variant="submit" onClick={() => dispatchPresentation({ type: "next" })}>
-                  {language.t("onboarding.presentation.intro.start")}
-                </Button>
-              </Match>
-              <Match when={currentStep() === "account"}>
-                <Button variant="ghost-muted" disabled={verifying()} onClick={finishAndClose}>
-                  {language.t("onboarding.presentation.skip")}
-                </Button>
-                <Button
-                  variant={verifying() ? "loading" : "submit"}
-                  disabled={verifying()}
-                  onClick={() => void saveAccountAndAdvance()}
-                >
-                  {verifying()
-                    ? language.t("settings.profile.github.verifying")
-                    : language.t("onboarding.presentation.nav.nextAccount")}
-                </Button>
-              </Match>
-              <Match when={currentStep() === "features"}>
-                <Button variant="submit" onClick={finishAndClose}>
-                  {language.t("onboarding.presentation.nav.finish")}
-                </Button>
-              </Match>
-            </SolidSwitch>
-          </div>
-        </footer>
+            <div class="flex items-center gap-2.5">
+              <SolidSwitch>
+                <Match when={currentStep() === "account"}>
+                  <Button variant="ghost-muted" disabled={verifying()} onClick={finishAndClose}>
+                    {language.t("onboarding.presentation.skip")}
+                  </Button>
+                  <Button
+                    variant={verifying() ? "loading" : "submit"}
+                    disabled={verifying()}
+                    onClick={() => void saveAccountAndAdvance()}
+                  >
+                    {verifying()
+                      ? language.t("settings.profile.github.verifying")
+                      : language.t("onboarding.presentation.nav.nextAccount")}
+                  </Button>
+                </Match>
+                <Match when={currentStep() === "features"}>
+                  <Button variant="submit" onClick={finishAndClose}>
+                    {language.t("onboarding.presentation.nav.finish")}
+                  </Button>
+                </Match>
+              </SolidSwitch>
+            </div>
+          </footer>
+        </Show>
       </div>
     </Portal>
   )
