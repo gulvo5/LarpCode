@@ -1,6 +1,6 @@
 import { Button } from "@opencode/ui/button"
 import { useDialog } from "@opencode/ui/context/dialog"
-import { Dialog, DialogBody, DialogHeader, DialogTitle, DialogTitleGroup } from "@opencode/ui/dialog"
+import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 import { Icon } from "@opencode/ui/icon"
 import { MenuScroll } from "@opencode/ui/menu-scroll"
 import { TextInput } from "@opencode/ui/text-input"
@@ -68,9 +68,10 @@ export function DialogSnippets(props: DialogSnippetsProps) {
   return (
     <Dialog size="large" class="snippets-dialog" fit>
       <DialogHeader>
-        <DialogTitleGroup description={language.t("composer.snippets.description")}>
-          <DialogTitle>{language.t("composer.snippets.title")}</DialogTitle>
-        </DialogTitleGroup>
+        <DialogTitleGroup
+          title={language.t("composer.snippets.title")}
+          description={language.t("composer.snippets.description")}
+        />
         <div class="snippets-header-actions">
           <Button size="small" variant="ghost-muted" onClick={() => settings.snippets.reset()}>
             {language.t("composer.snippets.reset")}
@@ -153,7 +154,6 @@ export function DialogSnippets(props: DialogSnippetsProps) {
             </div>
             <Textarea
               value={content()}
-              onChange={(value) => setContent(value)}
               onInput={(event) => setContent(event.currentTarget.value)}
               placeholder={language.t("composer.snippets.contentPlaceholder")}
               rows={5}

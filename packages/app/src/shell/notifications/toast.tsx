@@ -1,12 +1,14 @@
-import { Icon, type IconProps } from "@opencode/ui/icon"
-import { Toast, showToast, type ToastOptions } from "@opencode/ui/toast"
-import { createEffect, type JSX } from "solid-js"
+import { type IconProps } from "@opencode/ui/icon"
+import { Toast, toaster, type ToastOptions } from "@opencode/ui/toast"
+import { createEffect } from "solid-js"
 import { Predicate } from "effect"
 import { useLanguage } from "@/runtime/i18n/language"
 import { acknowledgeLocalStorageNotice, localStorageNoticePending } from "@/runtime/persistence/storage"
+import { dismissNotchNotification, pushNotchNotification, type NotchVariant } from "./notch-store"
 
-type AppToastOptions = Omit<ToastOptions, "icon"> & {
+type AppToastOptions = Omit<ToastOptions, "icon" | "variant"> & {
   icon?: IconProps["name"]
+  variant?: ToastOptions["variant"] | "info"
 }
 
 export function ToastRegion() {
@@ -26,28 +28,44 @@ export function ToastRegion() {
   return <Toast.Region />
 }
 
-function showAppToast(options: AppToastOptions | string) {
-  if (Predicate.isString(options)) return showToast(options)
+function toText(value: unknown): string | undefined {
+  if (typeof value === "string") return value
+  if (typeof value === "number" || typeof value === "boolean") return String(value)
+  return undefined
+}
 
-  return showToast({
-    ...options,
-    icon: resolveIcon(options.icon, options.variant),
-    actions: options.actions?.map((action) => ({
-      ...action,
-      variant: action.onClick === "dismiss" ? "secondary" : "primary",
-    })),
+function mapVariant(variant: AppToastOptions["variant"]): NotchVariant {
+  if (variant === "success" || variant === "error" || variant === "loading") return variant
+  return "default"
+}
+
+function showAppToast(options: AppToastOptions | string) {
+  if (Predicate.isString(options)) {
+    return pushNotchNotification({
+      title: options,
+      variant: "default",
+    })
+  }
+
+  return pushNotchNotification({
+    variant: mapVariant(options.variant),
+    title: toText(options.title) ?? "",
+    description: toText(options.description),
+    iconName: options.icon ?? (options.variant === "success" ? "check" : undefined),
+    duration: options.duration,
+    persistent: options.persistent,
+    actions: options.actions?.flatMap((action) =>
+      typeof action.label === "string"
+        ? [{ label: action.label, onClick: action.onClick }]
+        : [],
+    ),
   })
 }
 
-export { showAppToast as showToast }
-
-function resolveIcon(icon: IconProps["name"] | undefined, variant: ToastOptions["variant"]) {
-  const name = icon ?? (variant === "success" ? "check" : undefined)
-
-  if (!name) return undefined
-
-  // SAFETY: Solid resolves a function child as a JSX accessor under the toast's render owner, not this imperative
-  // call site, so the accessor stands in for the element.
-  // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- see SAFETY above
-  return (() => <Icon name={name} />) as unknown as JSX.Element
+export function dismissToast(id: number | undefined) {
+  if (id === undefined) return
+  dismissNotchNotification(id)
+  toaster.dismiss(id)
 }
+
+export { showAppToast as showToast }

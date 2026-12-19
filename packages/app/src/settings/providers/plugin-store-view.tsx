@@ -450,7 +450,7 @@ function PluginStoreSetupDialog(props: {
         }}
       >
         <DialogBody>
-          <div class="plugin-store-dialog-form px-1 pb-2">
+          <div class="plugin-store-dialog-form px-4 pb-2">
             <div class="plugin-store-hint-box">
               <div>{language.t(props.entry.hintKey)}</div>
               <div class="mt-1">

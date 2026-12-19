@@ -43,6 +43,8 @@ import { SessionHeaderSpacer } from "@/session/header/session-header"
 import { SessionHeaderGap } from "@/session/header/drag-area"
 import { SessionWorkingIndicator } from "@/session/header/session-working-indicator"
 import type { BlockingTask } from "@/session/requests/background"
+import { activeChatImageGeneration } from "@/composer/local-image-progress"
+import { ChatImageProgressCard } from "./chat-image-progress"
 
 type SessionBackground = {
   blocking: Accessor<BlockingTask[]>
@@ -529,6 +531,9 @@ function MessageTimelineView(
         "md:max-w-session md:mx-auto": props.centered,
       }}
     >
+      <Show when={live()}>
+        <ChatImageProgressCard sessionID={sessionID()} paddingClass={turnPadding()} />
+      </Show>
       <Show
         when={props.next}
         fallback={
@@ -575,7 +580,10 @@ function MessageTimelineView(
             // This row sits above input still waiting for delivery. Until live status first shows, it takes no room,
             // so the waiting input keeps the place delivery leaves it. Once shown, the lane stays for the life of the
             // row: Working hides and returns several times in one step, and each change would move that input 36px.
-            const shown = createMemo((was) => was || working() || backgroundHintPresence.present(), false)
+            const shown = createMemo(
+              (was) => was || working() || backgroundHintPresence.present() || !!activeChatImageGeneration(sessionID()),
+              false,
+            )
 
             return <Show when={shown()}>{activity(() => true, true)}</Show>
           }}

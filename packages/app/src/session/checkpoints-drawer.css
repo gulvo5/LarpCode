@@ -3,6 +3,7 @@
   flex-direction: column;
   min-height: 0;
   max-height: min(68dvh, 560px);
+  padding: 0 16px 16px;
 }
 
 .checkpoints-empty {
@@ -86,7 +87,7 @@
 .checkpoint-card-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .checkpoint-prompt {

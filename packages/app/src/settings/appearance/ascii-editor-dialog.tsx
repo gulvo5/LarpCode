@@ -152,7 +152,7 @@ export function DialogAsciiEditor(props: { initialTab?: EditorTab }) {
           title={language.t("settings.appearance.asciiEditor.title")}
           description={language.t("settings.appearance.asciiEditor.description")}
         />
-        <div class="flex items-center gap-1.5">
+        <div class="flex shrink-0 items-center gap-2">
           <Button size="small" variant={tab() === "layout" ? "neutral" : "ghost"} onClick={() => setTab("layout")}>
             {language.t("settings.appearance.asciiEditor.tabLayout")}
           </Button>

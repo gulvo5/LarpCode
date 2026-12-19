@@ -376,7 +376,7 @@ export type EgressSpoofState = {
   fingerprintPresets: Array<"chrome" | "firefox" | "safari" | "edge" | "chrome-android" | "safari-ios">
 }
 
-export type EgressAccountState = { index: number; quotaUntil: number | null }
+export type EgressAccountState = { index: number; quotaUntil: number | null; strikes: number }
 
 export type EgressProxyStats = {
   label: string
@@ -1137,6 +1137,9 @@ export type EgressState = {
   maxAttempts: number
   jitterMin: number
   jitterMax: number
+  hostPacingMs: number
+  circuitThreshold: number
+  circuitCooldownMs: number
   accountTokens: number
   accounts: Array<EgressAccountState>
   stats: { attempts: number; failures: number; failovers: number; proxies: Array<EgressProxyStats> }
@@ -5051,6 +5054,9 @@ export type ExperimentalEgressUpdateInput = {
   readonly autoRotate429?: boolean | undefined
   readonly jitterMin?: number | undefined
   readonly jitterMax?: number | undefined
+  readonly hostPacingMs?: number | undefined
+  readonly circuitThreshold?: number | undefined
+  readonly circuitCooldownMs?: number | undefined
   readonly accountTokens?: ReadonlyArray<string> | undefined
   readonly spoof?:
     | {

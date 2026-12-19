@@ -20,6 +20,11 @@ import type {
 
 const execute = promisify(execFile)
 
+/** Auto-refresh budget: at most this many 429-triggered refreshes per window, so a persistently
+ * rate-limited host cannot spin the tunnel forever. The window restarts once it lapses. */
+const AUTO_REFRESH_BUDGET = 6
+const AUTO_REFRESH_WINDOW_MS = 10 * 60_000
+
 export type ManagedProvider = Exclude<EgressProvider, "custom">
 
 type ManagedDaemon = {
@@ -513,6 +518,11 @@ async function startWarpDesktop(signal?: AbortSignal): Promise<ManagedDaemon> {
       }
     }
     if (!(await listening(socksPort))) {
+      if (missingCli) {
+        throw new Error(
+          `Cloudflare WARP client is not installed (warp-cli not found). Install Cloudflare WARP, enable Proxy mode in it (or run 'warp-cli mode proxy && warp-cli connect'), or set OPENCODE_WARP_PROXY_URL to another proxy.`,
+        )
+      }
       throw new Error(
         `Cloudflare WARP desktop local proxy is not listening on ${socksHost}:${socksPort}. Enable Proxy mode in the WARP app (or run 'warp-cli mode proxy && warp-cli connect') or set OPENCODE_WARP_PROXY_PORT.`,
       )
@@ -1126,6 +1136,9 @@ type PersistedEgress = {
   autoRotate429?: boolean
   jitterMin?: number
   jitterMax?: number
+  hostPacingMs?: number
+  circuitThreshold?: number
+  circuitCooldownMs?: number
   accountTokens?: string[]
 }
 
@@ -1147,6 +1160,9 @@ function loadPersistedEgress(): PersistedEgress | null {
       autoRotate429: typeof parsed.autoRotate429 === "boolean" ? parsed.autoRotate429 : undefined,
       jitterMin: typeof parsed.jitterMin === "number" ? parsed.jitterMin : undefined,
       jitterMax: typeof parsed.jitterMax === "number" ? parsed.jitterMax : undefined,
+      hostPacingMs: typeof parsed.hostPacingMs === "number" ? parsed.hostPacingMs : undefined,
+      circuitThreshold: typeof parsed.circuitThreshold === "number" ? parsed.circuitThreshold : undefined,
+      circuitCooldownMs: typeof parsed.circuitCooldownMs === "number" ? parsed.circuitCooldownMs : undefined,
       accountTokens: Array.isArray(parsed.accountTokens) ? parsed.accountTokens : undefined,
     }
   } catch {
@@ -1178,6 +1194,8 @@ export class EgressPool {
   private autoRotate429 = true
   private lastFailover: { from: string; to: string | null; status: number; at: number } | null = null
   private lastAutoRefreshAt = 0
+  private autoRefreshBudget = AUTO_REFRESH_BUDGET
+  private autoRefreshWindowStartedAt = 0
   private pendingSelect: AbortController | null = null
   private lastCustomUrl: string | undefined
   private ipv6RotateCursor = 0
@@ -1196,6 +1214,12 @@ export class EgressPool {
         at: now,
       }
       if (this.autoRotate429 && info.status === 429 && !info.to && now - this.lastAutoRefreshAt > 15_000) {
+        if (now - this.autoRefreshWindowStartedAt > AUTO_REFRESH_WINDOW_MS) {
+          this.autoRefreshWindowStartedAt = now
+          this.autoRefreshBudget = AUTO_REFRESH_BUDGET
+        }
+        if (this.autoRefreshBudget <= 0) return
+        this.autoRefreshBudget--
         this.lastAutoRefreshAt = now
         void this.refresh().catch(() => undefined)
       }
@@ -1234,6 +1258,9 @@ export class EgressPool {
     this.router.configure({
       jitterMin: this.jitterMin,
       jitterMax: this.jitterMax,
+      hostPacingMs: saved.hostPacingMs,
+      circuitThreshold: saved.circuitThreshold,
+      circuitCooldownMs: saved.circuitCooldownMs,
       accountTokens: this.accountTokens,
     })
     await this.select(saved.mode, saved.url, saved.bridges, saved.country, saved.standby)
@@ -1255,6 +1282,9 @@ export class EgressPool {
       autoRotate429: this.autoRotate429,
       jitterMin: this.jitterMin,
       jitterMax: this.jitterMax,
+      hostPacingMs: snap.hostPacingMs,
+      circuitThreshold: snap.circuitThreshold,
+      circuitCooldownMs: snap.circuitCooldownMs,
       accountTokens: this.accountTokens.length > 0 ? this.accountTokens : undefined,
     })
   }
@@ -1281,6 +1311,9 @@ export class EgressPool {
       maxAttempts: snap.maxAttempts,
       jitterMin: this.jitterMin,
       jitterMax: this.jitterMax,
+      hostPacingMs: snap.hostPacingMs,
+      circuitThreshold: snap.circuitThreshold,
+      circuitCooldownMs: snap.circuitCooldownMs,
       accountTokens: this.accountTokens.length,
       accounts: snap.accounts,
       stats: snap.stats,
@@ -1449,6 +1482,9 @@ export class EgressPool {
       spoof: payload.spoof,
       jitterMin: this.jitterMin,
       jitterMax: this.jitterMax,
+      hostPacingMs: payload.hostPacingMs,
+      circuitThreshold: payload.circuitThreshold,
+      circuitCooldownMs: payload.circuitCooldownMs,
       accountTokens: Array.isArray(payload.accountTokens) ? this.accountTokens : undefined,
     })
     if (typeof payload.torBridges === "boolean") this.torBridges = payload.torBridges

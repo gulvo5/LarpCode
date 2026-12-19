@@ -3,6 +3,7 @@
   flex-direction: column;
   gap: 12px;
   min-height: 0;
+  padding: 0 16px 16px;
 }
 
 .memory-toolbar {
@@ -92,6 +93,7 @@
 }
 
 .memory-textarea {
+  box-sizing: border-box;
   width: 100%;
   min-height: 68px;
   resize: vertical;
@@ -154,7 +156,7 @@
 .memory-card-controls {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
 }
 
 .memory-card-content {

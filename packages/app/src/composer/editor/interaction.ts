@@ -616,6 +616,7 @@ export function createComposerEditor(input: {
 
   return {
     state,
+    actions: draft,
     mode,
     view: input.view,
     suggestions,

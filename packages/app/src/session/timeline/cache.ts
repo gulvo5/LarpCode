@@ -77,6 +77,9 @@ export function createTimelineCache(
         const directory = select(() => data.directory)
         const sessionID = select(() => data.sessionID)
         const agents = select(() => data.agents)
+        const bubbleStyle = select(() => data.bubbleStyle)
+        const userAvatar = select(() => data.userAvatar)
+        const assistantAvatar = select(() => data.assistantAvatar)
         // Local file links are not held: each view provides its own link handling for its session.
         const readImage = select(() => markdown?.readImage)
         const openSession = select(() => markdown?.openSession)
@@ -119,6 +122,15 @@ export function createTimelineCache(
                 },
                 get agents() {
                   return agents()
+                },
+                get bubbleStyle() {
+                  return bubbleStyle()
+                },
+                get userAvatar() {
+                  return userAvatar()
+                },
+                get assistantAvatar() {
+                  return assistantAvatar()
                 },
                 navigateToSession: data.navigateToSession,
                 sessionHref: data.sessionHref,

@@ -21,7 +21,11 @@ import { useData, useServer } from "@/runtime/server/current"
 import { useServerSDK } from "@/runtime/server/client"
 import { readLocalImage } from "@/runtime/server/image"
 import { showToast } from "@/shell/notifications/toast"
-import { toaster } from "@opencode/ui/toast"
+import {
+  finishChatImageGeneration,
+  startChatImageGeneration,
+  updateChatImageGeneration,
+} from "./local-image-progress"
 import { formatServerError } from "@/runtime/server/errors"
 import {
   CHAT_IMAGE_MODE_EVENT,
@@ -373,7 +377,7 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
       return (alternate ? queue.alternate() : queue.delivery()) ?? "steer"
     },
     queueFirst: (inboxID) => options?.queue?.first(inboxID),
-    localImage: async (rawText) => {
+    localImage: async (rawText, context) => {
       if (!platform.generateLocalImage) return undefined
       const intent = detectLocalImageGenerationRequest(rawText, { force: localImageMode() })
       if (!intent) return undefined
@@ -383,36 +387,91 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
 
       const stored = readStoredImageSettings()
       const fullPrompt = applyActiveLoraToPrompt(intent.prompt, stored.activeLora)
+      const sessionID = context?.sessionID
+      const jobId = context?.messageID ?? `img-${Date.now()}`
 
-      let toastId = showToast({
-        variant: "loading",
-        title: language.t("settings.localAi.image.chat.generating"),
-        description: intent.prompt.slice(0, 96),
-        persistent: true,
+      startChatImageGeneration({
+        sessionID,
+        id: jobId,
+        prompt: intent.prompt,
+        engine: stored.engine === "auto" ? undefined : stored.engine,
+        label: language.t("notch.image.generating"),
       })
 
-      let lastDlStamp = ""
-      const dlPoll = platform.getImageGenDownloadStatus
-        ? window.setInterval(() => {
-            void platform
-              .getImageGenDownloadStatus?.()
-              .then((snap) => {
-                if (snap.phase !== "downloading" || !snap.fileName) return
-                const pct = typeof snap.percent === "number" ? `${snap.percent}%` : ""
-                const stamp = `${snap.fileName}:${pct}`
-                if (stamp === lastDlStamp) return
-                lastDlStamp = stamp
-                toaster.dismiss(toastId)
-                toastId = showToast({
-                  variant: "loading",
-                  title: language.t("settings.localAi.image.chat.downloading"),
-                  description: `${snap.fileName} ${pct}`.trim(),
-                  persistent: true,
+      let warmupPercent = 2
+      let lastStamp = ""
+      const statusPoll = window.setInterval(() => {
+        if (platform.getImageGenStatus) {
+          void platform
+            .getImageGenStatus()
+            .then((snap) => {
+              if (snap.phase === "idle") {
+                warmupPercent = Math.min(28, warmupPercent + 1.2)
+                updateChatImageGeneration({
+                  sessionID,
+                  id: jobId,
+                  phase: "preparing",
+                  percent: Math.round(warmupPercent),
+                  label: language.t("notch.image.generating"),
                 })
+                return
+              }
+
+              const phase = snap.phase === "downloading" ? "downloading" : "generating"
+              const stamp = `${phase}:${snap.percent}:${snap.step ?? ""}/${snap.totalSteps ?? ""}`
+              if (stamp === lastStamp) return
+              lastStamp = stamp
+
+              updateChatImageGeneration({
+                sessionID,
+                id: jobId,
+                phase,
+                percent: Math.max(1, snap.percent),
+                step: snap.step,
+                totalSteps: snap.totalSteps,
+                engine: snap.engine,
+                label:
+                  phase === "downloading"
+                    ? language.t("settings.localAi.image.chat.downloading")
+                    : language.t("notch.image.generating"),
               })
-              .catch(() => undefined)
-          }, 900)
-        : undefined
+            })
+            .catch(() => undefined)
+          return
+        }
+
+        if (platform.getImageGenDownloadStatus) {
+          void platform
+            .getImageGenDownloadStatus()
+            .then((snap) => {
+              if (snap.phase === "downloading" && snap.fileName) {
+                const percent = typeof snap.percent === "number" ? snap.percent : warmupPercent
+                const stamp = `dl:${snap.fileName}:${percent}`
+                if (stamp === lastStamp) return
+                lastStamp = stamp
+                updateChatImageGeneration({
+                  sessionID,
+                  id: jobId,
+                  phase: "downloading",
+                  percent,
+                  statusText: snap.fileName,
+                  label: language.t("settings.localAi.image.chat.downloading"),
+                })
+                return
+              }
+
+              warmupPercent = Math.min(88, warmupPercent + (warmupPercent < 24 ? 1.5 : 0.45))
+              updateChatImageGeneration({
+                sessionID,
+                id: jobId,
+                phase: "generating",
+                percent: Math.round(warmupPercent),
+                label: language.t("notch.image.generating"),
+              })
+            })
+            .catch(() => undefined)
+        }
+      }, 240)
 
       try {
         const preset =
@@ -440,8 +499,8 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
           ...(typeof res.seed === "number" ? { seed: res.seed } : {}),
         }
       } finally {
-        if (dlPoll !== undefined) window.clearInterval(dlPoll)
-        toaster.dismiss(toastId)
+        window.clearInterval(statusPoll)
+        finishChatImageGeneration(sessionID, jobId)
       }
     },
     ready: (sessionID) => plugins.ready(server.key, sessionID),
@@ -604,7 +663,12 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
       if (item.id === "prompt.snippets") {
         return () => {
           void dialog.show(() =>
-            createComponent(DialogSnippets, { onInsert: (content) => controller.actions.addText(content) }),
+            createComponent(DialogSnippets, {
+              onInsert: (content) => {
+                controller.actions.addText(content)
+                controller.restoreFocus()
+              },
+            }),
           )
         }
       }
@@ -612,7 +676,12 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
       if (item.id.startsWith("snippet:")) {
         const targetId = item.id.slice("snippet:".length)
         const snippet = settings.snippets.list().find((entry) => entry.id === targetId)
-        if (snippet) return () => controller.actions.addText(snippet.content)
+        if (snippet) {
+          return () => {
+            controller.actions.addText(snippet.content)
+            controller.restoreFocus()
+          }
+        }
       }
 
       const selected = slashCommands().find((entry) => entry.id === item.id)
@@ -793,7 +862,12 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
       category: language.t("command.category.session"),
       onSelect: () => {
         void dialog.show(() =>
-          createComponent(DialogSnippets, { onInsert: (content) => controller.actions.addText(content) }),
+          createComponent(DialogSnippets, {
+            onInsert: (content) => {
+              controller.actions.addText(content)
+              controller.restoreFocus()
+            },
+          }),
         )
       },
     },

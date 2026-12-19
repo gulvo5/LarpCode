@@ -124,6 +124,10 @@ const LocalHardwareSchema = Schema.Struct({
   unifiedMemory: Schema.Boolean,
   effectiveVramBytes: Schema.Number,
   gpus: Schema.Array(LocalGpuSchema),
+  backend: Schema.optional(Schema.Literals(["cuda", "metal", "rocm", "vulkan", "sycl", "cpu"])),
+  gpuBandwidthGbps: Schema.optional(Schema.Number),
+  totalVramBytes: Schema.optional(Schema.Number),
+  sharedGpuPoolBytes: Schema.optional(Schema.Number),
 })
 
 const LocalOllamaModelSchema = Schema.Struct({
@@ -410,6 +414,21 @@ export const FilesCancelImageGenDownload = Rpc.make("FilesCancelImageGenDownload
   success: Schema.Struct({ cancelled: Schema.Boolean }),
 })
 
+const LocalImageGenStatusSchema = Schema.Struct({
+  phase: Schema.Literals(["idle", "preparing", "downloading", "generating", "done", "error"]),
+  percent: Schema.Number,
+  step: Schema.optional(Schema.Number),
+  totalSteps: Schema.optional(Schema.Number),
+  engine: Schema.optional(Schema.Literals(["sdcpp", "forge", "comfyui", "ollama"])),
+  prompt: Schema.optional(Schema.String),
+  error: Schema.optional(Schema.String),
+  updatedAt: Schema.Number,
+})
+
+export const FilesGetImageGenStatus = Rpc.make("FilesGetImageGenStatus", {
+  success: LocalImageGenStatusSchema,
+})
+
 export const FilesGenerateLocalImage = Rpc.make("FilesGenerateLocalImage", {
   payload: {
     prompt: Schema.String,
@@ -564,6 +583,7 @@ export const FileRpcs = RpcGroup.make(
   FilesGetImageGenDownloadStatus,
   FilesCancelImageGenDownload,
   FilesGenerateLocalImage,
+  FilesGetImageGenStatus,
   FilesGetLocalVoiceStatus,
   FilesTranscribeLocalAudio,
 )

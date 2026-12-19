@@ -3,9 +3,11 @@
   flex-direction: column;
   gap: 12px;
   min-height: 320px;
+  padding: 0 16px 16px;
 }
 
 .scratchpad-notes-area {
+  box-sizing: border-box;
   width: 100%;
   min-height: 112px;
   resize: vertical;

@@ -22,6 +22,7 @@ type DesktopFileAPI = Pick<
   | "syncTuiAppearance"
   | "sendWebhook"
   | "detectLocalHardware"
+  | "fetchHuggingFaceModels"
   | "probeLocalRuntimes"
   | "ensureOllamaReady"
   | "pullLocalModel"
@@ -30,6 +31,17 @@ type DesktopFileAPI = Pick<
   | "getLocalAiTaskStatus"
   | "cancelLocalAiTask"
   | "writeLocalProviderConfig"
+  | "verifyGitHubToken"
+  | "writeUserProfileConfig"
+  | "readDesktopBackup"
+  | "writeDesktopBackup"
+  | "fetchImageGenModels"
+  | "probeImageGenRuntimes"
+  | "downloadImageGenModel"
+  | "getImageGenDownloadStatus"
+  | "cancelImageGenDownload"
+  | "generateLocalImage"
+  | "getImageGenStatus"
   | "getLocalVoiceStatus"
   | "transcribeLocalAudio"
 >
@@ -162,16 +174,21 @@ export function createDesktopFiles(api: DesktopFileAPI, os: DesktopOS) {
     readDesktopBackup() {
       return api.readDesktopBackup()
     },
-    writeDesktopBackup(input) {
+    writeDesktopBackup(input: Parameters<DesktopFileAPI["writeDesktopBackup"]>[0]) {
       return api.writeDesktopBackup(input)
     },
-    fetchImageGenModels: (input) => api.fetchImageGenModels(input),
-    probeImageGenRuntimes: (input) => api.probeImageGenRuntimes(input),
-    downloadImageGenModel: (input) => api.downloadImageGenModel(input),
+    fetchImageGenModels: (input: Parameters<DesktopFileAPI["fetchImageGenModels"]>[0]) =>
+      api.fetchImageGenModels(input),
+    probeImageGenRuntimes: (input: Parameters<DesktopFileAPI["probeImageGenRuntimes"]>[0]) =>
+      api.probeImageGenRuntimes(input),
+    downloadImageGenModel: (input: Parameters<DesktopFileAPI["downloadImageGenModel"]>[0]) =>
+      api.downloadImageGenModel(input),
     getImageGenDownloadStatus: () => api.getImageGenDownloadStatus(),
     cancelImageGenDownload: () => api.cancelImageGenDownload(),
-    generateLocalImage: (input) => api.generateLocalImage(input),
+    generateLocalImage: (input: Parameters<DesktopFileAPI["generateLocalImage"]>[0]) => api.generateLocalImage(input),
+    getImageGenStatus: () => api.getImageGenStatus(),
     getLocalVoiceStatus: () => api.getLocalVoiceStatus(),
-    transcribeLocalAudio: (input) => api.transcribeLocalAudio(input),
+    transcribeLocalAudio: (input: Parameters<DesktopFileAPI["transcribeLocalAudio"]>[0]) =>
+      api.transcribeLocalAudio(input),
   }
 }

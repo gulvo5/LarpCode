@@ -4,6 +4,7 @@ import type {
   LocalHuggingFaceModel,
   LocalRuntimesProbe,
 } from "@/runtime/platform/platform"
+import { analyzeWithLlmFit, type LlmFitAnalysis, type LlmFitScoreComponents } from "./llmfit-engine"
 
 export type DownloadedLocalModel = {
   readonly key: string
@@ -61,6 +62,7 @@ export type LocalModelCatalogEntry = {
   }
   readonly popularityRank: number
   readonly summaryText?: string
+  readonly llmfitAnalysis?: LlmFitAnalysis
   readonly descriptionKey?:
     | "settings.localAi.catalog.qwen35_4b"
     | "settings.localAi.catalog.gemma4_e4b"
@@ -81,6 +83,10 @@ export type EvaluatedLocalModel = {
   readonly hasDiskSpace: boolean
   readonly installed: boolean
   readonly score: number
+  readonly estimatedTps?: number
+  readonly utilizationPct?: number
+  readonly scoreComponents?: LlmFitScoreComponents
+  readonly usableContext?: number
 }
 
 export type LocalHardwareAdvice = {
@@ -90,59 +96,6 @@ export type LocalHardwareAdvice = {
   readonly evaluations: readonly EvaluatedLocalModel[]
   readonly topPick: EvaluatedLocalModel
 }
-
-const QUANT_BPW = new Map<string, number>([
-  ["Q8_0", 8.5],
-  ["UD-Q8_K_XL", 8.5],
-  ["Q6_K", 6.6],
-  ["UD-Q6_K_XL", 6.6],
-  ["Q5_K_M", 5.7],
-  ["UD-Q5_K_XL", 5.7],
-  ["Q5_K_S", 5.4],
-  ["Q5_0", 5.4],
-  ["Q5_1", 5.6],
-  ["UD-Q4_K_XL", 5.05],
-  ["Q4_K_M", 4.85],
-  ["Q4_K_S", 4.6],
-  ["IQ4_NL", 4.55],
-  ["Q4_0", 4.5],
-  ["MXFP4_MOE", 4.5],
-  ["MXFP4", 4.5],
-  ["IQ4_XS", 4.28],
-  ["Q3_K_L", 4.15],
-  ["Q3_K_M", 3.9],
-  ["UD-IQ3_S", 3.55],
-  ["IQ3_M", 3.7],
-  ["IQ3_S", 3.5],
-  ["Q3_K_S", 3.5],
-  ["UD-IQ2_M", 2.85],
-  ["IQ2_M", 2.85],
-  ["IQ2_S", 2.65],
-  ["UD-IQ2_XS", 2.55],
-  ["IQ2_XS", 2.55],
-  ["Q2_K", 2.75],
-  ["UD-IQ1_M", 2.0],
-  ["UD-IQ1_S", 1.85],
-])
-
-const QUANT_PREFERENCE = [
-  "Q4_K_M",
-  "UD-Q4_K_XL",
-  "IQ4_NL",
-  "Q4_0",
-  "IQ4_XS",
-  "MXFP4_MOE",
-  "Q5_K_M",
-  "Q3_K_M",
-  "UD-IQ3_S",
-  "IQ3_S",
-  "Q6_K",
-  "UD-IQ2_M",
-  "IQ2_M",
-  "Q8_0",
-  "UD-IQ2_XS",
-  "IQ2_XS",
-] as const
 
 const FALLBACK_HF_MODELS: readonly LocalHuggingFaceModel[] = [
   {
@@ -287,50 +240,6 @@ function detectModelFamily(id: string, arch?: string): LocalModelFamily {
   return "other"
 }
 
-function estimateBytesForQuant(paramsB: number, quant: string): {
-  readonly downloadBytes: number
-  readonly requiredVramBytes: number
-  readonly requiredRamBytes: number
-} {
-  const bpw = QUANT_BPW.get(quant.toUpperCase()) ?? 4.85
-  const downloadBytes = Math.max(Math.round(0.4 * GIB), Math.round(((paramsB * 1e9 * bpw) / 8) * 1.04))
-  const overhead = paramsB >= 20 ? 1.4 * GIB : 0.7 * GIB
-  const requiredVramBytes = Math.round(downloadBytes * 1.12 + overhead)
-  const requiredRamBytes = Math.round(downloadBytes * 1.24 + 2.0 * GIB)
-
-  return { downloadBytes, requiredVramBytes, requiredRamBytes }
-}
-
-function chooseQuantForHardware(quants: readonly string[], paramsB: number, hardware: LocalHardwareProfile): string {
-  const available = new Set(quants.map((q) => q.toUpperCase()))
-  const ordered = QUANT_PREFERENCE.filter((q) => available.has(q))
-  const candidates = ordered.length > 0 ? ordered : quants
-  const healthy = candidates.filter((q) => !/(?:IQ[12]|Q2_K)/i.test(q))
-  const primaryList = healthy.length > 0 ? healthy : candidates
-  const vram = hardware.effectiveVramBytes
-  const hybridBudget = vram >= 3.5 * GIB ? vram * 0.85 + hardware.ramTotalBytes * 0.56 : hardware.ramTotalBytes * 0.65
-
-  for (const quant of primaryList) {
-    const est = estimateBytesForQuant(paramsB, quant)
-
-    if (vram > 0 && est.requiredVramBytes <= vram) return quant
-  }
-
-  for (const quant of primaryList) {
-    const est = estimateBytesForQuant(paramsB, quant)
-
-    if (est.requiredVramBytes <= hybridBudget) return quant
-  }
-
-  for (const quant of candidates) {
-    const est = estimateBytesForQuant(paramsB, quant)
-
-    if ((vram > 0 && est.requiredVramBytes <= vram) || est.requiredVramBytes <= hybridBudget) return quant
-  }
-
-  return primaryList[0] ?? "Q4_K_M"
-}
-
 function formatDisplayTitle(repoName: string): string {
   return repoName.replace(/-GGUF$/i, "").replace(/-/g, " ")
 }
@@ -365,11 +274,11 @@ export function buildCatalogEntryFromHfModel(
   hf: LocalHuggingFaceModel,
   hardware: LocalHardwareProfile,
 ): LocalModelCatalogEntry {
+  const analysis = analyzeWithLlmFit({ hf, hardware })
   const paramsB = Math.max(0.5, Number((hf.paramsTotal / 1e9).toFixed(1)))
   const activeParamsB = hf.activeParamsTotal ? Math.max(0.5, Number((hf.activeParamsTotal / 1e9).toFixed(1))) : paramsB
   const isMoe = activeParamsB < paramsB * 0.7 || /-A\d+B/i.test(hf.name)
-  const quant = chooseQuantForHardware(hf.quants, paramsB, hardware)
-  const mem = estimateBytesForQuant(paramsB, quant)
+  const quant = analysis.bestQuant
   const family = detectModelFamily(hf.id, hf.architecture)
   const lower = `${hf.id} ${hf.tags.join(" ")}`.toLowerCase()
   const coding = /coder|code|qwen|deepseek|gpt|devstral|codestral/.test(lower)
@@ -388,9 +297,9 @@ export function buildCatalogEntryFromHfModel(
     activeParamsB,
     isMoe,
     quantization: quant,
-    downloadBytes: mem.downloadBytes,
-    requiredVramBytes: mem.requiredVramBytes,
-    requiredRamBytes: mem.requiredRamBytes,
+    downloadBytes: analysis.downloadBytes,
+    requiredVramBytes: analysis.requiredVramBytes,
+    requiredRamBytes: analysis.requiredRamBytes,
     contextLength: hf.contextLength ?? 131_072,
     downloads: hf.downloads,
     likes: hf.likes,
@@ -398,6 +307,7 @@ export function buildCatalogEntryFromHfModel(
     source: "huggingface",
     capabilities: { coding, tools, reasoning, vision },
     popularityRank: Math.min(100, Math.round(Math.log10(Math.max(10, hf.downloads)) * 13)),
+    llmfitAnalysis: analysis,
     descriptionKey: buildDescriptionKey(hf.id),
   }
 }
@@ -495,71 +405,71 @@ function fitOrder(fit: LocalModelFit): number {
   }
 }
 
+function mapLlmFitLevel(level: LlmFitAnalysis["fitLevel"]): LocalModelFit {
+  switch (level) {
+    case "perfect":
+      return "optimal"
+    case "good":
+      return "good"
+    case "marginal":
+      return "tight"
+    case "too_tight":
+      return "too_heavy"
+  }
+}
+
+function mapLlmFitExecutionMode(analysis: LlmFitAnalysis, hardware: LocalHardwareProfile): LocalExecutionMode {
+  if (analysis.fitLevel === "too_tight") return "insufficient"
+  if (analysis.runMode === "gpu") return hardware.unifiedMemory ? "unified" : "gpu"
+  if (analysis.runMode === "moe_offload" || analysis.runMode === "cpu_offload") return "hybrid"
+  return "cpu"
+}
+
 export function evaluateLocalModel(
   entry: LocalModelCatalogEntry,
   hardware: LocalHardwareProfile,
   installedTags: readonly string[],
 ): EvaluatedLocalModel {
-  const vram = hardware.effectiveVramBytes
-  const ram = hardware.ramTotalBytes
-  const usableCpuRam = ram * 0.74
-  const hybridTotalBudget = vram * 0.92 + ram * 0.68
+  const analysis =
+    entry.llmfitAnalysis ??
+    analyzeWithLlmFit({
+      hf: {
+        id: entry.hfRepo ?? entry.id.replace(/^hf\.co\//i, "").replace(/:[^/]+$/, ""),
+        author: entry.author,
+        name: entry.name,
+        downloads: entry.downloads,
+        likes: entry.likes,
+        paramsTotal: Math.round(entry.paramsB * 1e9),
+        activeParamsTotal: entry.isMoe ? Math.round(entry.activeParamsB * 1e9) : undefined,
+        architecture: entry.architecture,
+        contextLength: entry.contextLength,
+        tags: [
+          entry.capabilities.coding ? "coding" : "",
+          entry.capabilities.reasoning ? "reasoning" : "",
+          entry.capabilities.vision ? "vision" : "",
+        ].filter(Boolean),
+        quants: [entry.quantization],
+      },
+      hardware,
+    })
+
+  const fit = mapLlmFitLevel(analysis.fitLevel)
+  const executionMode = mapLlmFitExecutionMode(analysis, hardware)
   const installed = isModelTagInstalled(entry.id, installedTags)
   const hasDiskSpace = hardware.diskFreeBytes <= 0 || hardware.diskFreeBytes >= entry.downloadBytes * 1.15
-  const capBonus =
-    (entry.capabilities.coding ? 16 : 0) +
-    (entry.capabilities.tools ? 16 : 0) +
-    (entry.capabilities.reasoning ? 10 : 0)
-  const effectiveSpeedParams = entry.isMoe ? entry.activeParamsB * 1.45 : entry.paramsB
-  const capabilityScore = Math.min(36, entry.paramsB * 1.5) + entry.popularityRank * 0.35
-
-  if (vram > 0 && vram >= entry.requiredVramBytes) {
-    const headroomRatio = vram / entry.requiredVramBytes
-    const minOptimalParams = vram >= 21 * GIB ? 14 : vram >= 10.2 * GIB ? 9 : vram >= 5.5 * GIB ? 7 : 3
-    const isOptimal = headroomRatio >= 1.05 && entry.paramsB >= minOptimalParams
-    const fit: LocalModelFit = isOptimal ? "optimal" : "good"
-    const executionMode: LocalExecutionMode = hardware.unifiedMemory ? "unified" : "gpu"
-    const score = (fit === "optimal" ? 330 : 245) + capabilityScore + capBonus
-
-    return { entry, fit, executionMode, hasDiskSpace, installed, score }
-  }
-
-  if (vram >= 3.5 * GIB && hybridTotalBudget >= entry.requiredVramBytes && ram >= entry.downloadBytes * 0.85) {
-    const moeFriendly = entry.isMoe && vram >= 5.5 * GIB && entry.activeParamsB <= 6
-    const denseFriendly = vram >= entry.requiredVramBytes * 0.4 && ram >= entry.requiredRamBytes * 0.85
-    const fit: LocalModelFit = moeFriendly || denseFriendly ? "good" : "tight"
-    const moeBonus = entry.isMoe ? 28 : 0
-    const score = (fit === "good" ? 265 : 170) + moeBonus + capabilityScore * 0.85 + capBonus * 0.7
-
-    return { entry, fit, executionMode: "hybrid", hasDiskSpace, installed, score }
-  }
-
-  if (usableCpuRam >= entry.requiredVramBytes && ram >= entry.requiredRamBytes * 0.9) {
-    const fastOnCpu = effectiveSpeedParams <= 9.5 && ram >= entry.requiredRamBytes * 1.1
-    const fit: LocalModelFit = fastOnCpu ? "good" : "tight"
-    const score = (fit === "good" ? 210 : 140) + capabilityScore * 0.7 + capBonus
-
-    return { entry, fit, executionMode: "cpu", hasDiskSpace, installed, score }
-  }
-
-  if (ram >= entry.requiredRamBytes * 0.88 && effectiveSpeedParams <= 4.5) {
-    return {
-      entry,
-      fit: "tight",
-      executionMode: "cpu",
-      hasDiskSpace,
-      installed,
-      score: 120 + capabilityScore,
-    }
-  }
+  const score = analysis.score + entry.popularityRank * 0.05
 
   return {
     entry,
-    fit: "too_heavy",
-    executionMode: "insufficient",
+    fit,
+    executionMode,
     hasDiskSpace,
     installed,
-    score: entry.popularityRank * 0.05,
+    score,
+    estimatedTps: analysis.estimatedTps,
+    utilizationPct: Number.isFinite(analysis.utilizationPct) ? Math.round(analysis.utilizationPct) : undefined,
+    scoreComponents: analysis.scoreComponents,
+    usableContext: analysis.usableContext,
   }
 }
 

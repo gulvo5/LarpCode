@@ -52,6 +52,10 @@ export type LocalHardwareProfile = {
   unifiedMemory: boolean
   effectiveVramBytes: number
   gpus: LocalGpuInfo[]
+  backend?: "cuda" | "metal" | "rocm" | "vulkan" | "sycl" | "cpu"
+  gpuBandwidthGbps?: number
+  totalVramBytes?: number
+  sharedGpuPoolBytes?: number
 }
 
 export type LocalOllamaModelInfo = {
@@ -193,6 +197,17 @@ export type LocalImageDownloadSnapshot = {
   downloadedBytes?: number
   totalBytes?: number
   savedPath?: string
+  error?: string
+  updatedAt: number
+}
+
+export type LocalImageGenStatusSnapshot = {
+  phase: "idle" | "preparing" | "downloading" | "generating" | "done" | "error"
+  percent: number
+  step?: number
+  totalSteps?: number
+  engine?: "sdcpp" | "forge" | "comfyui" | "ollama"
+  prompt?: string
   error?: string
   updatedAt: number
 }
@@ -545,6 +560,9 @@ type PlatformBase = {
 
   /** Generate an image locally using Forge WebUI, ComfyUI, or an Ollama native image model (desktop only) */
   generateLocalImage?(input: LocalImageGenerateInput): Promise<LocalImageGenerateResult>
+
+  /** Poll live image generation denoising / download step progress (desktop only) */
+  getImageGenStatus?(): Promise<LocalImageGenStatusSnapshot>
 
   /** Inspect offline whisper.cpp runtime & GGML speech model readiness (desktop only) */
   getLocalVoiceStatus?(): Promise<LocalVoiceStatus>

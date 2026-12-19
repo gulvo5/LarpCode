@@ -111,12 +111,18 @@ type ComposerSubmitInput = {
    * What a prompt or a server command waits for before its request goes out: whatever the plugins prepare for the
    * session's next step. It never rejects and is bounded by the plugin host.
    */
-  localImage?: (text: string) => Promise<{
-    readonly path: string
-    readonly engine: string
-    readonly prompt: string
-    readonly seed?: number
-  } | undefined>
+  localImage?: (
+    text: string,
+    context?: { readonly sessionID?: string; readonly messageID?: string },
+  ) => Promise<
+    | {
+        readonly path: string
+        readonly engine: string
+        readonly prompt: string
+        readonly seed?: number
+      }
+    | undefined
+  >
   ready?: (sessionID: string) => Promise<void>
   notify: {
     missingSelection: () => void
@@ -971,7 +977,10 @@ async function admitPrompt(
   localImage?: ComposerSubmitInput["localImage"],
 ) {
   const request = await buildSubmissionRequest(session, value)
-  const generatedImage = localImage && request.text.trim() ? await localImage(request.text) : undefined
+  const generatedImage =
+    localImage && request.text.trim()
+      ? await localImage(request.text, { sessionID: session.id, messageID: value.id })
+      : undefined
 
   // Switching agent or model reconfigures the session immediately, and with it
   // the remainder of a running turn. A steer targets that turn, so its

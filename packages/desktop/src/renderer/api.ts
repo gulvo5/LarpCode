@@ -85,6 +85,7 @@ export const api: ElectronAPI = {
   getImageGenDownloadStatus: () => invoke("FilesGetImageGenDownloadStatus").then(mutable),
   cancelImageGenDownload: () => invoke("FilesCancelImageGenDownload").then(mutable),
   generateLocalImage: (input) => invoke("FilesGenerateLocalImage", input).then(mutable),
+  getImageGenStatus: () => invoke("FilesGetImageGenStatus").then(mutable),
   getLocalVoiceStatus: () => invoke("FilesGetLocalVoiceStatus").then(mutable),
   transcribeLocalAudio: (input) => invoke("FilesTranscribeLocalAudio", input).then(mutable),
   getWindowFocused: () => invoke("WindowGetFocused"),

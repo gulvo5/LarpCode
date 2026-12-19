@@ -2632,8 +2632,15 @@ export type ExperimentalEgressSelectOutput = {
   readonly maxAttempts: number
   readonly jitterMin: number
   readonly jitterMax: number
+  readonly hostPacingMs: number
+  readonly circuitThreshold: number
+  readonly circuitCooldownMs: number
   readonly accountTokens: number
-  readonly accounts: ReadonlyArray<{ readonly index: number; readonly quotaUntil: number | null }>
+  readonly accounts: ReadonlyArray<{
+    readonly index: number
+    readonly quotaUntil: number | null
+    readonly strikes: number
+  }>
   readonly stats: {
     readonly attempts: number
     readonly failures: number
@@ -2691,8 +2698,15 @@ export type ExperimentalEgressRefreshOutput = {
     readonly maxAttempts: number
     readonly jitterMin: number
     readonly jitterMax: number
+    readonly hostPacingMs: number
+    readonly circuitThreshold: number
+    readonly circuitCooldownMs: number
     readonly accountTokens: number
-    readonly accounts: ReadonlyArray<{ readonly index: number; readonly quotaUntil: number | null }>
+    readonly accounts: ReadonlyArray<{
+      readonly index: number
+      readonly quotaUntil: number | null
+      readonly strikes: number
+    }>
     readonly stats: {
       readonly attempts: number
       readonly failures: number
@@ -2757,8 +2771,15 @@ export type ExperimentalEgressGetOutput = {
   readonly maxAttempts: number
   readonly jitterMin: number
   readonly jitterMax: number
+  readonly hostPacingMs: number
+  readonly circuitThreshold: number
+  readonly circuitCooldownMs: number
   readonly accountTokens: number
-  readonly accounts: ReadonlyArray<{ readonly index: number; readonly quotaUntil: number | null }>
+  readonly accounts: ReadonlyArray<{
+    readonly index: number
+    readonly quotaUntil: number | null
+    readonly strikes: number
+  }>
   readonly stats: {
     readonly attempts: number
     readonly failures: number
@@ -2813,8 +2834,15 @@ export type ExperimentalEgressResetOutput = {
   readonly maxAttempts: number
   readonly jitterMin: number
   readonly jitterMax: number
+  readonly hostPacingMs: number
+  readonly circuitThreshold: number
+  readonly circuitCooldownMs: number
   readonly accountTokens: number
-  readonly accounts: ReadonlyArray<{ readonly index: number; readonly quotaUntil: number | null }>
+  readonly accounts: ReadonlyArray<{
+    readonly index: number
+    readonly quotaUntil: number | null
+    readonly strikes: number
+  }>
   readonly stats: {
     readonly attempts: number
     readonly failures: number
@@ -2851,6 +2879,9 @@ export type ExperimentalEgressUpdateInput = {
   readonly autoRotate429?: boolean | undefined
   readonly jitterMin?: number | undefined
   readonly jitterMax?: number | undefined
+  readonly hostPacingMs?: number | undefined
+  readonly circuitThreshold?: number | undefined
+  readonly circuitCooldownMs?: number | undefined
   readonly accountTokens?: ReadonlyArray<string> | undefined
   readonly spoof?:
     | {
@@ -2903,8 +2934,15 @@ export type ExperimentalEgressUpdateOutput = {
   readonly maxAttempts: number
   readonly jitterMin: number
   readonly jitterMax: number
+  readonly hostPacingMs: number
+  readonly circuitThreshold: number
+  readonly circuitCooldownMs: number
   readonly accountTokens: number
-  readonly accounts: ReadonlyArray<{ readonly index: number; readonly quotaUntil: number | null }>
+  readonly accounts: ReadonlyArray<{
+    readonly index: number
+    readonly quotaUntil: number | null
+    readonly strikes: number
+  }>
   readonly stats: {
     readonly attempts: number
     readonly failures: number
@@ -2962,8 +3000,15 @@ export type ExperimentalEgressProxyOutput = {
   readonly maxAttempts: number
   readonly jitterMin: number
   readonly jitterMax: number
+  readonly hostPacingMs: number
+  readonly circuitThreshold: number
+  readonly circuitCooldownMs: number
   readonly accountTokens: number
-  readonly accounts: ReadonlyArray<{ readonly index: number; readonly quotaUntil: number | null }>
+  readonly accounts: ReadonlyArray<{
+    readonly index: number
+    readonly quotaUntil: number | null
+    readonly strikes: number
+  }>
   readonly stats: {
     readonly attempts: number
     readonly failures: number
@@ -3021,8 +3066,15 @@ export type ExperimentalEgressDisconnectOutput = {
   readonly maxAttempts: number
   readonly jitterMin: number
   readonly jitterMax: number
+  readonly hostPacingMs: number
+  readonly circuitThreshold: number
+  readonly circuitCooldownMs: number
   readonly accountTokens: number
-  readonly accounts: ReadonlyArray<{ readonly index: number; readonly quotaUntil: number | null }>
+  readonly accounts: ReadonlyArray<{
+    readonly index: number
+    readonly quotaUntil: number | null
+    readonly strikes: number
+  }>
   readonly stats: {
     readonly attempts: number
     readonly failures: number
@@ -3083,8 +3135,15 @@ export type ExperimentalEgressPublicFeedOutput = {
   readonly maxAttempts: number
   readonly jitterMin: number
   readonly jitterMax: number
+  readonly hostPacingMs: number
+  readonly circuitThreshold: number
+  readonly circuitCooldownMs: number
   readonly accountTokens: number
-  readonly accounts: ReadonlyArray<{ readonly index: number; readonly quotaUntil: number | null }>
+  readonly accounts: ReadonlyArray<{
+    readonly index: number
+    readonly quotaUntil: number | null
+    readonly strikes: number
+  }>
   readonly stats: {
     readonly attempts: number
     readonly failures: number

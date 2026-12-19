@@ -68,7 +68,7 @@ export function DialogScratchpad(props: ScratchpadDialogProps) {
             project: props.projectName ?? props.projectKey,
           })}
         />
-        <div class="flex items-center gap-1.5">
+        <div class="flex shrink-0 items-center gap-2">
           <Show when={props.latestAssistantText?.()}>
             <Button size="small" variant="ghost" onClick={pinLatestAssistant}>
               {language.t("session.scratchpad.pinReply")}
@@ -150,7 +150,7 @@ export function DialogScratchpad(props: ScratchpadDialogProps) {
                         <span class="scratchpad-pin-tag">{language.t(`session.scratchpad.tag.${pin.tag}`)}</span>
                         <span class="truncate text-12-medium text-v2-text-text-strong">{pin.title}</span>
                       </div>
-                      <div class="flex items-center gap-1 shrink-0">
+                      <div class="flex items-center gap-2 shrink-0">
                         <Show when={props.onInsertPrompt}>
                           <Button size="small" variant="neutral" onClick={() => insertIntoPrompt(pin.content)}>
                             {language.t("session.scratchpad.insertToPrompt")}

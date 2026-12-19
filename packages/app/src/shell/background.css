@@ -81,10 +81,21 @@
   pointer-events: none;
 }
 
+:root[data-custom-bg="active"] [data-component="dialog-overlay"] {
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+:root[data-custom-bg="active"] [data-component="dialog-v2"] [data-slot="dialog-container"],
 :root[data-custom-bg="active"] [data-component="dialog-content"],
 :root[data-custom-bg="active"] [data-component="select-content"],
 :root[data-custom-bg="active"] [data-component="popover-content"] {
-  backdrop-filter: blur(14px);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+}
+
+:root[data-custom-bg="active"] [data-component="dialog-v2"] [data-slot="dialog-container"] {
+  border: 0.5px solid var(--v2-border-border-base);
 }
 
 /* Verbatim port of Kyant0/AndroidLiquidGlass applied exclusively to buttons and the composer panel. */

@@ -31,7 +31,10 @@ describe("EgressRouter", () => {
     const res = await wrapped("https://example.com/api")
 
     expect(res.status).toBe(429)
-    expect(seenProxies).toEqual(["http://127.0.0.1:9001"])
+    // Tor exits carry IsolateSOCKSAuth credentials derived from the session affinity header;
+    // only the encrypted tier is used, never the public one.
+    expect(seenProxies.length).toBe(1)
+    expect(seenProxies[0]).toContain("127.0.0.1:9001")
     expect(seenProxies).not.toContain("http://203.0.113.10:8080")
   })
 
@@ -184,6 +187,50 @@ describe("EgressRouter", () => {
 
     router.clear()
     expect(router.snapshot().accounts.every((account) => account.quotaUntil === null)).toBe(true)
+  })
+
+  test("escalates the default cooldown on repeated retry-after-less 429s and clears it on success", async () => {
+    const router = new EgressRouter()
+    router.configure({ accountTokens: ["token-a"] })
+    router.upsertProxy({ url: "http://10.0.0.1:8080", label: "pub-1", tier: "public", weight: 1, healthy: true })
+    router.setActive("http://127.0.0.1:8080", "public", null)
+
+    let fail = true
+    const wrapped = router.fetch(async () =>
+      fail ? new Response("rate limited", { status: 429 }) : new Response("ok", { status: 200 }),
+    )
+
+    // First 429 without retry-after: 60s default cooldown, one strike.
+    await wrapped("https://example.com/1")
+    expect(router.snapshot().accounts[0]?.strikes).toBe(1)
+    const first = router.snapshot().accounts[0]?.quotaUntil ?? 0
+    expect(first).toBeGreaterThan(Date.now() + 50_000)
+    expect(first).toBeLessThanOrEqual(Date.now() + 60_000)
+
+    // Both requests hit the same single token; the second 429 escalates to the 2x step.
+    await wrapped("https://example.com/2")
+    expect(router.snapshot().accounts[0]?.strikes).toBe(2)
+    const second = router.snapshot().accounts[0]?.quotaUntil ?? 0
+    expect(second).toBeGreaterThan(Date.now() + 110_000)
+    expect(second).toBeLessThanOrEqual(Date.now() + 120_000)
+
+    // A usable retry-after hint resets the strike count and wins over the escalation.
+    fail = false
+    const hinted = router.fetch(async () => new Response("rate limited", { status: 429, headers: { "retry-after": "5" } }))
+    await hinted("https://example.com/3")
+    expect(router.snapshot().accounts[0]?.strikes).toBe(0)
+
+    // A clean 200 clears the streak too, so a later bare 429 starts from the 60s default again.
+    fail = true
+    const clean = router.fetch(async () => new Response("ok", { status: 200 }))
+    await clean("https://example.com/4")
+    expect(router.snapshot().accounts[0]?.strikes).toBe(0)
+    const bare = router.fetch(async () => new Response("rate limited", { status: 429 }))
+    await bare("https://example.com/5")
+    expect(router.snapshot().accounts[0]?.strikes).toBe(1)
+    const fresh = router.snapshot().accounts[0]?.quotaUntil ?? 0
+    expect(fresh).toBeGreaterThan(Date.now() + 50_000)
+    expect(fresh).toBeLessThanOrEqual(Date.now() + 60_000)
   })
 
   test("clamps past retry-after dates to at least 1s cooldown and ignores replaced token slots", async () => {

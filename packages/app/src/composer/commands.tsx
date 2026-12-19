@@ -8,8 +8,7 @@ import { useWorkspaceLocation } from "@/workspaces/location"
 import { useData } from "@/runtime/server/current"
 import { useServerSDK } from "@/runtime/server/client"
 import { formatServerError } from "@/runtime/server/errors"
-import { showToast } from "@/shell/notifications/toast"
-import { toaster } from "@opencode/ui/toast"
+import { dismissToast, showToast } from "@/shell/notifications/toast"
 import { useSettingsSurface } from "@/settings/surface"
 import { createConfigReloadState, transitionConfigReload, type ConfigReloadEvent } from "@/composer/reload-machine"
 
@@ -74,7 +73,7 @@ export const useComposerCommands = (input: { model?: ModelSelection } = {}) => {
         }))
 
       if (effect.type === "toast.pending.dismiss") {
-        if (reloadToast !== undefined) toaster.dismiss(reloadToast)
+        if (reloadToast !== undefined) dismissToast(reloadToast)
         reloadToast = undefined
 
         return

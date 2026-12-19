@@ -1,15 +1,17 @@
 .snippets-header-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-shrink: 0;
+  gap: 8px;
 }
 
 .snippets-dialog-body {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   min-height: 0;
   max-height: min(68dvh, 540px);
+  padding: 0 16px 16px;
 }
 
 .snippets-search {
@@ -79,7 +81,7 @@
 .snippet-row-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   flex-shrink: 0;
 }
 
@@ -98,5 +100,5 @@
 .snippets-editor-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 6px;
+  gap: 8px;
 }

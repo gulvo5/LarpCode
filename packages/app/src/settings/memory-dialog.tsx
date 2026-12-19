@@ -252,7 +252,7 @@ export function DialogMemory(props: DialogMemoryProps) {
           title={language.t("memory.dialog.title")}
           description={language.t("memory.dialog.description")}
         />
-        <div class="flex items-center gap-1.5">
+        <div class="flex shrink-0 items-center gap-2">
           <Show when={canDistill()}>
             <Button
               size="small"
@@ -608,7 +608,7 @@ export function DialogMemoryOnboarding() {
           description={language.t("memory.onboarding.description")}
         />
       </DialogHeader>
-      <DialogBody>
+      <DialogBody class="px-4 pb-2">
         <div class="memory-toolbar">
           <div class="flex items-start gap-2.5 text-12-regular leading-5 text-v2-text-text-muted">
             <Icon name="brain" size="small" class="mt-0.5 shrink-0 text-v2-text-text-accent" />

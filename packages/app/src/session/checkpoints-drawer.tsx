@@ -1,7 +1,7 @@
 import type { FileDiffInfo } from "@opencode/client/promise"
 import { Button } from "@opencode/ui/button"
 import { useDialog } from "@opencode/ui/context/dialog"
-import { Dialog, DialogBody, DialogHeader, DialogTitle, DialogTitleGroup } from "@opencode/ui/dialog"
+import { Dialog, DialogBody, DialogHeader, DialogTitleGroup } from "@opencode/ui/dialog"
 import { MenuScroll } from "@opencode/ui/menu-scroll"
 import { createMemo, createSignal, For, Show } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
@@ -64,9 +64,10 @@ export function DialogCheckpoints(props: CheckpointsDialogProps) {
   return (
     <Dialog size="large" class="checkpoints-dialog" fit>
       <DialogHeader>
-        <DialogTitleGroup description={language.t("session.checkpoints.description")}>
-          <DialogTitle>{language.t("session.checkpoints.title")}</DialogTitle>
-        </DialogTitleGroup>
+        <DialogTitleGroup
+          title={language.t("session.checkpoints.title")}
+          description={language.t("session.checkpoints.description")}
+        />
         <Show when={props.canRedo()}>
           <Button
             size="small"

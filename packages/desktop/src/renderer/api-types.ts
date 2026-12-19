@@ -9,6 +9,7 @@ import type {
   LocalImageDownloadSnapshot,
   LocalImageGenerateInput,
   LocalImageGenerateResult,
+  LocalImageGenStatusSnapshot,
   LocalImageModel,
   LocalImageRuntimeProbe,
   LocalRuntimesProbe,
@@ -130,6 +131,7 @@ export type ElectronAPI = {
   getImageGenDownloadStatus(): Promise<LocalImageDownloadSnapshot>
   cancelImageGenDownload(): Promise<{ cancelled: boolean }>
   generateLocalImage(input: LocalImageGenerateInput): Promise<LocalImageGenerateResult>
+  getImageGenStatus(): Promise<LocalImageGenStatusSnapshot>
   getLocalVoiceStatus(): Promise<LocalVoiceStatus>
   transcribeLocalAudio(input: LocalVoiceTranscribeInput): Promise<LocalVoiceTranscribeResult>
   getWindowFocused(): Promise<boolean>

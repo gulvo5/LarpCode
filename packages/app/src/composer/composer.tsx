@@ -851,7 +851,7 @@ function DialogSaveWorkflowProfile(props: { readonly onSave: (name: string, desc
           description={language.t("composer.workflows.saveDescription")}
         />
       </DialogHeader>
-      <DialogBody class="flex flex-col gap-3">
+      <DialogBody class="flex flex-col gap-3 px-4 pb-2">
         <TextInput
           type="text"
           appearance="base"

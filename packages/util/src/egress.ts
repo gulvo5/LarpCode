@@ -33,6 +33,8 @@ export type EgressQuotaState = "ok" | "cooling" | "spent"
 export interface EgressAccountTokenState {
   readonly index: number
   readonly quotaUntil: number | null
+  /** Consecutive 429s this token took without a usable retry-after hint; drives the escalating default cooldown. */
+  readonly strikes: number
 }
 
 /** A fingerprint preset: a browser family + OS to emulate when rotating identity headers. */
@@ -187,6 +189,9 @@ export interface EgressSnapshot {
   readonly spoof: EgressSpoofState
   readonly stickyTTL: number
   readonly maxAttempts: number
+  readonly hostPacingMs: number
+  readonly circuitThreshold: number
+  readonly circuitCooldownMs: number
   readonly stats: EgressStats
   readonly accounts: readonly EgressAccountTokenState[]
 }
@@ -198,6 +203,12 @@ export interface EgressConfig {
   readonly jitterMin?: number
   readonly jitterMax?: number
   readonly accountTokens?: readonly string[]
+  /** Minimum milliseconds between two requests to the same host; 0 disables per-host pacing. */
+  readonly hostPacingMs?: number
+  /** Consecutive host failures that open the per-host circuit breaker. */
+  readonly circuitThreshold?: number
+  /** How long a tripped per-host circuit stays open before a probe is allowed through again. */
+  readonly circuitCooldownMs?: number
   readonly spoof?: {
     readonly enabled?: boolean
     readonly userAgent?: string | null
@@ -210,6 +221,11 @@ export interface EgressConfig {
 /** Account token cooldown bounds, mirroring the credential rotation cooldowns. */
 const DEFAULT_ACCOUNT_COOLDOWN_MS = 60_000
 const MAX_ACCOUNT_COOLDOWN_MS = 15 * 60_000
+/** When 429s arrive without a usable retry-after hint, each strike on the same token multiplies the default wait. */
+const ESCALATION_STEPS = [1, 2, 5, 10]
+/** Per-host circuit breaker defaults: five straight failures trip it, and it stays open for a minute. */
+const DEFAULT_CIRCUIT_THRESHOLD = 5
+const DEFAULT_CIRCUIT_COOLDOWN_MS = 60_000
 
 const DEFAULT_USER_AGENTS = [
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -282,6 +298,15 @@ export class EgressRouter {
   private accountIndex = 0
   /** When each account token's rate-limit cooldown ends; a token past its cooldown is eligible again. */
   private accountCooldownUntil: number[] = []
+  /** Consecutive 429s per token slot without a usable retry-after hint; cleared on a non-429 response. */
+  private accountStrikes: number[] = []
+  /** Last time each target host was sent through an exit; enforces the per-host pacing gap. */
+  private hostLastRequestAt = new Map<string, number>()
+  /** Per-host circuit breaker: consecutive failure count and, once tripped, the deadline to stop probing it. */
+  private hostCircuit = new Map<string, { failures: number; openUntil: number }>()
+  private hostPacingMs = 0
+  private circuitThreshold = DEFAULT_CIRCUIT_THRESHOLD
+  private circuitCooldownMs = DEFAULT_CIRCUIT_COOLDOWN_MS
 
   setOnFailover(listener: ((info: { from: EgressProxy; to?: EgressProxy; status: number }) => void) | undefined) {
     this.onFailover = listener
@@ -298,6 +323,9 @@ export class EgressRouter {
       spoof: this.spoof,
       stickyTTL: this.stickyTTL,
       maxAttempts: this.maxAttempts,
+      hostPacingMs: this.hostPacingMs,
+      circuitThreshold: this.circuitThreshold,
+      circuitCooldownMs: this.circuitCooldownMs,
       stats: {
         attempts: this.totalAttempts,
         failures: this.totalFailures,
@@ -321,7 +349,11 @@ export class EgressRouter {
       },
       accounts: this.accountTokens.map((_token, index) => {
         const until = this.accountCooldownUntil[index]
-        return { index, quotaUntil: until !== undefined && until > Date.now() ? until : null }
+        return {
+          index,
+          quotaUntil: until !== undefined && until > Date.now() ? until : null,
+          strikes: this.accountStrikes[index] ?? 0,
+        }
       }),
     }
   }
@@ -362,6 +394,15 @@ export class EgressRouter {
     if (typeof config.maxAttempts === "number" && config.maxAttempts >= 1) {
       this.maxAttempts = config.maxAttempts
     }
+    if (typeof config.hostPacingMs === "number" && Number.isFinite(config.hostPacingMs) && config.hostPacingMs >= 0) {
+      this.hostPacingMs = config.hostPacingMs
+    }
+    if (typeof config.circuitThreshold === "number" && Number.isFinite(config.circuitThreshold) && config.circuitThreshold >= 1) {
+      this.circuitThreshold = Math.floor(config.circuitThreshold)
+    }
+    if (typeof config.circuitCooldownMs === "number" && Number.isFinite(config.circuitCooldownMs) && config.circuitCooldownMs >= 0) {
+      this.circuitCooldownMs = config.circuitCooldownMs
+    }
     if (config.spoof) {
       this.spoof = {
         enabled: config.spoof.enabled ?? this.spoof.enabled,
@@ -383,16 +424,20 @@ export class EgressRouter {
     if (config.accountTokens !== undefined) {
       const next = [...config.accountTokens]
       const previous = new Map<string, number>()
+      const previousStrikes = new Map<string, number>()
       const now = Date.now()
       this.accountTokens.forEach((token, idx) => {
         const until = this.accountCooldownUntil[idx] ?? 0
         if (until > now) previous.set(token, Math.max(previous.get(token) ?? 0, until))
+        const strikes = this.accountStrikes[idx] ?? 0
+        if (strikes > 0) previousStrikes.set(token, Math.max(previousStrikes.get(token) ?? 0, strikes))
       })
       const sameOrder =
         next.length === this.accountTokens.length && next.every((token, idx) => token === this.accountTokens[idx])
       this.accountTokens = next
       if (!sameOrder) this.accountIndex = 0
       this.accountCooldownUntil = next.map((token) => previous.get(token) ?? 0)
+      this.accountStrikes = next.map((token) => previousStrikes.get(token) ?? 0)
     }
   }
 
@@ -407,6 +452,9 @@ export class EgressRouter {
     this.totalFailures = 0
     this.totalFailovers = 0
     this.accountCooldownUntil = []
+    this.accountStrikes = []
+    this.hostLastRequestAt.clear()
+    this.hostCircuit.clear()
   }
 
   recordProbe(url: string | null, ok: boolean) {
@@ -576,6 +624,41 @@ export class EgressRouter {
     await new Promise<void>((resolve) => setTimeout(resolve, delay))
   }
 
+  /**
+   * Spacing guard for same-host bursts: reserves the next slot so concurrent callers serialize behind
+   * the pacing gap instead of all waking at the same instant. A no-op while pacing is disabled.
+   */
+  private async applyHostPacing(host: string): Promise<void> {
+    if (this.hostPacingMs <= 0) return
+    const now = Date.now()
+    const slot = Math.max(now, (this.hostLastRequestAt.get(host) ?? 0) + this.hostPacingMs)
+    this.hostLastRequestAt.set(host, slot)
+    const wait = slot - now
+    if (wait > 0) await new Promise<void>((resolve) => setTimeout(resolve, wait))
+  }
+
+  /** True while the host's circuit is open: requests go direct instead of through a failing exit. */
+  private isHostCircuitOpen(host: string): boolean {
+    const circuit = this.hostCircuit.get(host)
+    return circuit !== undefined && circuit.openUntil > Date.now()
+  }
+
+  /** Counts a failure toward the breaker; enough consecutive failures trip the circuit open for the cooldown window. */
+  private recordHostFailure(host: string) {
+    const circuit = this.hostCircuit.get(host) ?? { failures: 0, openUntil: 0 }
+    circuit.failures++
+    if (circuit.failures >= this.circuitThreshold) {
+      circuit.openUntil = Date.now() + this.circuitCooldownMs
+      circuit.failures = 0
+    }
+    this.hostCircuit.set(host, circuit)
+  }
+
+  /** A clean response clears the host's failure streak and any open circuit. */
+  private recordHostSuccess(host: string) {
+    this.hostCircuit.delete(host)
+  }
+
   // Get the next account token in rotation, skipping tokens cooling down from a 429.
   // Returns the slot's index so the caller can cool that token down when the request is rate limited.
   private nextAccountToken(): number | null {
@@ -597,18 +680,35 @@ export class EgressRouter {
     return soonest
   }
 
-  /** Puts the token used for a rate limited request on cooldown until its retry-after hint expires. */
+  /** Parses a retry-after hint (delta seconds or an HTTP date) into an absolute cooldown deadline. */
+  private retryAfterUntil(response: Response): number | undefined {
+    const retryAfter = response.headers.get("retry-after")
+    if (!retryAfter) return undefined
+    const parsed = Number(retryAfter)
+    if (Number.isFinite(parsed)) return Date.now() + Math.max(1, parsed) * 1000
+    const date = Date.parse(retryAfter)
+    if (Number.isNaN(date)) return undefined
+    // A date in the past (clock skew, stale header) still earns a minimal window, never zero.
+    return Math.max(Date.now() + 1000, date)
+  }
+
+  /**
+   * Puts the token used for a rate limited request on cooldown. A usable retry-after hint wins; without one the
+   * token's strike count escalates the default wait (60s, 2m, 5m, 10m, capped), so repeated 429s back off harder.
+   */
   private coolAccountToken(index: number | null, expectedToken: string | undefined, response: Response) {
     if (index === null || expectedToken === undefined || this.accountTokens[index] !== expectedToken) return
-    const now = Date.now()
-    const retryAfter = response.headers.get("retry-after")
-    const parsed = retryAfter ? Number(retryAfter) : NaN
-    const until = Number.isFinite(parsed)
-      ? now + Math.max(1, parsed) * 1000
-      : retryAfter && !Number.isNaN(Date.parse(retryAfter))
-        ? Math.max(now + 1000, Date.parse(retryAfter))
-        : now + DEFAULT_ACCOUNT_COOLDOWN_MS
-    this.accountCooldownUntil[index] = Math.min(until, now + MAX_ACCOUNT_COOLDOWN_MS)
+    const hint = this.retryAfterUntil(response)
+    if (hint !== undefined) {
+      this.accountStrikes[index] = 0
+      this.accountCooldownUntil[index] = Math.min(hint, Date.now() + MAX_ACCOUNT_COOLDOWN_MS)
+      return
+    }
+    const strikes = (this.accountStrikes[index] ?? 0) + 1
+    this.accountStrikes[index] = strikes
+    const factor = ESCALATION_STEPS[Math.min(strikes - 1, ESCALATION_STEPS.length - 1)]!
+    this.accountCooldownUntil[index] =
+      Date.now() + Math.min(DEFAULT_ACCOUNT_COOLDOWN_MS * factor, MAX_ACCOUNT_COOLDOWN_MS)
   }
 
   fetch(base: Fetch): Fetch {
@@ -627,6 +727,13 @@ export class EgressRouter {
         return base(input, init)
       }
 
+      // Pacing spreads a burst of same-host requests; the circuit breaker sends hosts that keep
+      // failing direct until their cooldown expires, so a sick host stops burning exits.
+      await this.applyHostPacing(targetUrl.hostname)
+      if (this.isHostCircuitOpen(targetUrl.hostname)) {
+        return base(input, init)
+      }
+
       const attempted = new Set<string>()
       let lastError: unknown
       let lastResponse: Response | undefined
@@ -640,15 +747,17 @@ export class EgressRouter {
         stat.attempts++
         this.counters.set(exit.url, stat)
 
+        let accountIndex: number | null = null
         try {
           // Apply jitter before request
           await this.applyJitter()
 
           const headers = this.applySpoofHeaders(init)
 
-          // Rotate session ID and account token
-          const sessionId = this.rotateSession()
-          const accountIndex = this.nextAccountToken()
+          // Reuse the caller's session affinity so a chat keeps one Tor circuit; generate one when absent.
+          const provided = headers.get("x-opencode-session") ?? headers.get("x-opencode-session-id")
+          const sessionId = provided ?? this.rotateSession()
+          accountIndex = this.nextAccountToken()
           const accountToken = accountIndex !== null ? this.accountTokens[accountIndex] : undefined
 
           headers.set("x-opencode-session", sessionId)
@@ -665,30 +774,30 @@ export class EgressRouter {
 
           if (!FAILOVER_STATUSES.has(response.status) || attempt === this.maxAttempts - 1) {
             if (response.status === 429) {
-              const retryAfter = response.headers.get("retry-after")
-              const parsed = retryAfter ? Number(retryAfter) : NaN
-              const until = Number.isFinite(parsed)
-                ? Date.now() + Math.max(1, parsed) * 1000
-                : retryAfter && !Number.isNaN(Date.parse(retryAfter))
-                  ? Date.parse(retryAfter)
-                  : Date.now() + 60_000
-              stat.quotaUntil = until
+              const until = this.retryAfterUntil(response) ?? Date.now() + DEFAULT_ACCOUNT_COOLDOWN_MS
+              stat.quotaUntil = Math.min(until, Date.now() + MAX_ACCOUNT_COOLDOWN_MS)
               this.coolAccountToken(accountIndex, accountToken, response)
+              this.recordHostFailure(targetUrl.hostname)
               this.stickyByHost.delete(targetUrl.hostname)
               this.onFailover?.({ from: exit, status: 429 })
+            } else if (FAILOVER_STATUSES.has(response.status)) {
+              // Final-attempt 5xx: still a host failure for the breaker, just no further failover.
+              this.recordHostFailure(targetUrl.hostname)
+              this.stickyByHost.delete(targetUrl.hostname)
+              this.onFailover?.({ from: exit, status: response.status })
+            } else {
+              // A clean answer clears the host failure streak and the token's escalation streak.
+              this.recordHostSuccess(targetUrl.hostname)
+              if (accountIndex !== null) this.accountStrikes[accountIndex] = 0
             }
             return response
           }
           if (response.status === 429) {
-            const retryAfter = response.headers.get("retry-after")
-            const parsed = retryAfter ? Number(retryAfter) : NaN
-            stat.quotaUntil = Number.isFinite(parsed)
-              ? Date.now() + Math.max(1, parsed) * 1000
-              : retryAfter && !Number.isNaN(Date.parse(retryAfter))
-                ? Date.parse(retryAfter)
-                : Date.now() + 60_000
+            const until = this.retryAfterUntil(response) ?? Date.now() + DEFAULT_ACCOUNT_COOLDOWN_MS
+            stat.quotaUntil = Math.min(until, Date.now() + MAX_ACCOUNT_COOLDOWN_MS)
             this.coolAccountToken(accountIndex, accountToken, response)
           }
+          this.recordHostFailure(targetUrl.hostname)
           this.stickyByHost.delete(targetUrl.hostname)
           lastResponse = response
           stat.failures++
@@ -704,10 +813,12 @@ export class EgressRouter {
           }
         } catch (error) {
           this.stickyByHost.delete(targetUrl.hostname)
+          this.recordHostFailure(targetUrl.hostname)
           lastError = error
           stat.failures++
           this.totalFailures++
           this.totalFailovers++
+          if (accountIndex !== null) this.accountStrikes[accountIndex] = 0
         }
       }
 

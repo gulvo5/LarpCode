@@ -49,6 +49,7 @@ export type EgressProxyStats = typeof EgressProxyStats.Type
 export const EgressAccountState = Schema.Struct({
   index: Schema.Number,
   quotaUntil: Schema.NullOr(Schema.Number),
+  strikes: Schema.Number,
 }).annotate({ identifier: "Egress.AccountState" })
 export type EgressAccountState = typeof EgressAccountState.Type
 
@@ -98,6 +99,9 @@ export const EgressState = Schema.Struct({
   maxAttempts: Schema.Number,
   jitterMin: Schema.Number,
   jitterMax: Schema.Number,
+  hostPacingMs: Schema.Number,
+  circuitThreshold: Schema.Number,
+  circuitCooldownMs: Schema.Number,
   accountTokens: Schema.Number,
   accounts: Schema.Array(EgressAccountState),
   stats: Schema.Struct({
@@ -120,6 +124,9 @@ export const EgressUpdatePayload = Schema.Struct({
   autoRotate429: Schema.optional(Schema.Boolean),
   jitterMin: Schema.optional(Schema.Number),
   jitterMax: Schema.optional(Schema.Number),
+  hostPacingMs: Schema.optional(Schema.Number),
+  circuitThreshold: Schema.optional(Schema.Number),
+  circuitCooldownMs: Schema.optional(Schema.Number),
   accountTokens: Schema.optional(Schema.Array(Schema.String)),
   spoof: Schema.optional(
     Schema.Struct({

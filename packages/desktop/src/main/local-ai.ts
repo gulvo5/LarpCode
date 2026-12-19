@@ -85,6 +85,11 @@ const WinGpuRowSchema = Schema.Struct({
   vramBytes: Schema.Number,
 })
 
+const WinGpuProbeSchema = Schema.Struct({
+  adapters: Schema.optionalKey(Schema.Array(WinGpuRowSchema)),
+  commitLimitPercent: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+})
+
 const MacDisplayOutputSchema = Schema.Struct({
   SPDisplaysDataType: Schema.optionalKey(
     Schema.Array(
@@ -99,6 +104,7 @@ const MacDisplayOutputSchema = Schema.Struct({
 })
 
 const decodePullChunk = Schema.decodeUnknownOption(Schema.fromJsonString(OllamaPullChunkSchema))
+const decodeWinGpuProbe = Schema.decodeUnknownOption(Schema.fromJsonString(WinGpuProbeSchema))
 const decodeWinGpuArray = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(WinGpuRowSchema)))
 const decodeWinGpuSingle = Schema.decodeUnknownOption(Schema.fromJsonString(WinGpuRowSchema))
 const decodeMacDisplays = Schema.decodeUnknownOption(Schema.fromJsonString(MacDisplayOutputSchema))
@@ -185,7 +191,145 @@ function isVirtualAdapter(name: string) {
   return /microsoft basic|remote display|indirect display|parsec|virtual desktop|spacedesk|citrix|luminon/.test(lower)
 }
 
-async function detectWindowsGpus(): Promise<LocalGpuInfo[]> {
+function isMobileGpuName(name: string): boolean {
+  const lower = name.toLowerCase()
+  return (
+    lower.includes("laptop") ||
+    lower.includes("mobile") ||
+    lower.includes("max-q") ||
+    /\b\d{3,4}m\b/.test(lower)
+  )
+}
+
+function estimateFallbackVramBytesFromName(name: string): number {
+  const lower = name.toLowerCase()
+  const gib = 1024 * 1024 * 1024
+  if (isMobileGpuName(lower)) {
+    if (lower.includes("rtx")) return 8 * gib
+    if (lower.includes("gtx")) return 4 * gib
+    if (lower.includes("rx ") || lower.includes("radeon")) return 8 * gib
+    return 0
+  }
+  if (lower.includes("5090")) return 32 * gib
+  if (lower.includes("5080") || lower.includes("5070 ti") || lower.includes("5060 ti")) return 16 * gib
+  if (lower.includes("5070")) return 12 * gib
+  if (lower.includes("5060")) return 8 * gib
+  if (lower.includes("4090")) return 24 * gib
+  if (lower.includes("4080") || lower.includes("4060 ti")) return 16 * gib
+  if (lower.includes("4070")) return 12 * gib
+  if (lower.includes("4060")) return 8 * gib
+  if (lower.includes("3090")) return 24 * gib
+  if (lower.includes("3080 ti") || lower.includes("3060")) return 12 * gib
+  if (lower.includes("3080")) return 10 * gib
+  if (lower.includes("3070") || lower.includes("3060 ti")) return 8 * gib
+  if (lower.includes("h100") || lower.includes("a100")) return 80 * gib
+  if (lower.includes("l40") || lower.includes("a6000")) return 48 * gib
+  if (lower.includes("a5500") || lower.includes("a5000") || lower.includes("a10")) return 24 * gib
+  if (lower.includes("a4500")) return 20 * gib
+  if (lower.includes("a4000") || lower.includes("t4")) return 16 * gib
+  if (lower.includes("a2000")) return 12 * gib
+  if (lower.includes("r9700")) return 32 * gib
+  if (lower.includes("9070 xt") || lower.includes("9060 xt")) return 16 * gib
+  if (lower.includes("9070")) return 12 * gib
+  if (lower.includes("9060")) return 8 * gib
+  if (lower.includes("7900 xtx")) return 24 * gib
+  if (lower.includes("7900")) return 20 * gib
+  if (lower.includes("7800")) return 16 * gib
+  if (lower.includes("7700")) return 12 * gib
+  if (lower.includes("7600")) return 8 * gib
+  if (lower.includes("6950") || lower.includes("6900") || lower.includes("6800")) return 16 * gib
+  if (lower.includes("6750") || lower.includes("6700")) return 12 * gib
+  if (lower.includes("6650") || lower.includes("6600")) return 8 * gib
+  if (lower.includes("8060s")) return 32 * gib
+  if (lower.includes("8050s")) return 24 * gib
+  if (lower.includes("890m")) return 16 * gib
+  if (lower.includes("880m")) return 12 * gib
+  if (lower.includes("rtx") || lower.includes("rx ")) return 8 * gib
+  if (lower.includes("gtx")) return 4 * gib
+  return 0
+}
+
+function resolveGpuMemoryBandwidthGbps(name: string): number | undefined {
+  const lower = name.toLowerCase()
+  if (isMobileGpuName(lower)) return undefined
+  if (lower.includes("5090")) return 1792
+  if (lower.includes("5080")) return 960
+  if (lower.includes("5070 ti")) return 896
+  if (lower.includes("5070")) return 672
+  if (lower.includes("5060 ti")) return 448
+  if (lower.includes("5060")) return 256
+  if (lower.includes("4090")) return 1008
+  if (lower.includes("4080 super")) return 736
+  if (lower.includes("4080")) return 717
+  if (lower.includes("4070 ti super")) return 672
+  if (lower.includes("4070")) return 504
+  if (lower.includes("4060 ti")) return 288
+  if (lower.includes("4060")) return 272
+  if (lower.includes("3090 ti")) return 1008
+  if (lower.includes("3090")) return 936
+  if (lower.includes("3080 ti")) return 912
+  if (lower.includes("3080")) return 760
+  if (lower.includes("3070 ti")) return 608
+  if (lower.includes("3070") || lower.includes("3060 ti")) return 448
+  if (lower.includes("3060")) return 360
+  if (lower.includes("2080 ti")) return 616
+  if (lower.includes("2080 super")) return 496
+  if (lower.includes("2080") || lower.includes("2070") || lower.includes("2060 super")) return 448
+  if (lower.includes("2060") || lower.includes("1660 super")) return 336
+  if (lower.includes("1660 ti")) return 288
+  if (lower.includes("1660") || lower.includes("1650 super")) return 192
+  if (lower.includes("1650")) return 128
+  if (lower.includes("8060s") || lower.includes("8050s") || lower.includes("strix halo") || lower.includes("ryzen ai max")) return 256
+  if (lower.includes("9070 xt") || lower.includes("7800 xt")) return 624
+  if (lower.includes("9070")) return 488
+  if (lower.includes("7900 xtx")) return 960
+  if (lower.includes("7900 xt")) return 800
+  if (lower.includes("7900 gre") || lower.includes("6950 xt")) return 576
+  if (lower.includes("7700 xt")) return 432
+  if (lower.includes("7600")) return 288
+  if (lower.includes("6900 xt") || lower.includes("6800")) return 512
+  if (lower.includes("6700 xt")) return 384
+  if (lower.includes("6600 xt")) return 256
+  if (lower.includes("6600")) return 224
+  if (lower.includes("m5 max")) return 614
+  if (lower.includes("m5 pro")) return 307
+  if (lower.includes("m5")) return 153.6
+  if (lower.includes("m4 ultra")) return 819
+  if (lower.includes("m4 max")) return 546
+  if (lower.includes("m4 pro")) return 273
+  if (lower.includes("m4")) return 120
+  if (lower.includes("m3 ultra") || lower.includes("m2 ultra") || lower.includes("m1 ultra")) return 800
+  if (lower.includes("m3 max") || lower.includes("m2 max") || lower.includes("m1 max")) return 400
+  if (lower.includes("m2 pro") || lower.includes("m1 pro")) return 200
+  if (lower.includes("m3 pro")) return 150
+  if (lower.includes("m3") || lower.includes("m2")) return 100
+  if (lower.includes("m1")) return 68
+  return undefined
+}
+
+function resolvePrimaryBackend(gpus: readonly LocalGpuInfo[], unifiedMemory: boolean): LocalHardwareProfile["backend"] {
+  const primary = gpus.find((gpu) => gpu.dedicated) ?? gpus[0]
+  if (!primary) return unifiedMemory && process.platform === "darwin" ? "metal" : "cpu"
+  if (primary.vendor === "nvidia") return "cuda"
+  if (primary.vendor === "apple" || (unifiedMemory && process.platform === "darwin")) return "metal"
+  if (primary.vendor === "amd") return primary.dedicated ? "rocm" : "vulkan"
+  if (primary.vendor === "intel") return primary.dedicated ? "sycl" : "vulkan"
+  return primary.dedicated ? "vulkan" : "cpu"
+}
+
+function poolDiscreteVramBytes(gpus: readonly LocalGpuInfo[]): number {
+  const dedicated = gpus.filter((gpu) => gpu.dedicated && gpu.vramBytes > 0)
+  if (dedicated.length === 0) return 0
+  // Homogeneous multi-GPU pooling mirrors llmfit tensor-split pooling.
+  const byModel = new Map<string, number>()
+  for (const gpu of dedicated) {
+    const key = gpu.name.trim().toLowerCase()
+    byModel.set(key, (byModel.get(key) ?? 0) + gpu.vramBytes)
+  }
+  return Math.max(...byModel.values())
+}
+
+async function detectWindowsGpus(): Promise<{ readonly gpus: LocalGpuInfo[]; readonly commitLimitPercent?: number }> {
   const collected: LocalGpuInfo[] = []
   const smiCommands = [
     "nvidia-smi",
@@ -201,10 +345,13 @@ async function detectWindowsGpus(): Promise<LocalGpuInfo[]> {
       const parts = line.split(",")
       const gpuName = parts[0]?.trim()
       const memMib = Number(parts[1]?.trim())
-      if (!gpuName || !Number.isFinite(memMib) || memMib <= 0) continue
+      if (!gpuName) continue
+      const reportedBytes = Number.isFinite(memMib) && memMib > 0 ? Math.round(memMib * 1024 * 1024) : 0
+      const vramBytes = reportedBytes > 0 ? reportedBytes : estimateFallbackVramBytesFromName(gpuName)
+      if (vramBytes <= 0) continue
       collected.push({
         name: gpuName,
-        vramBytes: Math.round(memMib * 1024 * 1024),
+        vramBytes,
         vendor: "nvidia",
         dedicated: true,
       })
@@ -220,6 +367,7 @@ async function detectWindowsGpus(): Promise<LocalGpuInfo[]> {
     "  $desc = $p.'DriverDesc'",
     "  $matchId = $p.'MatchingDeviceId'",
     "  $qw = $p.'HardwareInformation.qwMemorySize'",
+    "  if ($null -eq $qw) { $qw = $p.'HardwareInformation.MemorySize' }",
     "  if ($null -ne $qw) {",
     "    $bytes = [double]0",
     "    if ($qw -is [byte[]] -and $qw.Length -ge 8) { $bytes = [double][BitConverter]::ToUInt64($qw, 0) }",
@@ -229,7 +377,8 @@ async function detectWindowsGpus(): Promise<LocalGpuInfo[]> {
     "    if ($bytes -gt 0 -and $matchId) { $regId[$matchId.Trim().ToLowerInvariant()] = $bytes }",
     "  }",
     "}",
-    "$items = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | ForEach-Object {",
+    "$commitPct = (Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers\\MemoryManager' -ErrorAction SilentlyContinue).SystemPartitionCommitLimitPercentage",
+    "$adapters = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | ForEach-Object {",
     "  $vram = [double]0",
     "  $key = ''",
     "  if ($_.Name) { $key = $_.Name.Trim().ToLowerInvariant() }",
@@ -240,22 +389,35 @@ async function detectWindowsGpus(): Promise<LocalGpuInfo[]> {
     "  }",
     "  if ($vram -le 0 -and $_.AdapterRAM) { $vram = [double]$_.AdapterRAM }",
     "  [pscustomobject]@{ name = [string]$_.Name; vramBytes = $vram }",
-    "}",
-    "$items | ConvertTo-Json -Compress",
+    "})",
+    "[pscustomobject]@{ adapters = $adapters; commitLimitPercent = if ($null -ne $commitPct) { [int]$commitPct } else { $null } } | ConvertTo-Json -Depth 3 -Compress",
   ].join("\n")
 
+  let commitLimitPercent: number | undefined
   const psOut = await runPowerShell(psScript, 4_500)
   if (psOut) {
-    const arrOpt = decodeWinGpuArray(psOut)
-    const singleOpt = Option.isNone(arrOpt) ? decodeWinGpuSingle(psOut) : Option.none()
-    const rows = Option.isSome(arrOpt) ? arrOpt.value : Option.isSome(singleOpt) ? [singleOpt.value] : []
+    const probeOpt = decodeWinGpuProbe(psOut)
+    const arrOpt = Option.isNone(probeOpt) ? decodeWinGpuArray(psOut) : Option.none()
+    const singleOpt = Option.isNone(probeOpt) && Option.isNone(arrOpt) ? decodeWinGpuSingle(psOut) : Option.none()
+    const rows = Option.isSome(probeOpt)
+      ? (probeOpt.value.adapters ?? [])
+      : Option.isSome(arrOpt)
+        ? arrOpt.value
+        : Option.isSome(singleOpt)
+          ? [singleOpt.value]
+          : []
+    if (Option.isSome(probeOpt) && typeof probeOpt.value.commitLimitPercent === "number") {
+      const pct = Math.round(probeOpt.value.commitLimitPercent)
+      if (pct >= 1 && pct <= 100) commitLimitPercent = pct
+    }
     for (const row of rows) {
       const name = row.name.trim()
       if (!name) continue
       const alreadyFound = collected.some((item) => item.name.toLowerCase() === name.toLowerCase())
       if (alreadyFound) continue
       const vendor = classifyGpuVendor(name)
-      const vramBytes = Number.isFinite(row.vramBytes) && row.vramBytes > 0 ? Math.round(row.vramBytes) : 0
+      const reportedVram = Number.isFinite(row.vramBytes) && row.vramBytes > 0 ? Math.round(row.vramBytes) : 0
+      const vramBytes = reportedVram > 0 ? reportedVram : estimateFallbackVramBytesFromName(name)
       const dedicated =
         vendor === "nvidia" || (vendor === "amd" && vramBytes >= 1.5 * 1024 * 1024 * 1024) || /arc/i.test(name)
       collected.push({ name, vramBytes, vendor, dedicated })
@@ -263,7 +425,7 @@ async function detectWindowsGpus(): Promise<LocalGpuInfo[]> {
   }
 
   const physical = collected.filter((gpu) => !isVirtualAdapter(gpu.name))
-  return physical.length > 0 ? physical : collected
+  return { gpus: physical.length > 0 ? physical : collected, commitLimitPercent }
 }
 
 async function detectMacGpus(ramTotalBytes: number): Promise<{ gpus: LocalGpuInfo[]; unified: boolean }> {
@@ -307,8 +469,11 @@ async function detectLinuxGpus(): Promise<LocalGpuInfo[]> {
       const parts = line.split(",")
       const name = parts[0]?.trim()
       const memMib = Number(parts[1]?.trim())
-      if (!name || !Number.isFinite(memMib) || memMib <= 0) continue
-      gpus.push({ name, vramBytes: Math.round(memMib * 1024 * 1024), vendor: "nvidia", dedicated: true })
+      if (!name) continue
+      const reported = Number.isFinite(memMib) && memMib > 0 ? Math.round(memMib * 1024 * 1024) : 0
+      const vramBytes = reported > 0 ? reported : estimateFallbackVramBytesFromName(name)
+      if (vramBytes <= 0) continue
+      gpus.push({ name, vramBytes, vendor: "nvidia", dedicated: true })
     }
   }
   if (gpus.length > 0) return gpus
@@ -321,14 +486,19 @@ async function detectLinuxGpus(): Promise<LocalGpuInfo[]> {
       const vramRaw = await fs.readFile(path.join(drmDir, card, "device", "mem_info_vram_total"), "utf8").catch(() => "")
       const vramBytes = Number(vramRaw.trim())
       if (!Number.isFinite(vramBytes) || vramBytes <= 0) continue
-      gpus.push({ name: `Linux GPU (${card})`, vramBytes, vendor: "amd", dedicated: true })
+      const productName = await fs
+        .readFile(path.join(drmDir, card, "device", "product_name"), "utf8")
+        .then((text) => text.trim())
+        .catch(() => "")
+      const name = productName || `AMD Radeon (${card})`
+      gpus.push({ name, vramBytes, vendor: classifyGpuVendor(name), dedicated: true })
     }
   }
 
   return gpus
 }
 
-/** Detects local CPU, RAM, disk space, and dedicated or unified GPU VRAM on the host PC. */
+/** Detects local CPU, RAM, disk space, GPU bandwidth, and pooled VRAM on the host PC (llmfit hardware engine). */
 export const detectLocalHardware = (): Effect.Effect<LocalHardwareProfile> =>
   Effect.promise(async () => {
     const cpus = os.cpus()
@@ -339,30 +509,36 @@ export const detectLocalHardware = (): Effect.Effect<LocalHardwareProfile> =>
     const stat = await fs.statfs(diskPath).catch(() => undefined)
     const diskFreeBytes = stat ? stat.bavail * stat.bsize : 0
 
-  if (process.platform === "win32") return detectWindowsHardware(cpus, ramTotalBytes, ramFreeBytes, diskFreeBytes, diskPath)
+    if (process.platform === "win32") {
+      return detectWindowsHardware(cpus, ramTotalBytes, ramFreeBytes, diskFreeBytes, diskPath)
+    }
 
-  if (process.platform === "darwin") return detectMacHardware(cpus, ramTotalBytes, ramFreeBytes, diskFreeBytes, diskPath)
+    if (process.platform === "darwin") {
+      return detectMacHardware(cpus, ramTotalBytes, ramFreeBytes, diskFreeBytes, diskPath)
+    }
 
-  const gpus = await detectLinuxGpus()
-  const effectiveVramBytes = gpus.reduce(
-    (max, gpu) => (gpu.dedicated || gpu.vendor === "apple" ? Math.max(max, gpu.vramBytes) : max),
-    0,
-  )
+    const gpus = await detectLinuxGpus()
+    const totalVramBytes = poolDiscreteVramBytes(gpus)
+    const primaryGpu = gpus.find((gpu) => gpu.dedicated) ?? gpus[0]
+    const gpuBandwidthGbps = primaryGpu ? resolveGpuMemoryBandwidthGbps(primaryGpu.name) : undefined
 
-  return {
-    platform: process.platform,
-    arch: process.arch,
-    cpuName: cpus[0]?.model.replace(/\s+/g, " ").trim() || "CPU",
-    cpuCores: cpus.length,
-    ramTotalBytes,
-    ramFreeBytes,
-    diskFreeBytes,
-    diskPath,
-    unifiedMemory: false,
-    effectiveVramBytes,
-    gpus,
-  }
-})
+    return {
+      platform: process.platform,
+      arch: process.arch,
+      cpuName: cpus[0]?.model.replace(/\s+/g, " ").trim() || "CPU",
+      cpuCores: cpus.length,
+      ramTotalBytes,
+      ramFreeBytes,
+      diskFreeBytes,
+      diskPath,
+      unifiedMemory: false,
+      effectiveVramBytes: totalVramBytes,
+      totalVramBytes: totalVramBytes > 0 ? totalVramBytes : undefined,
+      backend: resolvePrimaryBackend(gpus, false),
+      gpuBandwidthGbps,
+      gpus,
+    }
+  })
 
 async function detectWindowsHardware(
   cpus: os.CpuInfo[],
@@ -371,23 +547,36 @@ async function detectWindowsHardware(
   diskFreeBytes: number,
   diskPath: string,
 ): Promise<LocalHardwareProfile> {
-  const gpus = await detectWindowsGpus()
-  const effectiveVramBytes = gpus.reduce(
-    (max, gpu) => (gpu.dedicated ? Math.max(max, gpu.vramBytes) : max),
-    0,
-  )
+  const probe = await detectWindowsGpus()
+  const gpus = probe.gpus
+  const cpuName = cpus[0]?.model.replace(/\s+/g, " ").trim() || "CPU"
+  const isStrixHaloApu = /strix halo|ryzen ai max/i.test(cpuName) || gpus.some((gpu) => /8060s|8050s/i.test(gpu.name))
+  const totalVramBytes = poolDiscreteVramBytes(gpus)
+  const sharedPct = probe.commitLimitPercent ?? 50
+  const sharedGpuPoolBytes = Math.round((ramTotalBytes * sharedPct) / 100)
+  const hasDedicated = totalVramBytes > 0
+  const unifiedMemory = !hasDedicated && isStrixHaloApu
+  const effectiveVramBytes = hasDedicated ? totalVramBytes : gpus.length > 0 ? sharedGpuPoolBytes : 0
+  const primaryGpu = gpus.find((gpu) => gpu.dedicated) ?? gpus[0]
+  const gpuBandwidthGbps =
+    (primaryGpu ? resolveGpuMemoryBandwidthGbps(primaryGpu.name) : undefined) ??
+    (unifiedMemory ? resolveGpuMemoryBandwidthGbps(cpuName) : undefined)
 
   return {
     platform: process.platform,
     arch: process.arch,
-    cpuName: cpus[0]?.model.replace(/\s+/g, " ").trim() || "CPU",
+    cpuName,
     cpuCores: cpus.length,
     ramTotalBytes,
     ramFreeBytes,
     diskFreeBytes,
     diskPath,
-    unifiedMemory: false,
+    unifiedMemory,
     effectiveVramBytes,
+    totalVramBytes: hasDedicated ? totalVramBytes : undefined,
+    sharedGpuPoolBytes: !hasDedicated && gpus.length > 0 ? sharedGpuPoolBytes : undefined,
+    backend: resolvePrimaryBackend(gpus, unifiedMemory),
+    gpuBandwidthGbps,
     gpus,
   }
 }
@@ -400,14 +589,18 @@ async function detectMacHardware(
   diskPath: string,
 ): Promise<LocalHardwareProfile> {
   const mac = await detectMacGpus(ramTotalBytes)
+  const cpuName = cpus[0]?.model.replace(/\s+/g, " ").trim() || "CPU"
   const effectiveVramBytes = mac.unified
     ? Math.round(ramTotalBytes * 0.72)
     : mac.gpus.reduce((max, gpu) => (gpu.dedicated || gpu.vendor === "apple" ? Math.max(max, gpu.vramBytes) : max), 0)
+  const primaryGpu = mac.gpus.find((gpu) => gpu.dedicated) ?? mac.gpus[0]
+  const gpuBandwidthGbps =
+    (primaryGpu ? resolveGpuMemoryBandwidthGbps(primaryGpu.name) : undefined) ?? resolveGpuMemoryBandwidthGbps(cpuName)
 
   return {
     platform: process.platform,
     arch: process.arch,
-    cpuName: cpus[0]?.model.replace(/\s+/g, " ").trim() || "CPU",
+    cpuName,
     cpuCores: cpus.length,
     ramTotalBytes,
     ramFreeBytes,
@@ -415,6 +608,9 @@ async function detectMacHardware(
     diskPath,
     unifiedMemory: mac.unified,
     effectiveVramBytes,
+    totalVramBytes: mac.unified ? effectiveVramBytes : poolDiscreteVramBytes(mac.gpus) || undefined,
+    backend: resolvePrimaryBackend(mac.gpus, mac.unified),
+    gpuBandwidthGbps,
     gpus: mac.gpus,
   }
 }

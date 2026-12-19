@@ -1259,7 +1259,6 @@ export function CustomAppearanceSection() {
               <Textarea
                 rows={4}
                 value={importDraft()}
-                onChange={(value) => setImportDraft(value)}
                 onInput={(event) => setImportDraft(event.currentTarget.value)}
                 placeholder={language.t("settings.appearance.bundle.importPlaceholder")}
               />

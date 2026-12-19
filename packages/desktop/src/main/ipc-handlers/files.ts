@@ -19,6 +19,7 @@ import {
   fetchImageGenModels,
   generateLocalImage,
   getImageGenDownloadStatus,
+  getImageGenStatus,
   probeImageGenRuntimes,
 } from "../local-image"
 import { getLocalVoiceStatus, transcribeLocalAudio } from "../local-voice"
@@ -83,6 +84,7 @@ export const fileHandlers = FileRpcs.toLayer(
       FilesGetImageGenDownloadStatus: () => getImageGenDownloadStatus(),
       FilesCancelImageGenDownload: () => cancelImageGenDownload(),
       FilesGenerateLocalImage: (input) => generateLocalImage(input),
+      FilesGetImageGenStatus: () => getImageGenStatus(),
       FilesGetLocalVoiceStatus: () => getLocalVoiceStatus(),
       FilesTranscribeLocalAudio: (input) => transcribeLocalAudio(input),
     })

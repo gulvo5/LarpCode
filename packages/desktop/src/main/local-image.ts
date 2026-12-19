@@ -5,10 +5,11 @@ import type {
   LocalImageDownloadSnapshot,
   LocalImageGenerateInput,
   LocalImageGenerateResult,
+  LocalImageGenStatusSnapshot,
   LocalImageModel,
   LocalImageRuntimeProbe,
 } from "@opencode/app/desktop"
-import { execFile } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
 import fsSync from "node:fs"
 import fs from "node:fs/promises"
 import os from "node:os"
@@ -212,7 +213,18 @@ const decodeMyMemory = Schema.decodeUnknownOption(
 const decodeHfImageList = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(HfImageItemSchema)))
 const decodeCivitaiResponse = Schema.decodeUnknownOption(Schema.fromJsonString(CivitaiResponseSchema))
 const decodeForgeModels = Schema.decodeUnknownOption(Schema.fromJsonString(ForgeModelsSchema))
+const ForgeProgressSchema = Schema.Struct({
+  progress: Schema.optionalKey(Schema.Number),
+  state: Schema.optionalKey(
+    Schema.Struct({
+      sampling_step: Schema.optionalKey(Schema.Number),
+      sampling_steps: Schema.optionalKey(Schema.Number),
+    }),
+  ),
+})
+
 const decodeForgeTxt2Img = Schema.decodeUnknownOption(Schema.fromJsonString(ForgeTxt2ImgResponseSchema))
+const decodeForgeProgress = Schema.decodeUnknownOption(Schema.fromJsonString(ForgeProgressSchema))
 const decodeOllamaTags = Schema.decodeUnknownOption(Schema.fromJsonString(OllamaTagsSchema))
 const decodeOllamaImageGen = Schema.decodeUnknownOption(Schema.fromJsonString(OllamaImageGenResponseSchema))
 const decodeComfyObjectInfo = Schema.decodeUnknownOption(Schema.fromJsonString(ComfyObjectInfoSchema))
@@ -227,6 +239,12 @@ let downloadState: LocalImageDownloadSnapshot = {
   updatedAt: 0,
 }
 
+let generationState: LocalImageGenStatusSnapshot = {
+  phase: "idle",
+  percent: 0,
+  updatedAt: 0,
+}
+
 let activeDownloadAbort: AbortController | undefined
 
 function setDownloadState(next: Omit<LocalImageDownloadSnapshot, "updatedAt">): LocalImageDownloadSnapshot {
@@ -234,8 +252,28 @@ function setDownloadState(next: Omit<LocalImageDownloadSnapshot, "updatedAt">): 
     ...next,
     updatedAt: Date.now(),
   }
+  if (next.phase === "downloading" && generationState.phase !== "idle") {
+    generationState = {
+      ...generationState,
+      phase: "downloading",
+      percent: typeof next.percent === "number" ? next.percent : generationState.percent,
+      updatedAt: Date.now(),
+    }
+  }
   return downloadState
 }
+
+function setGenerationState(next: Omit<LocalImageGenStatusSnapshot, "updatedAt">): LocalImageGenStatusSnapshot {
+  generationState = {
+    ...next,
+    updatedAt: Date.now(),
+  }
+  return generationState
+}
+
+/** Returns live step/download percentage for active local image generation. */
+export const getImageGenStatus = (): Effect.Effect<LocalImageGenStatusSnapshot> =>
+  Effect.sync(() => generationState)
 
 function defaultImageModelsDir(): string {
   return path.join(os.homedir(), ".larpcode", "image-models")
@@ -1027,12 +1065,44 @@ async function runForgeTxt2Img(input: LocalImageGenerateInput, forgeUrl: string)
     body.override_settings = { sd_model_checkpoint: input.model.trim() }
   }
 
+  const totalSteps = Number(body.steps) || 20
+  setGenerationState({ phase: "generating", engine: "forge", percent: 2, totalSteps, prompt: input.prompt })
+
+  const pollTimer = setInterval(() => {
+    void fetch(`${forgeUrl}/sdapi/v1/progress?skip_current_image=true`, {
+      signal: AbortSignal.timeout(1_200),
+    })
+      .then((r) => (r.ok ? r.text() : ""))
+      .then((txt) => {
+        if (!txt) return
+        const decodedProgress = decodeForgeProgress(txt)
+        if (Option.isNone(decodedProgress)) return
+        const p = decodedProgress.value
+        const rawPct = typeof p.progress === "number" ? Math.round(p.progress * 100) : undefined
+        const sStep = p.state?.sampling_step
+        const sSteps = p.state?.sampling_steps
+        const stepPct = sSteps && sSteps > 0 && sStep !== undefined ? Math.round((sStep / sSteps) * 100) : undefined
+        const pct = Math.max(generationState.percent, Math.min(99, rawPct ?? stepPct ?? generationState.percent))
+        setGenerationState({
+          phase: "generating",
+          engine: "forge",
+          percent: pct,
+          step: sStep,
+          totalSteps: sSteps ?? totalSteps,
+          prompt: input.prompt,
+        })
+      })
+      .catch(() => undefined)
+  }, 380)
+
   const res = await fetch(`${forgeUrl}/sdapi/v1/txt2img`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(180_000),
-  }).catch((error) => (error instanceof Error ? error : new Error(String(error))))
+  })
+    .catch((error) => (error instanceof Error ? error : new Error(String(error))))
+    .finally(() => clearInterval(pollTimer))
 
   if (res instanceof Error) return { ok: false, error: res.message }
 
@@ -1109,8 +1179,13 @@ async function runComfyTxt2Img(
     return { ok: false, error: Option.isSome(queued) && queued.value.error ? queued.value.error : `ComfyUI HTTP ${queueRes.status}` }
   }
 
+  const targetSteps = Math.max(1, Math.min(80, Math.round(input.steps ?? 20)))
+  setGenerationState({ phase: "generating", engine: "comfyui", percent: 4, totalSteps: targetSteps, prompt: input.prompt })
+
   for (let i = 0; i < 90; i++) {
     await new Promise((resolve) => setTimeout(resolve, 1_500))
+    const estimatedPct = Math.min(95, Math.max(5, Math.round(8 + (i / 18) * 85)))
+    setGenerationState({ phase: "generating", engine: "comfyui", percent: estimatedPct, totalSteps: targetSteps, prompt: input.prompt })
     const histRes = await fetch(`${comfyUrl}/history/${encodeURIComponent(promptId)}`, {
       signal: AbortSignal.timeout(5_000),
     }).catch(() => undefined)
@@ -1143,6 +1218,15 @@ async function runOllamaImageGen(
   ollamaUrl: string,
   model: string,
 ): Promise<LocalImageGenerateResult> {
+  const totalSteps = Math.max(1, Math.min(80, Math.round(input.steps ?? 20)))
+  let tick = 0
+  setGenerationState({ phase: "generating", engine: "ollama", percent: 4, totalSteps, prompt: input.prompt })
+  const timer = setInterval(() => {
+    tick += 1
+    const pct = Math.min(95, Math.max(4, Math.round(95 * (1 - Math.exp(-tick / 14)))))
+    setGenerationState({ phase: "generating", engine: "ollama", percent: pct, totalSteps, prompt: input.prompt })
+  }, 450)
+
   const res = await fetch(`${ollamaUrl}/api/generate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -1151,11 +1235,13 @@ async function runOllamaImageGen(
       prompt: input.prompt.trim(),
       width: Math.max(256, Math.min(2048, Math.round(input.width ?? 1024))),
       height: Math.max(256, Math.min(2048, Math.round(input.height ?? 1024))),
-      steps: Math.max(1, Math.min(80, Math.round(input.steps ?? 20))),
+      steps: totalSteps,
       stream: false,
     }),
     signal: AbortSignal.timeout(180_000),
-  }).catch((error) => (error instanceof Error ? error : new Error(String(error))))
+  })
+    .catch((error) => (error instanceof Error ? error : new Error(String(error))))
+    .finally(() => clearInterval(timer))
 
   if (res instanceof Error) return { ok: false, error: res.message }
 
@@ -1401,11 +1487,85 @@ async function executeSdCppOnce(input: {
   if (fsSync.existsSync(input.lorasDir)) args.push("--lora-model-dir", input.lorasDir)
 
   try {
-    const run = await runChildCommand(input.binPath, args, {
-      cwd: path.dirname(input.binPath),
-      timeoutMs: 360_000,
+    const run = await new Promise<{ readonly ok: boolean; readonly stderr: string }>((resolve) => {
+      let settled = false
+      let stderr = ""
+      let lastPercent = 3
+      const child = spawn(input.binPath, args, {
+        cwd: path.dirname(input.binPath),
+        windowsHide: true,
+      })
+
+      setGenerationState({
+        phase: "generating",
+        engine: "sdcpp",
+        percent: lastPercent,
+        step: 0,
+        totalSteps: input.steps,
+        prompt: input.prompt,
+      })
+
+      const parseProgressChunk = (text: string) => {
+        const clean = text.replace(/\u001b\[[0-9;]*m/g, "")
+        for (const match of clean.matchAll(/(\d{1,3})\s*\/\s*(\d{1,3})/g)) {
+          const step = Number(match[1])
+          const total = Number(match[2])
+          if (total >= 2 && total <= 100 && step >= 0 && step <= total) {
+            const pct = Math.min(99, Math.max(lastPercent, Math.round((step / total) * 100)))
+            lastPercent = pct
+            setGenerationState({
+              phase: "generating",
+              engine: "sdcpp",
+              percent: pct,
+              step,
+              totalSteps: total,
+              prompt: input.prompt,
+            })
+          }
+        }
+        const pctMatch = clean.match(/(\d{1,3})\s*%/)
+        if (pctMatch) {
+          const pctVal = Math.min(99, Math.max(lastPercent, Number(pctMatch[1])))
+          if (Number.isFinite(pctVal) && pctVal > lastPercent) {
+            lastPercent = pctVal
+            setGenerationState({
+              phase: "generating",
+              engine: "sdcpp",
+              percent: lastPercent,
+              totalSteps: input.steps,
+              prompt: input.prompt,
+            })
+          }
+        }
+      }
+
+      const timeout = setTimeout(() => {
+        if (settled) return
+        settled = true
+        child.kill()
+        resolve({ ok: false, stderr: stderr || "sd-cli timed out" })
+      }, 360_000)
+
+      child.stdout?.on("data", (buf: Buffer) => parseProgressChunk(buf.toString("utf8")))
+      child.stderr?.on("data", (buf: Buffer) => {
+        const chunk = buf.toString("utf8")
+        stderr = (stderr + chunk).slice(-8192)
+        parseProgressChunk(chunk)
+      })
+      child.on("error", (err) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timeout)
+        resolve({ ok: false, stderr: err.message })
+      })
+      child.on("close", (code) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timeout)
+        resolve({ ok: code === 0 && fsSync.existsSync(input.outPath), stderr })
+      })
     })
-    return { ok: run.ok && fsSync.existsSync(input.outPath), stderr: run.stderr }
+    return run
   } finally {
     await fs.rm(promptFile, { force: true }).catch(() => undefined)
     if (hasNeg) await fs.rm(negFile, { force: true }).catch(() => undefined)
@@ -1497,6 +1657,8 @@ export const generateLocalImage = (input: LocalImageGenerateInput): Effect.Effec
 
     if (!rawPrompt) return { ok: false, error: "Enter a prompt to generate an image" }
 
+    setGenerationState({ phase: "preparing", percent: 1, prompt: rawPrompt })
+
     const forgeUrl = normalizeHttpRoot(input.forgeUrl, DEFAULT_FORGE_URL)
     const comfyUrl = normalizeHttpRoot(input.comfyUrl, DEFAULT_COMFYUI_URL)
     const ollamaUrl = normalizeHttpRoot(input.ollamaUrl, DEFAULT_OLLAMA_URL)
@@ -1513,6 +1675,7 @@ export const generateLocalImage = (input: LocalImageGenerateInput): Effect.Effec
     })
 
     if (prepared.blocked) {
+      setGenerationState({ phase: "error", percent: 0, error: "Prompt blocked by safety policy" })
       return { ok: false, error: "Prompt blocked by safety policy" }
     }
 
@@ -1522,38 +1685,52 @@ export const generateLocalImage = (input: LocalImageGenerateInput): Effect.Effec
       negativePrompt: prepared.negativePrompt || undefined,
     }
 
+    let result: LocalImageGenerateResult
     if (preferred === "forge") {
-      if (!probe.forgeRunning) return { ok: false, error: `Forge WebUI is not responding at ${forgeUrl}` }
-      const requested = input.model?.trim()
-      const matchedForge = requested
-        ? probe.forgeModels.find((item) => item === requested || item.toLowerCase().includes(requested.toLowerCase()))
-        : undefined
-      const out = await runForgeTxt2Img({ ...effectiveInput, model: matchedForge }, forgeUrl)
-      return out.ok ? { ...out, prompt: prepared.prompt } : out
-    }
-
-    if (preferred === "comfyui") {
-      if (!probe.comfyRunning) return { ok: false, error: `ComfyUI is not responding at ${comfyUrl}` }
-      const requested = input.model?.trim()
-      const checkpoint =
-        (requested &&
-          probe.comfyModels.find((item) => item === requested || path.basename(item).toLowerCase() === requested.toLowerCase())) ||
-        probe.comfyModels[0]
-      if (!checkpoint) return { ok: false, error: "No checkpoints found in ComfyUI models/checkpoints" }
-      const out = await runComfyTxt2Img(effectiveInput, comfyUrl, checkpoint)
-      return out.ok ? { ...out, prompt: prepared.prompt } : out
-    }
-
-    if (preferred === "ollama") {
+      if (!probe.forgeRunning) {
+        result = { ok: false, error: `Forge WebUI is not responding at ${forgeUrl}` }
+      } else {
+        const requested = input.model?.trim()
+        const matchedForge = requested
+          ? probe.forgeModels.find((item) => item === requested || item.toLowerCase().includes(requested.toLowerCase()))
+          : undefined
+        const out = await runForgeTxt2Img({ ...effectiveInput, model: matchedForge }, forgeUrl)
+        result = out.ok ? { ...out, prompt: prepared.prompt } : out
+      }
+    } else if (preferred === "comfyui") {
+      if (!probe.comfyRunning) {
+        result = { ok: false, error: `ComfyUI is not responding at ${comfyUrl}` }
+      } else {
+        const requested = input.model?.trim()
+        const checkpoint =
+          (requested &&
+            probe.comfyModels.find((item) => item === requested || path.basename(item).toLowerCase() === requested.toLowerCase())) ||
+          probe.comfyModels[0]
+        if (!checkpoint) {
+          result = { ok: false, error: "No checkpoints found in ComfyUI models/checkpoints" }
+        } else {
+          const out = await runComfyTxt2Img(effectiveInput, comfyUrl, checkpoint)
+          result = out.ok ? { ...out, prompt: prepared.prompt } : out
+        }
+      }
+    } else if (preferred === "ollama") {
       const requested = input.model?.trim()
       const model =
         (requested && probe.ollamaImageModels.find((item) => item === requested)) || probe.ollamaImageModels[0]
       if (!probe.ollamaRunning || !model) {
-        return { ok: false, error: "No local Ollama image model installed (e.g. x/z-image-turbo)" }
+        result = { ok: false, error: "No local Ollama image model installed (e.g. x/z-image-turbo)" }
+      } else {
+        const out = await runOllamaImageGen(effectiveInput, ollamaUrl, model)
+        result = out.ok ? { ...out, prompt: prepared.prompt } : out
       }
-      const out = await runOllamaImageGen(effectiveInput, ollamaUrl, model)
-      return out.ok ? { ...out, prompt: prepared.prompt } : out
+    } else {
+      result = await runSdCppTxt2Img(effectiveInput, modelsDir)
     }
 
-    return runSdCppTxt2Img(effectiveInput, modelsDir)
+    if (result.ok) {
+      setGenerationState({ phase: "done", engine: result.engine, percent: 100, prompt: prepared.prompt })
+    } else {
+      setGenerationState({ phase: "error", percent: 0, error: result.error })
+    }
+    return result
   })

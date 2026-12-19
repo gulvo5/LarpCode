@@ -17,6 +17,7 @@ import { useProjectNavigation } from "@/shell/project-navigation"
 import { useProjectBrowser } from "@/home/projects/browse"
 import { useProjectStart } from "@/home/projects/start"
 import { TitlebarActivityHud } from "./activity-hud"
+import { TitlebarDynamicNotch } from "./dynamic-notch"
 import { WindowsAppMenu } from "./windows-menu"
 import { createTitlebarHistory } from "./history"
 import { TitlebarTabStrip } from "@/shell/titlebar/tab-strip"
@@ -756,9 +757,12 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                   return (
                     <div
                       ref={titlebarRow}
-                      class="h-full flex-1 overflow-hidden flex flex-row items-center gap-1.5 px-2 md:pe-3"
+                      class="h-full flex-1 min-w-0 px-2 md:pe-3"
                       classList={{
-                        "pt-[max(0px,calc(8px-env(safe-area-inset-top,0px)))]": !bottom() && !windows() && !mobileTop(),
+                        "overflow-hidden flex flex-row items-center gap-1.5": mobile(),
+                        "overflow-visible grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch gap-2":
+                          !mobile(),
+                        "pt-[max(0px,calc(8px-env(safe-area-inset-top,0px)))]": mobile() && !bottom() && !mobileTop(),
                         "pb-[max(0px,calc(8px-var(--shell-safe-area-bottom,var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))))]":
                           bottom(),
                         "pl-2.5": macTrafficLights(),
@@ -767,6 +771,13 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                         "ps-3.5": windows() && !props.verticalTabs,
                       }}
                     >
+                      <div
+                        class="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden"
+                        classList={{
+                          "pt-[max(0px,calc(8px-env(safe-area-inset-top,0px)))]":
+                            !mobile() && !bottom() && !windows() && !mobileTop(),
+                        }}
+                      >
                       <Show when={(windows() || linux()) && !hideVerticalTitlebar()}>
                         <WindowsAppMenu command={command} platform={platform} />
                       </Show>
@@ -1053,12 +1064,21 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                           )}
                         </Show>
                       </Show>
+                      </div>
                       <Show when={!mobile()}>
-                        <div class="flex-1" />
+                        <div class="relative z-50 flex h-full shrink-0 items-start justify-center overflow-visible">
+                          <TitlebarDynamicNotch />
+                        </div>
                       </Show>
-                      <Show when={!props.verticalTabs || windows()}>
-                        <div class="relative z-20 flex shrink-0 items-center justify-end gap-1 overflow-visible">
-                          <Show when={!props.verticalTabs}>
+                      <Show when={!mobile() || !props.verticalTabs || windows()}>
+                        <div
+                          class="relative z-20 flex min-w-0 shrink-0 items-center justify-end gap-1 overflow-visible"
+                          classList={{
+                            "pt-[max(0px,calc(8px-env(safe-area-inset-top,0px)))]":
+                              !mobile() && !bottom() && !windows() && !mobileTop(),
+                          }}
+                        >
+                          <Show when={!props.verticalTabs && mobile()}>
                             <TitlebarActivityHud />
                           </Show>
                           <Show when={!props.verticalTabs && !mobile()}>

@@ -619,9 +619,11 @@ export const SettingsLocalAi: Component<{
     if (!hw) return language.t("common.loading")
     const dedicated = hw.gpus.find((gpu) => gpu.dedicated) ?? hw.gpus[0]
     if (!dedicated) return language.t("settings.localAi.hardware.integratedOnly")
-    if (hw.unifiedMemory) return `${dedicated.name} · ${formatBytesGiB(hw.effectiveVramBytes)} Unified`
-    if (dedicated.vramBytes > 0) return `${dedicated.name} · ${formatBytesGiB(dedicated.vramBytes)} VRAM`
-    return dedicated.name
+    const bw = hw.gpuBandwidthGbps ? ` · ${Math.round(hw.gpuBandwidthGbps)} GB/s` : ""
+    const vramPool = hw.totalVramBytes ?? hw.effectiveVramBytes
+    if (hw.unifiedMemory) return `${dedicated.name} · ${formatBytesGiB(hw.effectiveVramBytes)} Unified${bw}`
+    if (dedicated.vramBytes > 0) return `${dedicated.name} · ${formatBytesGiB(vramPool)} VRAM${bw}`
+    return `${dedicated.name}${bw}`
   })
 
   return (
@@ -972,6 +974,9 @@ export const SettingsLocalAi: Component<{
                     <div class="local-ai-badges mt-1">
                       <Badge>{language.t(fitLabelKey(pick().fit))}</Badge>
                       <Badge>{language.t(modeLabelKey(pick().executionMode))}</Badge>
+                      <Show when={pick().estimatedTps && pick().estimatedTps! > 0}>
+                        <Badge>~{pick().estimatedTps} tok/s</Badge>
+                      </Show>
                       <Badge>~{formatBytesGiB(pick().entry.downloadBytes)}</Badge>
                       <Badge>↓ {formatDownloadCount(pick().entry.downloads)}</Badge>
                       <Show when={pick().entry.isMoe}>
@@ -1319,6 +1324,12 @@ export const SettingsLocalAi: Component<{
                       <div class="local-ai-badges">
                         <Badge>{formatBytesGiB(item.entry.downloadBytes)}</Badge>
                         <Badge>{language.t(modeLabelKey(item.executionMode))}</Badge>
+                        <Show when={item.estimatedTps && item.estimatedTps > 0}>
+                          <Badge>~{item.estimatedTps} tok/s</Badge>
+                        </Show>
+                        <Show when={item.utilizationPct !== undefined && item.utilizationPct <= 120}>
+                          <Badge>{item.utilizationPct}% mem</Badge>
+                        </Show>
                         <Badge>
                           {language.t("settings.localAi.vramNeeded", {
                             size: formatBytesGiB(item.entry.requiredVramBytes),
