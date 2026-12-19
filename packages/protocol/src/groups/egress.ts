@@ -46,6 +46,12 @@ export const EgressProxyStats = Schema.Struct({
 }).annotate({ identifier: "Egress.ProxyStats" })
 export type EgressProxyStats = typeof EgressProxyStats.Type
 
+export const EgressAccountState = Schema.Struct({
+  index: Schema.Number,
+  quotaUntil: Schema.NullOr(Schema.Number),
+}).annotate({ identifier: "Egress.AccountState" })
+export type EgressAccountState = typeof EgressAccountState.Type
+
 export const EgressFingerprintPreset = Schema.Literals([
   "chrome",
   "firefox",
@@ -93,6 +99,7 @@ export const EgressState = Schema.Struct({
   jitterMin: Schema.Number,
   jitterMax: Schema.Number,
   accountTokens: Schema.Number,
+  accounts: Schema.Array(EgressAccountState),
   stats: Schema.Struct({
     attempts: Schema.Number,
     failures: Schema.Number,

@@ -29,6 +29,12 @@ export interface EgressSpoofState {
 
 export type EgressQuotaState = "ok" | "cooling" | "spent"
 
+/** One account token's rotation state: its slot and when its rate-limit cooldown ends, if any. */
+export interface EgressAccountTokenState {
+  readonly index: number
+  readonly quotaUntil: number | null
+}
+
 /** A fingerprint preset: a browser family + OS to emulate when rotating identity headers. */
 export type EgressFingerprintPreset = "chrome" | "firefox" | "safari" | "edge" | "chrome-android" | "safari-ios"
 
@@ -182,6 +188,7 @@ export interface EgressSnapshot {
   readonly stickyTTL: number
   readonly maxAttempts: number
   readonly stats: EgressStats
+  readonly accounts: readonly EgressAccountTokenState[]
 }
 
 export interface EgressConfig {
@@ -199,6 +206,10 @@ export interface EgressConfig {
     readonly fingerprintPresets?: readonly EgressFingerprintPreset[]
   }
 }
+
+/** Account token cooldown bounds, mirroring the credential rotation cooldowns. */
+const DEFAULT_ACCOUNT_COOLDOWN_MS = 60_000
+const MAX_ACCOUNT_COOLDOWN_MS = 15 * 60_000
 
 const DEFAULT_USER_AGENTS = [
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -269,6 +280,8 @@ export class EgressRouter {
   private jitterMax = 0
   private accountTokens: string[] = []
   private accountIndex = 0
+  /** When each account token's rate-limit cooldown ends; a token past its cooldown is eligible again. */
+  private accountCooldownUntil: number[] = []
 
   setOnFailover(listener: ((info: { from: EgressProxy; to?: EgressProxy; status: number }) => void) | undefined) {
     this.onFailover = listener
@@ -306,6 +319,10 @@ export class EgressRouter {
           }
         }),
       },
+      accounts: this.accountTokens.map((token, index) => {
+        const until = this.accountCooldownUntil[index]
+        return { index, quotaUntil: until !== undefined && until > Date.now() ? until : null }
+      }),
     }
   }
 
@@ -366,6 +383,7 @@ export class EgressRouter {
     if (config.accountTokens !== undefined) {
       this.accountTokens = [...config.accountTokens]
       this.accountIndex = 0
+      this.accountCooldownUntil = this.accountTokens.map(() => 0)
     }
   }
 
@@ -379,6 +397,7 @@ export class EgressRouter {
     this.totalAttempts = 0
     this.totalFailures = 0
     this.totalFailovers = 0
+    this.accountCooldownUntil = []
   }
 
   recordProbe(url: string | null, ok: boolean) {
@@ -548,12 +567,38 @@ export class EgressRouter {
     await new Promise<void>((resolve) => setTimeout(resolve, delay))
   }
 
-  // Get the next account token in rotation
-  private nextAccountToken(): string | null {
+  // Get the next account token in rotation, skipping tokens cooling down from a 429.
+  // Returns the slot's index so the caller can cool that token down when the request is rate limited.
+  private nextAccountToken(): number | null {
     if (this.accountTokens.length === 0) return null
-    const token = this.accountTokens[this.accountIndex % this.accountTokens.length]!
-    this.accountIndex++
-    return token
+    const now = Date.now()
+    for (let step = 0; step < this.accountTokens.length; step++) {
+      const index = (this.accountIndex + step) % this.accountTokens.length
+      if ((this.accountCooldownUntil[index] ?? 0) <= now) {
+        this.accountIndex = index + 1
+        return index
+      }
+    }
+    // Every token is cooling; use the one that recovers soonest.
+    let soonest = 0
+    for (let index = 1; index < this.accountTokens.length; index++) {
+      if ((this.accountCooldownUntil[index] ?? 0) < (this.accountCooldownUntil[soonest] ?? 0)) soonest = index
+    }
+    this.accountIndex = soonest + 1
+    return soonest
+  }
+
+  /** Puts the token used for a rate limited request on cooldown until its retry-after hint expires. */
+  private coolAccountToken(index: number | null, response: Response) {
+    if (index === null) return
+    const retryAfter = response.headers.get("retry-after")
+    const parsed = retryAfter ? Number(retryAfter) : NaN
+    const until = Number.isFinite(parsed)
+      ? Date.now() + Math.max(1, parsed) * 1000
+      : retryAfter && !Number.isNaN(Date.parse(retryAfter))
+        ? Date.parse(retryAfter)
+        : Date.now() + DEFAULT_ACCOUNT_COOLDOWN_MS
+    this.accountCooldownUntil[index] = Math.min(until, Date.now() + MAX_ACCOUNT_COOLDOWN_MS)
   }
 
   fetch(base: Fetch): Fetch {
@@ -593,11 +638,11 @@ export class EgressRouter {
 
           // Rotate session ID and account token
           const sessionId = this.rotateSession()
-          const accountToken = this.nextAccountToken()
+          const accountIndex = this.nextAccountToken()
 
           headers.set("x-opencode-session", sessionId)
-          if (accountToken) {
-            headers.set("authorization", `Bearer ${accountToken}`)
+          if (accountIndex !== null) {
+            headers.set("authorization", `Bearer ${this.accountTokens[accountIndex]}`)
           }
 
           const proxyUrl = this.isolateUrl(exit, headers)
@@ -617,6 +662,7 @@ export class EgressRouter {
                   ? Date.parse(retryAfter)
                   : Date.now() + 60_000
               stat.quotaUntil = until
+              this.coolAccountToken(accountIndex, response)
               this.stickyByHost.delete(targetUrl.hostname)
               this.onFailover?.({ from: exit, status: 429 })
             }
@@ -630,6 +676,7 @@ export class EgressRouter {
               : retryAfter && !Number.isNaN(Date.parse(retryAfter))
                 ? Date.parse(retryAfter)
                 : Date.now() + 60_000
+            this.coolAccountToken(accountIndex, response)
           }
           this.stickyByHost.delete(targetUrl.hostname)
           lastResponse = response

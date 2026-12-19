@@ -376,6 +376,8 @@ export type EgressSpoofState = {
   fingerprintPresets: Array<"chrome" | "firefox" | "safari" | "edge" | "chrome-android" | "safari-ios">
 }
 
+export type EgressAccountState = { index: number; quotaUntil: number | null }
+
 export type EgressProxyStats = {
   label: string
   attempts: number
@@ -391,6 +393,23 @@ export type EgressExit = {
   tier: "encrypted" | "public" | "custom" | null
   quotaState: "ok" | "cooling" | "spent"
   ms: number
+}
+
+export type EgressSupportCheck = {
+  platform: string
+  supported: boolean
+  ipv6Enabled: boolean
+  ipv6Addresses: Array<string>
+  disabledAdapters: Array<string>
+  enableCommand: string | null
+  vpnDetected: boolean
+  vpnAdapters: Array<string>
+  exitIp: string | null
+  exitIsp: string | null
+  exitAsn: string | null
+  exitIsHosting: boolean
+  exitIsProxy: boolean
+  reasons: Array<string>
 }
 
 export type MachineInfo = {
@@ -1119,6 +1138,7 @@ export type EgressState = {
   jitterMin: number
   jitterMax: number
   accountTokens: number
+  accounts: Array<EgressAccountState>
   stats: { attempts: number; failures: number; failovers: number; proxies: Array<EgressProxyStats> }
 }
 
@@ -5016,7 +5036,17 @@ export type ExperimentalEgressUpdateInput = {
   readonly maxAttempts?: number | undefined
   readonly torBridges?: boolean | undefined
   readonly country?: string | null | undefined
-  readonly standbyProvider?: "tor" | "warp" | "psiphon" | "lantern" | "i2p" | "vpngate" | "ipv6" | "custom" | null | undefined
+  readonly standbyProvider?:
+    | "tor"
+    | "warp"
+    | "psiphon"
+    | "lantern"
+    | "i2p"
+    | "vpngate"
+    | "ipv6"
+    | "custom"
+    | null
+    | undefined
   readonly warpPoolSize?: number | undefined
   readonly autoRotate429?: boolean | undefined
   readonly jitterMin?: number | undefined
@@ -5028,7 +5058,9 @@ export type ExperimentalEgressUpdateInput = {
         readonly userAgent?: string | null | undefined
         readonly acceptLanguage?: string | undefined
         readonly userAgents?: ReadonlyArray<string> | undefined
-        readonly fingerprintPresets?: ReadonlyArray<"chrome" | "firefox" | "safari" | "edge" | "chrome-android" | "safari-ios"> | undefined
+        readonly fingerprintPresets?:
+          | ReadonlyArray<"chrome" | "firefox" | "safari" | "edge" | "chrome-android" | "safari-ios">
+          | undefined
       }
     | undefined
 }
@@ -5052,25 +5084,10 @@ export type ExperimentalEgressPublicFeedOutput = EgressState
 
 export type ExperimentalEgressIpOutput = EgressExit
 
-export type EgressSupportCheck = {
-  platform: string
-  supported: boolean
-  ipv6Enabled: boolean
-  ipv6Addresses: Array<string>
-  disabledAdapters: Array<string>
-  enableCommand: string | null
-  vpnDetected: boolean
-  vpnAdapters: Array<string>
-  exitIp: string | null
-  exitIsp: string | null
-  exitAsn: string | null
-  exitIsHosting: boolean
-  exitIsProxy: boolean
-  reasons: Array<string>
-}
-
 export type ExperimentalEgressSupportOutput = EgressSupportCheck
+
 export type ExperimentalEgressEnableIpv6Input = { readonly adapter?: string | undefined }
+
 export type ExperimentalEgressEnableIpv6Output = EgressSupportCheck
 
 export type ExperimentalJobListInput = {

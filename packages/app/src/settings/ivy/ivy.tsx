@@ -5,12 +5,13 @@ import { Select } from "@opencode/ui/select"
 import { Switch } from "@opencode/ui/switch"
 import { TextInput } from "@opencode/ui/text-input"
 import { Textarea } from "@opencode/ui/textarea"
-import { createEffect, createSignal, For, on, onMount, Show } from "solid-js"
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { type EgressController, useEgressController } from "@/egress/controller"
 import { EgressPanel } from "@/egress/panel"
 import { useEgressProfiles } from "@/egress/profiles"
 import { LocalUsageSection } from "@/settings/general/local-usage"
+import { IvyUsageSection } from "@/settings/ivy/ivy-usage"
 import { useLanguage } from "@/runtime/i18n/language"
 import { showToast } from "@/shell/notifications/toast"
 import { SettingsList } from "@/settings/list"
@@ -89,6 +90,27 @@ export function SettingsIii(props: { controller?: EgressController }) {
   }
 
   const counters = () => pool()?.stats
+
+  // Token rotation cooldowns are server truth, so they render straight from the pool. One store tracks the
+  // render clock so the "left" text counts down while a token is cooling.
+  const [cooldownNow, setCooldownNow] = createSignal(Date.now())
+
+  createEffect(() => {
+    const cooling = pool()?.accounts.some((account) => account.quotaUntil !== null && account.quotaUntil > cooldownNow())
+
+    if (!cooling) return
+
+    const timer = setInterval(() => setCooldownNow(Date.now()), 1_000)
+    onCleanup(() => clearInterval(timer))
+  })
+
+  const cooldownLeft = (until: number) => {
+    const secondsLeft = Math.max(0, Math.ceil((until - cooldownNow()) / 1_000))
+
+    return secondsLeft >= 60
+      ? language.t("settings.iii.stealth.tokens.cooldowns.minutes", { minutes: String(Math.ceil(secondsLeft / 60)) })
+      : language.t("settings.iii.stealth.tokens.cooldowns.seconds", { seconds: String(secondsLeft) })
+  }
 
   return (
     <>
@@ -437,6 +459,45 @@ export function SettingsIii(props: { controller?: EgressController }) {
                 />
               </div>
             </SettingsRow>
+            <div class="px-3 pb-3" data-action="settings-iii-token-cooldowns">
+              <span class="text-11-regular text-v2-text-text-faint">
+                {language.t("settings.iii.stealth.tokens.cooldowns.title")}
+              </span>
+              <p class="m-0 pt-1 text-11-regular text-v2-text-text-muted">
+                {language.t("settings.iii.stealth.tokens.cooldowns.description")}
+              </p>
+              <Show
+                when={(pool()?.accounts ?? []).length > 0}
+                fallback={
+                  <p class="m-0 pt-1 text-11-regular text-v2-text-text-faint">
+                    {language.t("settings.iii.stealth.tokens.cooldowns.none")}
+                  </p>
+                }
+              >
+                <div class="flex flex-col gap-0.5 pt-1">
+                  <For each={pool()?.accounts ?? []}>
+                    {(account) => (
+                      <span
+                        class={
+                          account.quotaUntil !== null && account.quotaUntil > cooldownNow()
+                            ? "text-11-regular tabular-nums text-v2-state-fg-warning"
+                            : "text-11-regular tabular-nums text-v2-text-text-muted"
+                        }
+                      >
+                        {account.quotaUntil !== null && account.quotaUntil > cooldownNow()
+                          ? language.t("settings.iii.stealth.tokens.cooldowns.cooling", {
+                              index: String(account.index + 1),
+                              left: cooldownLeft(account.quotaUntil),
+                            })
+                          : language.t("settings.iii.stealth.tokens.cooldowns.active", {
+                              index: String(account.index + 1),
+                            })}
+                      </span>
+                    )}
+                  </For>
+                </div>
+              </Show>
+            </div>
           </SettingsList>
         </div>
 
@@ -453,6 +514,8 @@ export function SettingsIii(props: { controller?: EgressController }) {
             </SettingsRow>
           </SettingsList>
         </div>
+
+        <IvyUsageSection />
 
         <LocalUsageSection />
       </div>

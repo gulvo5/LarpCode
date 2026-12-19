@@ -156,4 +156,30 @@ describe("EgressRouter", () => {
     expect(router.snapshot().activeProvider).toBe("warp")
     expect(router.quotaStateFor("socks5://127.0.0.1:40000")).toBe("spent")
   })
+
+  test("skips account tokens cooling from a 429 and rotates to the next one", async () => {
+    const router = new EgressRouter()
+    router.configure({ accountTokens: ["token-a", "token-b"] })
+    router.upsertProxy({ url: "http://10.0.0.1:8080", label: "pub-1", tier: "public", weight: 1, healthy: true })
+    router.setActive("http://10.0.0.1:8080", "public", null)
+
+    const seen: Array<string | undefined> = []
+    const wrapped = router.fetch(async (_input, init) => {
+      seen.push(new Headers(init?.headers).get("authorization"))
+      return new Response("rate limited", { status: 429, headers: { "retry-after": "120" } })
+    })
+
+    // The first request spends token-a; its 429 cools that token down for the retry-after window.
+    await wrapped("https://example.com/1")
+    // The second skips the cooling token-a and spends token-b instead.
+    await wrapped("https://example.com/2")
+    // Both tokens are cooling, so the one that recovers first is spent again.
+    await wrapped("https://example.com/3")
+
+    expect(seen).toEqual(["Bearer token-a", "Bearer token-b", "Bearer token-a"])
+
+    const accounts = router.snapshot().accounts
+    expect(accounts.map((account) => account.index)).toEqual([0, 1])
+    expect(accounts.every((account) => account.quotaUntil !== null && account.quotaUntil > Date.now())).toBe(true)
+  })
 })

@@ -491,9 +491,23 @@ async function startWarpDesktop(signal?: AbortSignal): Promise<ManagedDaemon> {
   }
 
   if (!(await listening(socksPort))) {
-    throw new Error(
-      `Cloudflare WARP desktop local proxy is not listening on ${socksHost}:${socksPort}. Enable Proxy mode in the WARP app (or run 'warp-cli mode proxy && warp-cli connect') or set OPENCODE_WARP_PROXY_PORT.`,
-    )
+    // Nothing is listening yet: try to turn on Proxy mode and connect through warp-cli,
+    // then poll until the local SOCKS proxy answers, like rotateWarpDesktop does.
+    const cli = resolveWarpCli()
+    await execute(cli, ["mode", "proxy"], { windowsHide: true, timeout: 10_000 }).catch(() => undefined)
+    if (signal?.aborted) throw new Error("WARP connection cancelled.")
+    await execute(cli, ["connect"], { windowsHide: true, timeout: 10_000 }).catch(() => undefined)
+    const deadline = Date.now() + 15_000
+    while (Date.now() < deadline) {
+      if (signal?.aborted) throw new Error("WARP connection cancelled.")
+      if (await listening(socksPort)) break
+      await waitDelay(400, signal)
+    }
+    if (!(await listening(socksPort))) {
+      throw new Error(
+        `Cloudflare WARP desktop local proxy is not listening on ${socksHost}:${socksPort}. Enable Proxy mode in the WARP app (or run 'warp-cli mode proxy && warp-cli connect') or set OPENCODE_WARP_PROXY_PORT.`,
+      )
+    }
   }
 
   // Bun's fetch({ proxy }) only speaks HTTP/CONNECT, while Cloudflare WARP's local proxy
@@ -1259,6 +1273,7 @@ export class EgressPool {
       jitterMin: this.jitterMin,
       jitterMax: this.jitterMax,
       accountTokens: this.accountTokens.length,
+      accounts: snap.accounts,
       stats: snap.stats,
     }
   }

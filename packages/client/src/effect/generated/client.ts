@@ -289,6 +289,9 @@ import type {
   ExperimentalEgressPublicFeedInput,
   ExperimentalEgressPublicFeedOutput,
   ExperimentalEgressIpOutput,
+  ExperimentalEgressSupportOutput,
+  ExperimentalEgressEnableIpv6Input,
+  ExperimentalEgressEnableIpv6Output,
   ExperimentalJobListInput,
   ExperimentalJobListOutput,
   ExperimentalJobCancelInput,
@@ -1848,6 +1851,15 @@ const EndpointExperimentalEgressPublicFeed =
 const EndpointExperimentalEgressIp = (raw: RawClient["server.experimental"]) => () =>
   preserveEffect<ExperimentalEgressIpOutput>()(raw["egress.ip"]({}).pipe(Effect.mapError(mapClientError)))
 
+const EndpointExperimentalEgressSupport = (raw: RawClient["server.experimental"]) => () =>
+  preserveEffect<ExperimentalEgressSupportOutput>()(raw["egress.support"]({}).pipe(Effect.mapError(mapClientError)))
+
+const EndpointExperimentalEgressEnableIpv6 =
+  (raw: RawClient["server.experimental"]) => (input?: ExperimentalEgressEnableIpv6Input) =>
+    preserveEffect<ExperimentalEgressEnableIpv6Output>()(
+      raw["egress.enableIpv6"]({ payload: { adapter: input?.["adapter"] } }).pipe(Effect.mapError(mapClientError)),
+    )
+
 const EndpointExperimentalJobList = (raw: RawClient["server.experimental"]) => (input?: ExperimentalJobListInput) =>
   preserveEffect<ExperimentalJobListOutput>()(
     raw["job.list"]({
@@ -1930,6 +1942,8 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
     disconnect: EndpointExperimentalEgressDisconnect(raw),
     publicFeed: EndpointExperimentalEgressPublicFeed(raw),
     ip: EndpointExperimentalEgressIp(raw),
+    support: EndpointExperimentalEgressSupport(raw),
+    enableIpv6: EndpointExperimentalEgressEnableIpv6(raw),
   },
   job: { list: EndpointExperimentalJobList(raw), cancel: EndpointExperimentalJobCancel(raw) },
   machine: {
