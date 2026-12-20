@@ -450,12 +450,15 @@ function started(
   if (event.type !== "oauth.started" || method.type !== "oauth") return unchanged(state)
   const authorization = event.authorization
 
-  // Same as `opencode auth login`: hand the user straight to the browser instead of asking them to click a link.
-  const open: ProviderConnectEffect = {
-    type: "open.browser",
-    attemptID: authorization.attemptID,
-    url: authorization.url,
-  }
+  const openEffects: ProviderConnectEffect[] = authorization.url
+    ? [
+        {
+          type: "open.browser",
+          attemptID: authorization.attemptID,
+          url: authorization.url,
+        },
+      ]
+    : []
 
   if (authorization.mode === "code")
     return {
@@ -464,12 +467,12 @@ function started(
         status: "entering",
         signIn: { kind: "code", method, authorization },
       },
-      effects: [open],
+      effects: openEffects,
     }
 
   const next = poll(state, { kind: "browser", method, authorization, browserFailed: false })
 
-  return { state: next.state, effects: [open, ...next.effects] }
+  return { state: next.state, effects: [...openEffects, ...next.effects] }
 }
 
 function polled(

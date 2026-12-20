@@ -2,6 +2,8 @@ import type { FileDiffInfo, SessionMessageAssistantTool } from "@opencode/client
 import { createTwoFilesPatch, diffLines } from "diff"
 import { createMemo } from "solid-js"
 import { changedFileDiff } from "../../components/apply-patch-file"
+import { registerSessionSiteAsset } from "../../components/site-preview-store"
+import { useData } from "../../context"
 import { currentToolInput, currentToolMetadata } from "../../message/current-tool-state"
 import { samePatchFile, toolInput, toolMetadata } from "../../tools/tool-renderer"
 import { PatchTool } from "./patch"
@@ -13,8 +15,14 @@ export function FileGroup(props: {
   onFileOpenChange?: (path: string, open: boolean) => void
   onSizeChange?: () => void
 }) {
+  const data = useData()
   const files = createMemo((previous: { key: string; toolID: string; value: FileDiffInfo }[]) => {
     const next = props.tools.flatMap((tool) => {
+      const input = toolInput(currentToolInput(tool))
+      if (tool.name === "write" && input.path && input.content) {
+        registerSessionSiteAsset(data.sessionID, input.path, input.content)
+      }
+
       const files = toolMetadata(currentToolMetadata(tool)).files ?? []
 
       // Invalid entries render nothing, but metadata files still replace the input-derived preview.
@@ -22,7 +30,6 @@ export function FileGroup(props: {
         return files.flatMap((value, index) =>
           changedFileDiff(value) ? [{ key: `${tool.id}:${index}`, toolID: tool.id, value }] : [],
         )
-      const input = toolInput(currentToolInput(tool))
 
       if (input.path === undefined) return []
 

@@ -1,18 +1,52 @@
+import { execFile } from "node:child_process"
 import fsSync from "node:fs"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import type { DesktopBackupGitHubAccount, DesktopBackupState, GitHubVerifyResult } from "@opencode/app/desktop"
+import type {
+  DesktopBackupGitHubAccount,
+  DesktopBackupState,
+  GitHubRepoItem,
+  GitHubReposResult,
+  GitHubVerifyResult,
+  LocalGitConfigResult,
+  SyncLocalGitConfigInput,
+  SyncLocalGitConfigResult,
+} from "@opencode/app/desktop"
 import { Effect, Option, Schema } from "effect"
 import { stripJsoncToJson, toJsonMap, updateGlobalOpencodeConfig } from "./config-file"
 import { resolveOpencodeConfigDir } from "./tui-sync"
 
 const GitHubUserSchema = Schema.Struct({
+  id: Schema.optionalKey(Schema.Number),
   login: Schema.String,
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  email: Schema.optionalKey(Schema.NullOr(Schema.String)),
   avatar_url: Schema.String,
   html_url: Schema.String,
   bio: Schema.optionalKey(Schema.NullOr(Schema.String)),
+})
+
+const GitHubEmailEntrySchema = Schema.Struct({
+  email: Schema.String,
+  primary: Schema.optionalKey(Schema.Boolean),
+  verified: Schema.optionalKey(Schema.Boolean),
+})
+
+const GitHubRepoApiSchema = Schema.Struct({
+  id: Schema.Number,
+  name: Schema.String,
+  full_name: Schema.String,
+  private: Schema.optionalKey(Schema.Boolean),
+  html_url: Schema.String,
+  clone_url: Schema.String,
+  description: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  language: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  stargazers_count: Schema.optionalKey(Schema.Number),
+  forks_count: Schema.optionalKey(Schema.Number),
+  open_issues_count: Schema.optionalKey(Schema.Number),
+  default_branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  updated_at: Schema.optionalKey(Schema.NullOr(Schema.String)),
 })
 
 const GitHubErrorSchema = Schema.Struct({
@@ -20,6 +54,8 @@ const GitHubErrorSchema = Schema.Struct({
 })
 
 const decodeGitHubUserText = Schema.decodeUnknownOption(Schema.fromJsonString(GitHubUserSchema))
+const decodeGitHubEmailsText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(GitHubEmailEntrySchema)))
+const decodeGitHubReposText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(GitHubRepoApiSchema)))
 const decodeGitHubErrorText = Schema.decodeUnknownOption(Schema.fromJsonString(GitHubErrorSchema))
 
 const GITHUB_MCP_URL = "https://api.githubcopilot.com/mcp/"
@@ -72,6 +108,175 @@ export const verifyGitHubToken = (input: { readonly token: string }): Effect.Eff
         bio: parsed.value.bio ?? undefined,
         scopes,
       },
+    }
+  })
+
+function githubHeaders(token: string) {
+  return {
+    Accept: "application/vnd.github+json",
+    Authorization: `Bearer ${token}`,
+    "User-Agent": "LarpCode-Desktop",
+    "X-GitHub-Api-Version": "2022-11-28",
+  }
+}
+
+/** Fetches the authenticated user's recent GitHub repositories sorted by latest update. */
+export const fetchGitHubRepos = (input: { readonly token: string; readonly limit?: number }): Effect.Effect<GitHubReposResult> =>
+  Effect.promise(async () => {
+    const clean = input.token.trim()
+    if (!clean) return { ok: false, repos: [], error: "GitHub token is empty" }
+
+    const limit = Math.max(1, Math.min(20, Math.round(input.limit ?? 8)))
+    const url = `https://api.github.com/user/repos?sort=updated&per_page=${limit}&affiliation=owner,collaborator`
+    const res = await fetch(url, {
+      headers: githubHeaders(clean),
+      signal: AbortSignal.timeout(8_000),
+    }).catch((error) => (error instanceof Error ? error : new Error(String(error))))
+
+    if (res instanceof Error) return { ok: false, repos: [], error: res.message }
+
+    const text = await res.text().catch(() => "")
+
+    if (!res.ok) {
+      const errDecoded = decodeGitHubErrorText(text)
+      const message = Option.isSome(errDecoded) && errDecoded.value.message ? errDecoded.value.message : `HTTP ${res.status}`
+      return { ok: false, repos: [], error: message }
+    }
+
+    const parsed = decodeGitHubReposText(text)
+    if (Option.isNone(parsed)) return { ok: false, repos: [], error: "Invalid GitHub repos response" }
+
+    const repos: GitHubRepoItem[] = parsed.value.map((repo) => ({
+      id: repo.id,
+      name: repo.name,
+      fullName: repo.full_name,
+      private: Boolean(repo.private),
+      htmlUrl: repo.html_url,
+      cloneUrl: repo.clone_url,
+      ...(repo.description ? { description: repo.description } : {}),
+      ...(repo.language ? { language: repo.language } : {}),
+      stargazersCount: repo.stargazers_count ?? 0,
+      forksCount: repo.forks_count ?? 0,
+      openIssuesCount: repo.open_issues_count ?? 0,
+      defaultBranch: repo.default_branch || "main",
+      updatedAt: repo.updated_at || new Date().toISOString(),
+    }))
+
+    return { ok: true, repos }
+  })
+
+function runGitCommand(args: string[]): Promise<{ readonly code: number; readonly stdout: string; readonly errorCode?: string; readonly stderr: string }> {
+  return new Promise((resolve) => {
+    execFile(
+      "git",
+      args,
+      {
+        timeout: 4_000,
+        windowsHide: true,
+        maxBuffer: 512 * 1024,
+      },
+      (err, stdout, stderr) => {
+        const nodeErr = err as NodeJS.ErrnoException | null
+        const exitCode = typeof nodeErr?.code === "number" ? nodeErr.code : err ? 1 : 0
+        resolve({
+          code: exitCode,
+          stdout: String(stdout || "").trim(),
+          stderr: String(stderr || "").trim(),
+          errorCode: typeof nodeErr?.code === "string" ? nodeErr.code : undefined,
+        })
+      },
+    )
+  })
+}
+
+async function resolveGitHubEmailAndName(token: string): Promise<{ readonly name?: string; readonly email?: string }> {
+  const userRes = await fetch("https://api.github.com/user", {
+    headers: githubHeaders(token),
+    signal: AbortSignal.timeout(6_000),
+  }).catch(() => undefined)
+
+  const userText = userRes?.ok ? await userRes.text().catch(() => "") : ""
+  const userOpt = userText ? decodeGitHubUserText(userText) : Option.none()
+  const user = Option.isSome(userOpt) ? userOpt.value : undefined
+
+  const emailsRes = await fetch("https://api.github.com/user/emails", {
+    headers: githubHeaders(token),
+    signal: AbortSignal.timeout(6_000),
+  }).catch(() => undefined)
+
+  const emailsText = emailsRes?.ok ? await emailsRes.text().catch(() => "") : ""
+  const emailsOpt = emailsText ? decodeGitHubEmailsText(emailsText) : Option.none()
+
+  const verifiedPrimary = Option.isSome(emailsOpt)
+    ? emailsOpt.value.find((item) => item.primary && item.verified) ?? emailsOpt.value.find((item) => item.verified) ?? emailsOpt.value[0]
+    : undefined
+
+  const fallbackNoreply = user
+    ? user.id
+      ? `${user.id}+${user.login}@users.noreply.github.com`
+      : `${user.login}@users.noreply.github.com`
+    : undefined
+
+  return {
+    name: user?.name?.trim() || user?.login,
+    email: verifiedPrimary?.email?.trim() || user?.email?.trim() || fallbackNoreply,
+  }
+}
+
+/** Reads global local Git user.name and user.email identity. */
+export const getLocalGitConfig = (): Effect.Effect<LocalGitConfigResult> =>
+  Effect.promise(async () => {
+    const [nameRes, emailRes] = await Promise.all([
+      runGitCommand(["config", "--global", "--get", "user.name"]),
+      runGitCommand(["config", "--global", "--get", "user.email"]),
+    ])
+
+    if (nameRes.errorCode === "ENOENT" || emailRes.errorCode === "ENOENT") {
+      return { ok: false, error: "git executable not found in PATH" }
+    }
+
+    return {
+      ok: true,
+      name: nameRes.code === 0 && nameRes.stdout ? nameRes.stdout : undefined,
+      email: emailRes.code === 0 && emailRes.stdout ? emailRes.stdout : undefined,
+    }
+  })
+
+/** Syncs GitHub or custom display identity to global local Git user.name and user.email. */
+export const syncLocalGitConfig = (input: SyncLocalGitConfigInput): Effect.Effect<SyncLocalGitConfigResult> =>
+  Effect.promise(async () => {
+    let targetName = input.name?.replace(/[\r\n\u0000-\u001f]/g, "").trim()
+    let targetEmail = input.email?.replace(/[\r\n\u0000-\u001f]/g, "").trim()
+
+    const cleanToken = input.token?.trim()
+    if (cleanToken && (!targetName || !targetEmail)) {
+      const gh = await resolveGitHubEmailAndName(cleanToken)
+      if (!targetName && gh.name) targetName = gh.name
+      if (!targetEmail && gh.email) targetEmail = gh.email
+    }
+
+    if (!targetName && !targetEmail) {
+      return { ok: false, error: "No name or email resolved to configure Git" }
+    }
+
+    if (targetName) {
+      const setName = await runGitCommand(["config", "--global", "user.name", targetName])
+      if (setName.errorCode === "ENOENT") return { ok: false, error: "git executable not found in PATH" }
+      if (setName.code !== 0) return { ok: false, error: setName.stderr || "Failed to set git user.name" }
+    }
+
+    if (targetEmail) {
+      const setEmail = await runGitCommand(["config", "--global", "user.email", targetEmail])
+      if (setEmail.errorCode === "ENOENT") return { ok: false, error: "git executable not found in PATH" }
+      if (setEmail.code !== 0) return { ok: false, error: setEmail.stderr || "Failed to set git user.email" }
+    }
+
+    const latest = await Effect.runPromise(getLocalGitConfig())
+    return {
+      ok: latest.ok,
+      name: latest.name ?? targetName,
+      email: latest.email ?? targetEmail,
+      error: latest.error,
     }
   })
 
@@ -147,6 +352,7 @@ const BackupProfileSchema = Schema.Struct({
   status: Schema.optionalKey(Schema.Literals(["none", "coding", "review", "focus", "afk"])),
   statusText: Schema.optionalKey(Schema.String),
   bio: Schema.optionalKey(Schema.String),
+  stack: Schema.optionalKey(Schema.Array(Schema.String)),
   includeInPrompt: Schema.optionalKey(Schema.Boolean),
   prompted: Schema.optionalKey(Schema.Boolean),
   presentationSeen: Schema.optionalKey(Schema.Boolean),
@@ -276,6 +482,7 @@ function cloneBackupProfile(
   if (profile.status) result.status = profile.status
   if (profile.statusText) result.statusText = profile.statusText
   if (profile.bio) result.bio = profile.bio
+  if (profile.stack && profile.stack.length > 0) result.stack = [...profile.stack]
   if (profile.includeInPrompt !== undefined) result.includeInPrompt = profile.includeInPrompt
   if (profile.prompted !== undefined) result.prompted = profile.prompted
   if (profile.presentationSeen !== undefined) result.presentationSeen = profile.presentationSeen

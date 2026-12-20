@@ -24,6 +24,7 @@ export const ID = Schema.String.pipe(
     gitlab: schema.make("gitlab"),
     freebuff: schema.make("freebuff"),
     qoder: schema.make("qoder"),
+    geminiCli: schema.make("gemini-cli"),
   })),
 )
 export type ID = typeof ID.Type

@@ -13,13 +13,19 @@ export {
   type DesktopBackupProfile,
   type DesktopBackupState,
   type FatalRendererErrorLog,
+  type GeneratedAlbumEngine,
+  type GeneratedAlbumItem,
+  type GeneratedAlbumListResult,
   type GitHubProfileUser,
+  type GitHubRepoItem,
+  type GitHubReposResult,
   type GitHubVerifyResult,
   type ImageModelKind,
   type ImageModelSource,
   type LocalAiTaskPhase,
   type LocalAiTaskSnapshot,
   type LocalGgufFileInfo,
+  type LocalGitConfigResult,
   type LocalGpuInfo,
   type LocalHardwareProfile,
   type LocalHuggingFaceModel,
@@ -39,6 +45,8 @@ export {
   type LocalVoiceTranscribeResult,
   type Platform,
   PlatformProvider,
+  type SyncLocalGitConfigInput,
+  type SyncLocalGitConfigResult,
 } from "./runtime/platform/platform"
 
 export { ServerConnection, useServers } from "./runtime/server/registry"

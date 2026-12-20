@@ -419,6 +419,15 @@ const source = {
   "ui.question.classic.multiHint": "Select all answers that apply",
   "ui.question.custom.placeholder": "Type your answer…",
   "ui.question.custom.answerPlaceholder": "Type your own answer…",
+  "ui.sitePreview.hideToSidebar": "Dock to sidebar",
+  "ui.sitePreview.dockedNote": "Hidden in right sidebar",
+  "ui.sitePreview.focusSidebar": "Show sidebar",
+  "ui.sitePreview.restoreChat": "Show in chat",
+  "ui.sitePreview.copyHtml": "Copy HTML",
+  "ui.sitePreview.back": "Back",
+  "ui.sitePreview.forward": "Forward",
+  "ui.sitePreview.reload": "Reload",
+  "ui.sitePreview.responsive": "Desktop / Mobile width",
 } satisfies Record<string, string>
 
 export type Key = keyof typeof source

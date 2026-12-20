@@ -283,6 +283,70 @@ export type GitHubVerifyResult = {
   error?: string
 }
 
+export type GitHubRepoItem = {
+  id: number
+  name: string
+  fullName: string
+  private: boolean
+  htmlUrl: string
+  cloneUrl: string
+  description?: string
+  language?: string
+  stargazersCount: number
+  forksCount: number
+  openIssuesCount: number
+  defaultBranch: string
+  updatedAt: string
+}
+
+export type GitHubReposResult = {
+  ok: boolean
+  repos: GitHubRepoItem[]
+  error?: string
+}
+
+export type LocalGitConfigResult = {
+  ok: boolean
+  name?: string
+  email?: string
+  error?: string
+}
+
+export type SyncLocalGitConfigInput = {
+  token?: string
+  name?: string
+  email?: string
+}
+
+export type SyncLocalGitConfigResult = {
+  ok: boolean
+  name?: string
+  email?: string
+  error?: string
+}
+
+export type GeneratedAlbumEngine = "sdcpp" | "forge" | "comfyui" | "ollama" | "unknown"
+
+export type GeneratedAlbumItem = {
+  id: string
+  fileName: string
+  filePath: string
+  dataUrl: string
+  prompt?: string
+  engine: GeneratedAlbumEngine
+  model?: string
+  seed?: number
+  width?: number
+  height?: number
+  nsfw: boolean
+  createdAt: number
+}
+
+export type GeneratedAlbumListResult = {
+  items: GeneratedAlbumItem[]
+  dir: string
+}
+
 export type DesktopBackupGitHubAccount = {
   readonly login: string
   readonly name?: string
@@ -301,6 +365,7 @@ export type DesktopBackupProfile = {
   status?: "none" | "coding" | "review" | "focus" | "afk"
   statusText?: string
   bio?: string
+  stack?: readonly string[]
   includeInPrompt?: boolean
   prompted?: boolean
   presentationSeen?: boolean
@@ -512,12 +577,30 @@ type PlatformBase = {
   /** Verify a GitHub Personal Access Token via Desktop main process without CORS limits */
   verifyGitHubToken?(input: { token: string }): Promise<GitHubVerifyResult>
 
+  /** Fetch authenticated user's recent GitHub repositories (desktop only) */
+  fetchGitHubRepos?(input: { token: string; limit?: number }): Promise<GitHubReposResult>
+
+  /** Read global local Git user.name and user.email identity (desktop only) */
+  getLocalGitConfig?(): Promise<LocalGitConfigResult>
+
+  /** Apply GitHub name and email to global local Git config (desktop only) */
+  syncLocalGitConfig?(input: SyncLocalGitConfigInput): Promise<SyncLocalGitConfigResult>
+
   /** Sync user profile nickname & global GitHub MCP server configuration to global opencode config */
   writeUserProfileConfig?(input: {
     nickname?: string
     githubToken?: string
     githubConnected: boolean
   }): Promise<{ path: string }>
+
+  /** List locally generated AI photos with prompt & 18+ NSFW metadata (desktop only) */
+  listGeneratedImages?(input?: { limit?: number }): Promise<GeneratedAlbumListResult>
+
+  /** Toggle 18+ NSFW blur tag on a generated AI album image (desktop only) */
+  setGeneratedImageNsfw?(input: { filePath: string; nsfw: boolean }): Promise<{ ok: boolean }>
+
+  /** Delete a locally generated AI album image and its metadata sidecar (desktop only) */
+  deleteGeneratedImage?(input: { filePath: string }): Promise<{ ok: boolean; error?: string }>
 
   /** Read durable backup state (locale, profile, GitHub account, memory) from user home directory (desktop only) */
   readDesktopBackup?(): Promise<DesktopBackupState>

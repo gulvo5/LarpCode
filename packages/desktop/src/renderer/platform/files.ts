@@ -32,6 +32,9 @@ type DesktopFileAPI = Pick<
   | "cancelLocalAiTask"
   | "writeLocalProviderConfig"
   | "verifyGitHubToken"
+  | "fetchGitHubRepos"
+  | "getLocalGitConfig"
+  | "syncLocalGitConfig"
   | "writeUserProfileConfig"
   | "readDesktopBackup"
   | "writeDesktopBackup"
@@ -42,6 +45,9 @@ type DesktopFileAPI = Pick<
   | "cancelImageGenDownload"
   | "generateLocalImage"
   | "getImageGenStatus"
+  | "listGeneratedImages"
+  | "setGeneratedImageNsfw"
+  | "deleteGeneratedImage"
   | "getLocalVoiceStatus"
   | "transcribeLocalAudio"
 >
@@ -168,6 +174,9 @@ export function createDesktopFiles(api: DesktopFileAPI, os: DesktopOS) {
     verifyGitHubToken(input: { token: string }) {
       return api.verifyGitHubToken(input)
     },
+    fetchGitHubRepos: (input: { token: string; limit?: number }) => api.fetchGitHubRepos(input),
+    getLocalGitConfig: () => api.getLocalGitConfig(),
+    syncLocalGitConfig: (input: Parameters<DesktopFileAPI["syncLocalGitConfig"]>[0]) => api.syncLocalGitConfig(input),
     writeUserProfileConfig(input: { nickname?: string; githubToken?: string; githubConnected: boolean }) {
       return api.writeUserProfileConfig(input)
     },
@@ -187,6 +196,11 @@ export function createDesktopFiles(api: DesktopFileAPI, os: DesktopOS) {
     cancelImageGenDownload: () => api.cancelImageGenDownload(),
     generateLocalImage: (input: Parameters<DesktopFileAPI["generateLocalImage"]>[0]) => api.generateLocalImage(input),
     getImageGenStatus: () => api.getImageGenStatus(),
+    listGeneratedImages: (input: Parameters<DesktopFileAPI["listGeneratedImages"]>[0]) => api.listGeneratedImages(input),
+    setGeneratedImageNsfw: (input: Parameters<DesktopFileAPI["setGeneratedImageNsfw"]>[0]) =>
+      api.setGeneratedImageNsfw(input),
+    deleteGeneratedImage: (input: Parameters<DesktopFileAPI["deleteGeneratedImage"]>[0]) =>
+      api.deleteGeneratedImage(input),
     getLocalVoiceStatus: () => api.getLocalVoiceStatus(),
     transcribeLocalAudio: (input: Parameters<DesktopFileAPI["transcribeLocalAudio"]>[0]) =>
       api.transcribeLocalAudio(input),

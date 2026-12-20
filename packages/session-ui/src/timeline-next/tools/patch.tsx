@@ -4,10 +4,19 @@ import { DiffChanges } from "@opencode/ui/diff-changes"
 import { FileIcon } from "@opencode/ui/file-icon"
 import { Icon } from "@opencode/ui/icon"
 import { getFilename } from "@opencode/util/path"
-import { batch, createMemo, createUniqueId, For, Index, Match, Show, Switch, type JSX } from "solid-js"
+import { batch, createEffect, createMemo, createUniqueId, For, Index, Match, Show, Switch, type JSX } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { patchFileGroups } from "../../components/apply-patch-file"
+import { useData } from "../../context"
 import { createDisclosure } from "../../components/disclosure"
+import { completePatchContents } from "../../components/session-diff"
+import { InlineSitePreview } from "../../components/inline-site-preview"
+import {
+  extractWebsiteFromHtmlFile,
+  resolvePatchedFileContent,
+  type ExtractedWebsite,
+} from "../../components/site-preview-extract"
+import { lookupSessionSiteAsset, registerSessionSiteAsset } from "../../components/site-preview-store"
 import { displayDirectory, FileAccordionGroup, FileTool, type ToolProps } from "../../tools/tool-renderer"
 
 // One unchanged line around each change places it without a wall of context.
@@ -19,6 +28,7 @@ const context = 1
  */
 export function PatchTool(props: ToolProps) {
   const i18n = useI18n()
+  const data = useData()
   const fileComponent = useFileComponent()
 
   const files = createMemo(
@@ -38,6 +48,72 @@ export function PatchTool(props: ToolProps) {
     if (props.tool === "write") return i18n.t("ui.messagePart.title.write")
 
     return i18n.t("ui.tool.patch")
+  })
+
+  const extractedSites = createMemo<readonly ExtractedWebsite[]>(() => {
+    if (props.status === "streaming" || props.status === "running") return []
+    const rawFiles = Array.isArray(props.metadata.files) ? props.metadata.files : []
+    const localAssets = new Map<string, string>()
+
+    for (const entry of rawFiles) {
+      if (!entry || typeof entry !== "object") continue
+      const filePath = "file" in entry && typeof entry.file === "string" ? entry.file : undefined
+      if (!filePath) continue
+      const directAfter = "after" in entry && typeof entry.after === "string" ? entry.after : undefined
+      const patchText = "patch" in entry && typeof entry.patch === "string" ? entry.patch : undefined
+      const resolvedAfter =
+        directAfter ??
+        (patchText ? completePatchContents(patchText)?.after : undefined) ??
+        resolvePatchedFileContent({
+          after: directAfter,
+          patch: patchText,
+          previousContent: lookupSessionSiteAsset(data.sessionID, filePath),
+        })
+      if (!resolvedAfter) continue
+      localAssets.set(filePath.replaceAll("\\", "/").replace(/^\.\//, "").toLowerCase(), resolvedAfter)
+      const base = filePath.replaceAll("\\", "/").split("/").pop()?.toLowerCase()
+      if (base) localAssets.set(base, resolvedAfter)
+      registerSessionSiteAsset(data.sessionID, filePath, resolvedAfter)
+    }
+
+    const result: ExtractedWebsite[] = []
+    for (const entry of rawFiles) {
+      if (!entry || typeof entry !== "object") continue
+      const filePath = "file" in entry && typeof entry.file === "string" ? entry.file : undefined
+      if (!filePath || !/\.html?$/i.test(filePath)) continue
+      const directAfter = "after" in entry && typeof entry.after === "string" ? entry.after : undefined
+      const patchText = "patch" in entry && typeof entry.patch === "string" ? entry.patch : undefined
+      const resolvedAfter =
+        directAfter ??
+        (patchText ? completePatchContents(patchText)?.after : undefined) ??
+        resolvePatchedFileContent({
+          after: directAfter,
+          patch: patchText,
+          previousContent: lookupSessionSiteAsset(data.sessionID, filePath),
+        }) ??
+        localAssets.get(filePath.replaceAll("\\", "/").replace(/^\.\//, "").toLowerCase()) ??
+        lookupSessionSiteAsset(data.sessionID, filePath)
+      if (!resolvedAfter) continue
+
+      const site = extractWebsiteFromHtmlFile({
+        id: `site-file:${filePath}`,
+        filePath,
+        htmlContent: resolvedAfter,
+        source: props.tool === "write" ? "write" : props.tool === "edit" ? "edit" : "patch",
+        lookupAsset: (refPath) => {
+          const clean = refPath.replaceAll("\\", "/").replace(/^\.\//, "").toLowerCase()
+          const base = clean.split("/").pop()
+          return localAssets.get(clean) ?? (base ? localAssets.get(base) : undefined) ?? lookupSessionSiteAsset(data.sessionID, refPath)
+        },
+      })
+      if (site) result.push(site)
+    }
+
+    return result
+  })
+
+  createEffect(() => {
+    extractedSites()
   })
 
   return (
@@ -119,6 +195,9 @@ export function PatchTool(props: ToolProps) {
           </Index>
         </FileAccordionGroup>
       </Show>
+      <For each={extractedSites()}>
+        {(site) => <InlineSitePreview sessionID={data.sessionID} site={site} />}
+      </For>
     </div>
   )
 }

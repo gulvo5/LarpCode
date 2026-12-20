@@ -832,7 +832,9 @@ export const builtins = compose({
   wsl: { ...wsl, mainEntry: () => import("./wsl/main") },
   "microsoft-office": microsoftOffice,
   sources,
+  "site-preview": sitePreview,
   goal,
+  addons,
 })
 ```
 
@@ -857,7 +859,9 @@ export const builtins = compose({
   wsl: { ...wsl, windowEntry: eager(wslRenderer) },
   "microsoft-office": { ...microsoftOffice, windowEntry: eager(microsoftOfficeRenderer) },
   sources: { ...sources, windowEntry: eager(sourcesRenderer) },
+  "site-preview": { ...sitePreview, windowEntry: eager(sitePreviewRenderer) },
   goal: { ...goal, windowEntry: eager(goalRenderer) },
+  addons: { ...addons, windowEntry: eager(addonsRenderer) },
 })
 ```
 

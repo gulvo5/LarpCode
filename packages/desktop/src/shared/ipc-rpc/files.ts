@@ -300,6 +300,57 @@ export const FilesVerifyGitHubToken = Rpc.make("FilesVerifyGitHubToken", {
   }),
 })
 
+const GitHubRepoItemSchema = Schema.Struct({
+  id: Schema.Number,
+  name: Schema.String,
+  fullName: Schema.String,
+  private: Schema.Boolean,
+  htmlUrl: Schema.String,
+  cloneUrl: Schema.String,
+  description: Schema.optional(Schema.String),
+  language: Schema.optional(Schema.String),
+  stargazersCount: Schema.Number,
+  forksCount: Schema.Number,
+  openIssuesCount: Schema.Number,
+  defaultBranch: Schema.String,
+  updatedAt: Schema.String,
+})
+
+export const FilesFetchGitHubRepos = Rpc.make("FilesFetchGitHubRepos", {
+  payload: {
+    token: Schema.String,
+    limit: Schema.optional(Schema.Number),
+  },
+  success: Schema.Struct({
+    ok: Schema.Boolean,
+    repos: Schema.Array(GitHubRepoItemSchema),
+    error: Schema.optional(Schema.String),
+  }),
+})
+
+export const FilesGetLocalGitConfig = Rpc.make("FilesGetLocalGitConfig", {
+  success: Schema.Struct({
+    ok: Schema.Boolean,
+    name: Schema.optional(Schema.String),
+    email: Schema.optional(Schema.String),
+    error: Schema.optional(Schema.String),
+  }),
+})
+
+export const FilesSyncLocalGitConfig = Rpc.make("FilesSyncLocalGitConfig", {
+  payload: {
+    token: Schema.optional(Schema.String),
+    name: Schema.optional(Schema.String),
+    email: Schema.optional(Schema.String),
+  },
+  success: Schema.Struct({
+    ok: Schema.Boolean,
+    name: Schema.optional(Schema.String),
+    email: Schema.optional(Schema.String),
+    error: Schema.optional(Schema.String),
+  }),
+})
+
 export const FilesWriteUserProfileConfig = Rpc.make("FilesWriteUserProfileConfig", {
   payload: {
     nickname: Schema.optional(Schema.String),
@@ -493,6 +544,45 @@ const DesktopBackupGitHubAccountSchema = Schema.Struct({
   verifiedAt: Schema.optional(Schema.Number),
 })
 
+const GeneratedAlbumItemSchema = Schema.Struct({
+  id: Schema.String,
+  fileName: Schema.String,
+  filePath: Schema.String,
+  dataUrl: Schema.String,
+  prompt: Schema.optional(Schema.String),
+  engine: Schema.Literals(["sdcpp", "forge", "comfyui", "ollama", "unknown"]),
+  model: Schema.optional(Schema.String),
+  seed: Schema.optional(Schema.Number),
+  width: Schema.optional(Schema.Number),
+  height: Schema.optional(Schema.Number),
+  nsfw: Schema.Boolean,
+  createdAt: Schema.Number,
+})
+
+export const FilesListGeneratedImages = Rpc.make("FilesListGeneratedImages", {
+  payload: { limit: Schema.optional(Schema.Number) },
+  success: Schema.Struct({
+    items: Schema.Array(GeneratedAlbumItemSchema),
+    dir: Schema.String,
+  }),
+})
+
+export const FilesSetGeneratedImageNsfw = Rpc.make("FilesSetGeneratedImageNsfw", {
+  payload: {
+    filePath: Schema.String,
+    nsfw: Schema.Boolean,
+  },
+  success: Schema.Struct({ ok: Schema.Boolean }),
+})
+
+export const FilesDeleteGeneratedImage = Rpc.make("FilesDeleteGeneratedImage", {
+  payload: { filePath: Schema.String },
+  success: Schema.Struct({
+    ok: Schema.Boolean,
+    error: Schema.optional(Schema.String),
+  }),
+})
+
 const DesktopBackupProfileSchema = Schema.Struct({
   nickname: Schema.optional(Schema.String),
   avatar: Schema.optional(Schema.String),
@@ -501,6 +591,7 @@ const DesktopBackupProfileSchema = Schema.Struct({
   status: Schema.optional(Schema.Literals(["none", "coding", "review", "focus", "afk"])),
   statusText: Schema.optional(Schema.String),
   bio: Schema.optional(Schema.String),
+  stack: Schema.optional(Schema.Array(Schema.String)),
   includeInPrompt: Schema.optional(Schema.Boolean),
   prompted: Schema.optional(Schema.Boolean),
   githubToken: Schema.optional(Schema.String),
@@ -574,6 +665,9 @@ export const FileRpcs = RpcGroup.make(
   FilesCancelLocalAiTask,
   FilesWriteLocalProviderConfig,
   FilesVerifyGitHubToken,
+  FilesFetchGitHubRepos,
+  FilesGetLocalGitConfig,
+  FilesSyncLocalGitConfig,
   FilesWriteUserProfileConfig,
   FilesReadDesktopBackup,
   FilesWriteDesktopBackup,
@@ -584,6 +678,9 @@ export const FileRpcs = RpcGroup.make(
   FilesCancelImageGenDownload,
   FilesGenerateLocalImage,
   FilesGetImageGenStatus,
+  FilesListGeneratedImages,
+  FilesSetGeneratedImageNsfw,
+  FilesDeleteGeneratedImage,
   FilesGetLocalVoiceStatus,
   FilesTranscribeLocalAudio,
 )

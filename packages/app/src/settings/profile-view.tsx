@@ -11,6 +11,8 @@ import { usePlatform } from "@/runtime/platform/platform"
 import { SettingsList } from "@/settings/list"
 import { useSettings } from "@/settings/model"
 import { openOnboardingPresentation } from "@/settings/onboarding-presentation"
+import { ProfileGitAndReposSection, ProfileStackAndContextSection } from "@/settings/profile-ai-git-sections"
+import { ProfileAlbumSection } from "@/settings/profile-album-section"
 import { SettingsRow } from "@/settings/row"
 import {
   downloadTextFile,
@@ -163,6 +165,7 @@ export function SettingsProfile() {
         status: settings.profile.status(),
         statusText: settings.profile.statusText(),
         bio: settings.profile.bio(),
+        stack: [...settings.profile.stack()],
         includeInPrompt: settings.profile.includeInPrompt(),
         prompted: settings.profile.prompted(),
       },
@@ -668,6 +671,12 @@ export function SettingsProfile() {
             </Button>
           </div>
         </div>
+
+        <ProfileStackAndContextSection />
+
+        <ProfileGitAndReposSection />
+
+        <ProfileAlbumSection />
 
         <div class="settings-section" data-action="settings-profile-backup">
           <h3 class="settings-section-title">{language.t("settings.profile.backup.title")}</h3>

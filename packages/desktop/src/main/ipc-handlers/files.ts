@@ -15,16 +15,27 @@ import {
 } from "../local-ai"
 import {
   cancelImageGenDownload,
+  deleteGeneratedImage,
   downloadImageGenModel,
   fetchImageGenModels,
   generateLocalImage,
   getImageGenDownloadStatus,
   getImageGenStatus,
+  listGeneratedImages,
   probeImageGenRuntimes,
+  setGeneratedImageNsfw,
 } from "../local-image"
 import { getLocalVoiceStatus, transcribeLocalAudio } from "../local-voice"
 import { syncTuiAppearance } from "../tui-sync"
-import { readDesktopBackup, verifyGitHubToken, writeDesktopBackup, writeUserProfileConfig } from "../user-profile"
+import {
+  fetchGitHubRepos,
+  getLocalGitConfig,
+  readDesktopBackup,
+  syncLocalGitConfig,
+  verifyGitHubToken,
+  writeDesktopBackup,
+  writeUserProfileConfig,
+} from "../user-profile"
 import { sendWebhookPayload } from "../webhooks"
 import { IpcPortHandoff } from "../ipc-transport"
 import { sender } from "./context"
@@ -75,6 +86,9 @@ export const fileHandlers = FileRpcs.toLayer(
       FilesCancelLocalAiTask: () => cancelLocalAiTask(),
       FilesWriteLocalProviderConfig: (input) => writeLocalProviderConfig(input).pipe(Effect.orDie),
       FilesVerifyGitHubToken: (input) => verifyGitHubToken(input),
+      FilesFetchGitHubRepos: (input) => fetchGitHubRepos(input),
+      FilesGetLocalGitConfig: () => getLocalGitConfig(),
+      FilesSyncLocalGitConfig: (input) => syncLocalGitConfig(input),
       FilesWriteUserProfileConfig: (input) => writeUserProfileConfig(input).pipe(Effect.orDie),
       FilesReadDesktopBackup: () => readDesktopBackup(),
       FilesWriteDesktopBackup: (input) => writeDesktopBackup(input).pipe(Effect.orDie),
@@ -85,6 +99,9 @@ export const fileHandlers = FileRpcs.toLayer(
       FilesCancelImageGenDownload: () => cancelImageGenDownload(),
       FilesGenerateLocalImage: (input) => generateLocalImage(input),
       FilesGetImageGenStatus: () => getImageGenStatus(),
+      FilesListGeneratedImages: (input) => listGeneratedImages(input),
+      FilesSetGeneratedImageNsfw: (input) => setGeneratedImageNsfw(input),
+      FilesDeleteGeneratedImage: (input) => deleteGeneratedImage(input),
       FilesGetLocalVoiceStatus: () => getLocalVoiceStatus(),
       FilesTranscribeLocalAudio: (input) => transcribeLocalAudio(input),
     })

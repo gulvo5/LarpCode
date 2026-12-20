@@ -104,6 +104,7 @@ test("reads and persists durable desktop backup with opencode.json fallback reco
         nickname: "LeonRecovered",
         banner: "aurora",
         status: "coding",
+        stack: ["TypeScript", "SolidJS", "Rust"],
         includeInPrompt: true,
         prompted: true,
         presentationSeen: true,
@@ -116,4 +117,5 @@ test("reads and persists durable desktop backup with opencode.json fallback reco
   expect(afterDisconnect.profile?.githubToken).toBeUndefined()
   expect(afterDisconnect.profile?.prompted).toBe(true)
   expect(afterDisconnect.profile?.presentationSeen).toBe(true)
+  expect(afterDisconnect.profile?.stack).toEqual(["TypeScript", "SolidJS", "Rust"])
 })

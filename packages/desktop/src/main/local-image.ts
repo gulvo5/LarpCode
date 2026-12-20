@@ -1,4 +1,7 @@
 import type {
+  GeneratedAlbumEngine,
+  GeneratedAlbumItem,
+  GeneratedAlbumListResult,
   ImageModelKind,
   ImageModelSource,
   LocalImageDownloadedFile,
@@ -1728,9 +1731,235 @@ export const generateLocalImage = (input: LocalImageGenerateInput): Effect.Effec
     }
 
     if (result.ok) {
+      if (result.savedPath) {
+        const renderedEngine: GeneratedAlbumEngine = result.engine ?? "sdcpp"
+        await writeGeneratedImageMetadata(result.savedPath, {
+          prompt: rawPrompt,
+          engine: renderedEngine,
+          model: input.model?.trim() || undefined,
+          seed: result.seed,
+          width: input.width ? Math.round(input.width) : undefined,
+          height: input.height ? Math.round(input.height) : undefined,
+          nsfw: isAdultImageContent(rawPrompt, prepared.prompt, input.model),
+          createdAt: Date.now(),
+        }).catch(() => undefined)
+      }
       setGenerationState({ phase: "done", engine: result.engine, percent: 100, prompt: prepared.prompt })
     } else {
       setGenerationState({ phase: "error", percent: 0, error: result.error })
     }
     return result
+  })
+
+const ADULT_IMAGE_PROMPT_RE =
+  /\b(nsfw|18\+|r18|uncensored|nude|naked|explicit|erotic|porn|porno|hentai|ecchi|topless|lingerie|boobs|breasts|nipples|pussy|vagina|penis|dick|cock|cum|cumshot|anal|blowjob|sex|xxx|bdsm|fetish)\b/i
+
+const RU_ADULT_IMAGE_PROMPT_RE =
+  /(?:^|[^а-яА-ЯёЁ])(18\+|голая|голой|голую|голые|обнаж[её]н[а-яА-ЯёЁ]*|вагин[а-яА-ЯёЁ]*|сиськ[а-яА-ЯёЁ]*|груд[а-яА-ЯёЁ]*|соск[а-яА-ЯёЁ]*|порно[а-яА-ЯёЁ]*|хента[а-яА-ЯёЁ]*|эротик[а-яА-ЯёЁ]*|секс[а-яА-ЯёЁ]*|интим[а-яА-ЯёЁ]*|минет[а-яА-ЯёЁ]*|член[а-яА-ЯёЁ]*|киск[а-яА-ЯёЁ]*)(?=$|[^а-яА-ЯёЁ])/i
+
+const ADULT_MODEL_HINTS_RE = /(urpm|uberrealisticporn|hassaku|expressiveh|perfect[_-]?world|hentai|nsfw|pony[_-]?v\d)/i
+
+const GeneratedImageMetaSchema = Schema.Struct({
+  prompt: Schema.optionalKey(Schema.String),
+  engine: Schema.optionalKey(Schema.Literals(["sdcpp", "forge", "comfyui", "ollama", "unknown"])),
+  model: Schema.optionalKey(Schema.String),
+  seed: Schema.optionalKey(Schema.Number),
+  width: Schema.optionalKey(Schema.Number),
+  height: Schema.optionalKey(Schema.Number),
+  nsfw: Schema.optionalKey(Schema.Boolean),
+  createdAt: Schema.optionalKey(Schema.Number),
+})
+
+const decodeGeneratedImageMeta = Schema.decodeUnknownOption(Schema.fromJsonString(GeneratedImageMetaSchema))
+
+/** Infers whether a generated image belongs under the 18+ NSFW blur guard. */
+export function isAdultImageContent(...parts: (string | undefined)[]): boolean {
+  return parts.some((part) => {
+    if (!part) return false
+    return ADULT_IMAGE_PROMPT_RE.test(part) || RU_ADULT_IMAGE_PROMPT_RE.test(part) || ADULT_MODEL_HINTS_RE.test(part)
+  })
+}
+
+async function writeGeneratedImageMetadata(
+  imagePath: string,
+  meta: {
+    readonly prompt?: string
+    readonly engine: GeneratedAlbumEngine
+    readonly model?: string
+    readonly seed?: number
+    readonly width?: number
+    readonly height?: number
+    readonly nsfw: boolean
+    readonly createdAt: number
+  },
+): Promise<void> {
+  const payload = {
+    ...(meta.prompt ? { prompt: meta.prompt } : {}),
+    engine: meta.engine,
+    ...(meta.model ? { model: meta.model } : {}),
+    ...(typeof meta.seed === "number" ? { seed: meta.seed } : {}),
+    ...(typeof meta.width === "number" ? { width: meta.width } : {}),
+    ...(typeof meta.height === "number" ? { height: meta.height } : {}),
+    nsfw: meta.nsfw,
+    createdAt: meta.createdAt,
+  }
+  await fs.writeFile(`${imagePath}.json`, JSON.stringify(payload, null, 2), "utf8")
+}
+
+function inferEngineFromFileName(fileName: string): GeneratedAlbumEngine {
+  const lower = fileName.toLowerCase()
+  if (lower.startsWith("sdcpp-")) return "sdcpp"
+  if (lower.startsWith("forge-")) return "forge"
+  if (lower.startsWith("comfy-")) return "comfyui"
+  if (lower.startsWith("ollama-")) return "ollama"
+  return "unknown"
+}
+
+function extractPngDetails(buffer: Buffer): { readonly width?: number; readonly height?: number; readonly textPrompt?: string } {
+  if (buffer.length < 24 || buffer[0] !== 0x89 || buffer[1] !== 0x50 || buffer[2] !== 0x4e || buffer[3] !== 0x47) {
+    return {}
+  }
+
+  let width: number | undefined
+  let height: number | undefined
+  let textPrompt: string | undefined
+  let offset = 8
+
+  while (offset + 12 <= buffer.length) {
+    const length = buffer.readUInt32BE(offset)
+    const type = buffer.toString("ascii", offset + 4, offset + 8)
+    const dataStart = offset + 8
+    const dataEnd = dataStart + length
+    if (dataEnd > buffer.length) break
+
+    if (type === "IHDR" && length >= 8) {
+      width = buffer.readUInt32BE(dataStart)
+      height = buffer.readUInt32BE(dataStart + 4)
+    }
+    if (type === "tEXt" && !textPrompt && length > 2) {
+      const zeroIdx = buffer.indexOf(0, dataStart)
+      if (zeroIdx > dataStart && zeroIdx < dataEnd) {
+        const key = buffer.toString("latin1", dataStart, zeroIdx).toLowerCase()
+        if (key === "parameters" || key === "prompt" || key === "description") {
+          const val = buffer.toString("utf8", zeroIdx + 1, dataEnd).split("\nNegative prompt:")[0]?.trim()
+          if (val) textPrompt = val.slice(0, 400)
+        }
+      }
+    }
+
+    if (type === "IEND") break
+    offset = dataEnd + 4
+  }
+
+  return { width, height, textPrompt }
+}
+
+function resolveSafeGeneratedImagePath(filePath: string): string | undefined {
+  const dir = path.resolve(defaultGeneratedImagesDir())
+  const resolved = path.resolve(filePath)
+  const rel = path.relative(dir, resolved)
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return undefined
+  return resolved
+}
+
+/** Lists locally generated AI album photos ordered newest-first, with sidecar metadata and 18+ blur classification. */
+export const listGeneratedImages = (input?: { readonly limit?: number }): Effect.Effect<GeneratedAlbumListResult> =>
+  Effect.promise(async () => {
+    const dir = path.resolve(defaultGeneratedImagesDir())
+    const limit = Math.max(1, Math.min(48, Math.round(input?.limit ?? 24)))
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => [])
+    const candidates: Array<{ readonly fileName: string; readonly fullPath: string; readonly mtimeMs: number }> = []
+
+    for (const entry of entries) {
+      if (!entry.isFile()) continue
+      if (!/\.(png|jpg|jpeg|webp)$/i.test(entry.name)) continue
+      const fullPath = path.join(dir, entry.name)
+      const stat = await fs.stat(fullPath).catch(() => undefined)
+      if (!stat) continue
+      candidates.push({ fileName: entry.name, fullPath, mtimeMs: stat.mtimeMs })
+    }
+
+    candidates.sort((a, b) => b.mtimeMs - a.mtimeMs)
+    const slice = candidates.slice(0, limit)
+    const items: GeneratedAlbumItem[] = []
+
+    for (const candidate of slice) {
+      const bytes = await fs.readFile(candidate.fullPath).catch(() => undefined)
+      if (!bytes) continue
+
+      const sidecarRaw = await fs.readFile(`${candidate.fullPath}.json`, "utf8").catch(() => "")
+      const metaOpt = sidecarRaw ? decodeGeneratedImageMeta(sidecarRaw) : Option.none()
+      const meta = Option.isSome(metaOpt) ? metaOpt.value : undefined
+
+      const ext = path.extname(candidate.fileName).toLowerCase()
+      const mime = ext === ".jpg" || ext === ".jpeg" ? "image/jpeg" : ext === ".webp" ? "image/webp" : "image/png"
+      const pngInfo = mime === "image/png" ? extractPngDetails(bytes) : {}
+
+      const prompt = meta?.prompt?.trim() || pngInfo.textPrompt || undefined
+      const engine = meta?.engine ?? inferEngineFromFileName(candidate.fileName)
+      const model = meta?.model?.trim() || undefined
+      const nsfw =
+        typeof meta?.nsfw === "boolean"
+          ? meta.nsfw
+          : isAdultImageContent(prompt, model, candidate.fileName)
+
+      items.push({
+        id: candidate.fileName,
+        fileName: candidate.fileName,
+        filePath: candidate.fullPath,
+        dataUrl: `data:${mime};base64,${bytes.toString("base64")}`,
+        ...(prompt ? { prompt } : {}),
+        engine,
+        ...(model ? { model } : {}),
+        ...(typeof meta?.seed === "number" ? { seed: meta.seed } : {}),
+        ...(pngInfo.width ?? meta?.width ? { width: pngInfo.width ?? meta?.width } : {}),
+        ...(pngInfo.height ?? meta?.height ? { height: pngInfo.height ?? meta?.height } : {}),
+        nsfw,
+        createdAt: meta?.createdAt ?? Math.round(candidate.mtimeMs),
+      })
+    }
+
+    return { items, dir }
+  })
+
+/** Sets or clears explicit 18+ blur metadata for a generated album image. */
+export const setGeneratedImageNsfw = (input: {
+  readonly filePath: string
+  readonly nsfw: boolean
+}): Effect.Effect<{ readonly ok: boolean }> =>
+  Effect.promise(async () => {
+    const safePath = resolveSafeGeneratedImagePath(input.filePath)
+    if (!safePath) return { ok: false }
+
+    const sidecarRaw = await fs.readFile(`${safePath}.json`, "utf8").catch(() => "")
+    const existingOpt = sidecarRaw ? decodeGeneratedImageMeta(sidecarRaw) : Option.none()
+    const existing = Option.isSome(existingOpt) ? existingOpt.value : undefined
+    const stat = await fs.stat(safePath).catch(() => undefined)
+    if (!stat) return { ok: false }
+
+    await writeGeneratedImageMetadata(safePath, {
+      prompt: existing?.prompt,
+      engine: existing?.engine ?? inferEngineFromFileName(path.basename(safePath)),
+      model: existing?.model,
+      seed: existing?.seed,
+      width: existing?.width,
+      height: existing?.height,
+      nsfw: Boolean(input.nsfw),
+      createdAt: existing?.createdAt ?? Math.round(stat.mtimeMs),
+    })
+
+    return { ok: true }
+  })
+
+/** Deletes a generated album image and its metadata sidecar from the generated images folder. */
+export const deleteGeneratedImage = (input: {
+  readonly filePath: string
+}): Effect.Effect<{ readonly ok: boolean; readonly error?: string }> =>
+  Effect.promise(async () => {
+    const safePath = resolveSafeGeneratedImagePath(input.filePath)
+    if (!safePath) return { ok: false, error: "Invalid image path" }
+
+    await fs.rm(safePath, { force: true })
+    await fs.rm(`${safePath}.json`, { force: true }).catch(() => undefined)
+    return { ok: true }
   })

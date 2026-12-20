@@ -1,9 +1,12 @@
 import type {
   DesktopBackupState,
+  GeneratedAlbumListResult,
+  GitHubReposResult,
   GitHubVerifyResult,
   ImageModelKind,
   ImageModelSource,
   LocalAiTaskSnapshot,
+  LocalGitConfigResult,
   LocalHardwareProfile,
   LocalHuggingFaceModel,
   LocalImageDownloadSnapshot,
@@ -16,6 +19,8 @@ import type {
   LocalVoiceStatus,
   LocalVoiceTranscribeInput,
   LocalVoiceTranscribeResult,
+  SyncLocalGitConfigInput,
+  SyncLocalGitConfigResult,
 } from "@opencode/app/desktop"
 import type { DesktopMenuAction, DesktopZoomLevel } from "@opencode/app/desktop-menu"
 import type { DesktopNativeBundle } from "@opencode/app/i18n/desktop-native"
@@ -100,11 +105,17 @@ export type ElectronAPI = {
     defaultModel?: string
   }): Promise<{ path: string }>
   verifyGitHubToken(input: { token: string }): Promise<GitHubVerifyResult>
+  fetchGitHubRepos(input: { token: string; limit?: number }): Promise<GitHubReposResult>
+  getLocalGitConfig(): Promise<LocalGitConfigResult>
+  syncLocalGitConfig(input: SyncLocalGitConfigInput): Promise<SyncLocalGitConfigResult>
   writeUserProfileConfig(input: {
     nickname?: string
     githubToken?: string
     githubConnected: boolean
   }): Promise<{ path: string }>
+  listGeneratedImages(input?: { limit?: number }): Promise<GeneratedAlbumListResult>
+  setGeneratedImageNsfw(input: { filePath: string; nsfw: boolean }): Promise<{ ok: boolean }>
+  deleteGeneratedImage(input: { filePath: string }): Promise<{ ok: boolean; error?: string }>
   readDesktopBackup(): Promise<DesktopBackupState>
   writeDesktopBackup(input: DesktopBackupState): Promise<{ path: string }>
   fetchImageGenModels(input: {

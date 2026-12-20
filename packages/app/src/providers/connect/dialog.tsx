@@ -299,10 +299,12 @@ const METHOD_ICON = {
 
 // The TUI's integration groups, with connected integrations pulled up into their own group first. Unlike the TUI,
 // Go comes before Console here.
-const POPULAR = ["opencode-go", "opencode", "openai", "github-copilot", "anthropic", "google"]
+const POPULAR = ["opencode-go", "opencode", "gemini-cli", "openai", "github-copilot", "anthropic", "google"]
 
 const providerNote = (id: string) => {
   if (id === "opencode-go") return "dialog.provider.opencodeGo.tagline" as const
+
+  if (id === "gemini-cli") return "dialog.provider.geminiCli.tagline" as const
 }
 
 function ProviderPicker(props: {
@@ -1066,9 +1068,11 @@ function ProviderSteps(props: { provider: string; controller: ProviderDialogCont
           ref={(el) => (codeInput = el)}
         />
         <StepActions>
-          <Button variant="ghost" onClick={() => props.controller.input({ type: "browser.open" })}>
-            {language.t("provider.connect.oauth.openBrowser")}
-          </Button>
+          <Show when={connect().authorization?.url}>
+            <Button variant="ghost" onClick={() => props.controller.input({ type: "browser.open" })}>
+              {language.t("provider.connect.oauth.openBrowser")}
+            </Button>
+          </Show>
           <Button type="submit" variant="submit" disabled={connect().submitting} aria-busy={connect().submitting}>
             {language.t("common.continue")}
           </Button>
@@ -1157,9 +1161,11 @@ function ProviderSteps(props: { provider: string; controller: ProviderDialogCont
           )}
         </Show>
         <StepActions>
-          <Button variant="ghost" onClick={() => props.controller.input({ type: "browser.open" })}>
-            {language.t("provider.connect.oauth.openBrowser")}
-          </Button>
+          <Show when={connect().authorization?.url}>
+            <Button variant="ghost" onClick={() => props.controller.input({ type: "browser.open" })}>
+              {language.t("provider.connect.oauth.openBrowser")}
+            </Button>
+          </Show>
           <Show
             when={pasteOpen() && connect().paste?.value.trim() && pasteSendable()}
             fallback={<WaitingButton>{language.t("provider.connect.status.waiting")}</WaitingButton>}

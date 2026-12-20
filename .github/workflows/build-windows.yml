@@ -93,14 +93,19 @@ jobs:
           if (-not (Test-Path "packages/desktop/resources/network/tor/tor.exe")) { throw "Missing bundled tor/tor.exe" }
           if (-not (Test-Path "packages/desktop/resources/cli-tools/node.exe")) { throw "Missing bundled cli-tools/node.exe" }
           New-Item -ItemType Directory -Force -Path "packages/core/node_modules/@qoder-ai" | Out-Null
+          New-Item -ItemType Directory -Force -Path "packages/core/node_modules/@google" | Out-Null
           if (-not (Test-Path "packages/core/node_modules/freebuff") -and (Test-Path "node_modules/freebuff")) {
             Copy-Item -Path "node_modules/freebuff" -Destination "packages/core/node_modules/freebuff" -Recurse -Force
           }
           if (-not (Test-Path "packages/core/node_modules/@qoder-ai/qodercli") -and (Test-Path "node_modules/@qoder-ai/qodercli")) {
             Copy-Item -Path "node_modules/@qoder-ai/qodercli" -Destination "packages/core/node_modules/@qoder-ai/qodercli" -Recurse -Force
           }
+          if (-not (Test-Path "packages/core/node_modules/@google/gemini-cli") -and (Test-Path "node_modules/@google/gemini-cli")) {
+            Copy-Item -Path "node_modules/@google/gemini-cli" -Destination "packages/core/node_modules/@google/gemini-cli" -Recurse -Force
+          }
           if (-not (Test-Path "packages/core/node_modules/freebuff")) { throw "Missing bundled freebuff package" }
           if (-not (Test-Path "packages/core/node_modules/@qoder-ai/qodercli")) { throw "Missing bundled @qoder-ai/qodercli package" }
+          if (-not (Test-Path "packages/core/node_modules/@google/gemini-cli")) { throw "Missing bundled @google/gemini-cli package" }
 
       - name: Build desktop
         env:

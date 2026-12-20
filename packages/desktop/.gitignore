@@ -25,5 +25,6 @@ dist-ssr
 out/
 
 resources/opencode-cli*
+resources/cli-tools
 resources/icons
 resources/*.metainfo.xml

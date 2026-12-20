@@ -1,6 +1,7 @@
 export const popularProviders = [
   "opencode-go",
   "opencode",
+  "gemini-cli",
   "freebuff",
   "qoder",
   "anthropic",

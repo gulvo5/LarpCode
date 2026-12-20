@@ -33,6 +33,8 @@ import { SourcesChip } from "../sources/sources-chip"
 import type { TurnSources } from "../sources/sources"
 import { ImagePreview } from "@opencode/ui/image-preview"
 import { getFilename } from "@opencode/util/path"
+import { extractWebsiteFromAssistantText } from "../components/site-preview-extract"
+import { InlineSitePreview } from "../components/inline-site-preview"
 import { AttachmentCard } from "./attachment-card"
 import { CommentCard, commentCardTarget, quoteTooltip } from "./comment-card"
 import { UserMessageQuotes } from "./user-message-quotes"
@@ -1324,6 +1326,11 @@ export function AssistantTextContent(props: {
   })
 
   const copy = createCopyFeedback()
+  const inlineSite = createMemo(() => {
+    if (props.footerOnly) return undefined
+    const streaming = props.message.time.completed === undefined
+    return extractWebsiteFromAssistantText(props.text, props.id, streaming)
+  })
 
   return (
     <Show when={props.footerOnly ? props.showCopy : props.text}>
@@ -1339,6 +1346,9 @@ export function AssistantTextContent(props: {
             </Show>
             <div data-slot="text-part-body">
               <PacedMarkdown text={props.text} cacheKey={props.id} streaming={props.message.time.completed === undefined} />
+              <Show when={inlineSite()}>
+                {(site) => <InlineSitePreview sessionID={data.sessionID} site={site()} />}
+              </Show>
             </div>
           </div>
         </Show>

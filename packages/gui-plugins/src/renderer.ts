@@ -27,6 +27,8 @@ import microsoftOffice from "./microsoft-office"
 import microsoftOfficeRenderer from "./microsoft-office/renderer"
 import sources from "./sources"
 import sourcesRenderer from "./sources/renderer"
+import sitePreview from "./site-preview"
+import sitePreviewRenderer from "./site-preview/renderer"
 import goal from "./goal"
 import goalRenderer from "./goal/renderer"
 import addons from "./addons"
@@ -53,6 +55,7 @@ export const builtins = compose({
   wsl: { ...wsl, windowEntry: eager(wslRenderer) },
   "microsoft-office": { ...microsoftOffice, windowEntry: eager(microsoftOfficeRenderer) },
   sources: { ...sources, windowEntry: eager(sourcesRenderer) },
+  "site-preview": { ...sitePreview, windowEntry: eager(sitePreviewRenderer) },
   goal: { ...goal, windowEntry: eager(goalRenderer) },
   addons: { ...addons, windowEntry: eager(addonsRenderer) },
 })

@@ -1,5 +1,10 @@
 import type { ExperimentalMcpAddInput } from "@opencode/client/promise"
-import type { GitHubProfileUser, GitHubVerifyResult } from "@/runtime/platform/platform"
+import type {
+  GitHubProfileUser,
+  GitHubRepoItem,
+  GitHubReposResult,
+  GitHubVerifyResult,
+} from "@/runtime/platform/platform"
 import { Option, Schema } from "effect"
 
 export const PROFILE_NICKNAME_MAX = 40
@@ -9,6 +14,23 @@ export const PROFILE_AVATAR_MAX_EDGE = 256
 export const PROFILE_BANNER_MAX_EDGE = 1280
 export const PROFILE_AVATAR_GIF_MAX_BYTES = 768 * 1024
 export const PROFILE_STATUS_TEXT_MAX = 32
+export const PROFILE_STACK_MAX = 16
+export const PROFILE_STACK_TAG_MAX = 24
+
+export const PROFILE_STACK_PRESETS = [
+  "TypeScript",
+  "Python",
+  "Rust",
+  "Go",
+  "SolidJS",
+  "React",
+  "Node / Bun",
+  "Next.js",
+  "PostgreSQL",
+  "Docker",
+  "PyTorch / AI",
+  "C++",
+] as const
 
 export const PROFILE_BANNER_PRESETS = ["none", "aurora", "obsidian", "cyber", "sunset", "emerald"] as const
 export type ProfileBannerPreset = (typeof PROFILE_BANNER_PRESETS)[number]
@@ -32,6 +54,7 @@ export type UserProfileSettings = {
   readonly status: ProfileStatus
   readonly statusText?: string
   readonly bio?: string
+  readonly stack?: readonly string[]
   readonly includeInPrompt: boolean
   readonly prompted: boolean
   readonly presentationSeen?: boolean
@@ -42,6 +65,7 @@ export type UserProfileSettings = {
 export const DEFAULT_USER_PROFILE: UserProfileSettings = {
   banner: "aurora",
   status: "none",
+  stack: [],
   includeInPrompt: true,
   prompted: false,
 }
@@ -355,6 +379,114 @@ export function downloadTextFile(filename: string, content: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
+/** Sanitizes a single tech-stack tag (removes control characters, trims, clamps length). */
+export function sanitizeStackTag(value: string | undefined): string | undefined {
+  if (!value) return undefined
+
+  const cleaned = value
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, PROFILE_STACK_TAG_MAX)
+
+  return cleaned.length > 0 ? cleaned : undefined
+}
+
+/** Deduplicates and sanitizes user tech-stack tags while preserving original display casing. */
+export function sanitizeProfileStack(tags: readonly string[] | undefined): readonly string[] {
+  if (!tags || tags.length === 0) return []
+
+  const seen = new Set<string>()
+  const result: string[] = []
+
+  for (const raw of tags) {
+    const cleaned = sanitizeStackTag(raw)
+    if (!cleaned) continue
+
+    const key = cleaned.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(cleaned)
+
+    if (result.length >= PROFILE_STACK_MAX) break
+  }
+
+  return result
+}
+
+const GitHubRepoItemWebSchema = Schema.Struct({
+  id: Schema.Number,
+  name: Schema.String,
+  full_name: Schema.String,
+  private: Schema.optionalKey(Schema.Boolean),
+  html_url: Schema.String,
+  clone_url: Schema.String,
+  description: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  language: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  stargazers_count: Schema.optionalKey(Schema.Number),
+  forks_count: Schema.optionalKey(Schema.Number),
+  open_issues_count: Schema.optionalKey(Schema.Number),
+  default_branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  updated_at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+})
+
+const decodeGitHubReposWeb = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(GitHubRepoItemWebSchema)))
+
+/** Loads recent GitHub repositories via desktop IPC when available, falling back to browser fetch. */
+export async function fetchGitHubReposWithPlatform(
+  token: string,
+  platformFetch?: (input: { token: string; limit?: number }) => Promise<GitHubReposResult>,
+  limit = 8,
+): Promise<GitHubReposResult> {
+  if (platformFetch) return platformFetch({ token, limit })
+
+  const clean = sanitizeGitHubToken(token)
+  if (!clean) return { ok: false, repos: [], error: "Token is empty" }
+
+  const capped = Math.max(1, Math.min(20, Math.round(limit)))
+  const res = await fetch(
+    `https://api.github.com/user/repos?sort=updated&per_page=${capped}&affiliation=owner,collaborator`,
+    {
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${clean}`,
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+    },
+  ).catch((error) => (error instanceof Error ? error : new Error(String(error))))
+
+  if (res instanceof Error) return { ok: false, repos: [], error: res.message }
+
+  const text = await res.text().catch(() => "")
+
+  if (!res.ok) {
+    const errDecoded = decodeGitHubErrorApi(text)
+    const message = Option.isSome(errDecoded) && errDecoded.value.message ? errDecoded.value.message : `HTTP ${res.status}`
+    return { ok: false, repos: [], error: message }
+  }
+
+  const parsed = decodeGitHubReposWeb(text)
+  if (Option.isNone(parsed)) return { ok: false, repos: [], error: "Invalid GitHub repos response" }
+
+  const repos: GitHubRepoItem[] = parsed.value.map((repo) => ({
+    id: repo.id,
+    name: repo.name,
+    fullName: repo.full_name,
+    private: Boolean(repo.private),
+    htmlUrl: repo.html_url,
+    cloneUrl: repo.clone_url,
+    ...(repo.description ? { description: repo.description } : {}),
+    ...(repo.language ? { language: repo.language } : {}),
+    stargazersCount: repo.stargazers_count ?? 0,
+    forksCount: repo.forks_count ?? 0,
+    openIssuesCount: repo.open_issues_count ?? 0,
+    defaultBranch: repo.default_branch || "main",
+    updatedAt: repo.updated_at || new Date().toISOString(),
+  }))
+
+  return { ok: true, repos }
+}
+
 /** Builds a compact non-secret system context block identifying the active user profile and global GitHub MCP access. */
 export function buildUserProfileSystem(profile: UserProfileSettings): string | undefined {
   if (!profile.includeInPrompt) return undefined
@@ -363,10 +495,11 @@ export function buildUserProfileSystem(profile: UserProfileSettings): string | u
   const bio = sanitizeProfileBio(profile.bio)
   const status = sanitizeProfileStatus(profile.status)
   const statusText = sanitizeProfileStatusText(profile.statusText)
+  const stack = sanitizeProfileStack(profile.stack)
   const account = profile.githubAccount
   const hasGitHub = Boolean(account?.login && sanitizeGitHubToken(profile.githubToken))
 
-  if (!nickname && !bio && !hasGitHub && status === "none" && !statusText) return undefined
+  if (!nickname && !bio && !hasGitHub && status === "none" && !statusText && stack.length === 0) return undefined
 
   const lines: string[] = [
     "<user_profile>",
@@ -376,6 +509,8 @@ export function buildUserProfileSystem(profile: UserProfileSettings): string | u
   if (nickname) lines.push(`- nickname: ${nickname}`)
 
   if (bio) lines.push(`- role_or_bio: ${bio}`)
+
+  if (stack.length > 0) lines.push(`- tech_stack: ${stack.join(", ")}`)
 
   if (status !== "none" || statusText) {
     const label = status !== "none" && statusText ? `${status} (${statusText})` : statusText ?? status
@@ -422,6 +557,7 @@ const ProfileBackupSchema = Schema.Struct({
   profile: Schema.Struct({
     nickname: Schema.optionalKey(Schema.String),
     bio: Schema.optionalKey(Schema.String),
+    stack: Schema.optionalKey(Schema.Array(Schema.String)),
     avatar: Schema.optionalKey(Schema.String),
     banner: Schema.optionalKey(Schema.String),
     bannerImage: Schema.optionalKey(Schema.String),
@@ -442,6 +578,7 @@ export type ProfileBackupBundle = {
   readonly profile: {
     readonly nickname?: string
     readonly bio?: string
+    readonly stack: readonly string[]
     readonly avatar?: string
     readonly banner: ProfileBannerPreset
     readonly bannerImage?: string
@@ -478,12 +615,14 @@ export function serializeProfileBundle(input: {
 }): string {
   const safeAvatar = sanitizeSafeImageSource(input.profile.avatar)
   const safeBannerImage = sanitizeSafeImageSource(input.profile.bannerImage)
+  const safeStack = sanitizeProfileStack(input.profile.stack)
   const payload = {
     version: 1 as const,
     exportedAt: input.exportedAt ?? Date.now(),
     profile: {
       ...(input.profile.nickname ? { nickname: input.profile.nickname } : {}),
       ...(input.profile.bio ? { bio: input.profile.bio } : {}),
+      ...(safeStack.length > 0 ? { stack: [...safeStack] } : {}),
       ...(safeAvatar ? { avatar: safeAvatar } : {}),
       banner: sanitizeBannerPreset(input.profile.banner),
       ...(safeBannerImage ? { bannerImage: safeBannerImage } : {}),
@@ -556,6 +695,7 @@ export function parseProfileBundle(raw: string): ProfileBackupBundle | undefined
     profile: {
       nickname: sanitizeNickname(source.profile.nickname),
       bio: sanitizeProfileBio(source.profile.bio),
+      stack: sanitizeProfileStack(source.profile.stack),
       avatar: sanitizeSafeImageSource(source.profile.avatar),
       banner: sanitizeBannerPreset(source.profile.banner),
       bannerImage: sanitizeSafeImageSource(source.profile.bannerImage),

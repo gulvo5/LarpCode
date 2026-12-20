@@ -475,4 +475,13 @@ export const dict = {
   "ui.question.singleHint": "Выберите один ответ",
   "ui.question.classic.multiHint": "Выберите все подходящие ответы",
   "ui.question.custom.answerPlaceholder": "Введите свой ответ…",
+  "ui.sitePreview.hideToSidebar": "Скрыть в боковую панель",
+  "ui.sitePreview.dockedNote": "Открыто в правой панели",
+  "ui.sitePreview.focusSidebar": "Показать справа",
+  "ui.sitePreview.restoreChat": "Вернуть в чат",
+  "ui.sitePreview.copyHtml": "Копировать HTML",
+  "ui.sitePreview.back": "Назад",
+  "ui.sitePreview.forward": "Вперёд",
+  "ui.sitePreview.reload": "Обновить",
+  "ui.sitePreview.responsive": "ПК / Мобильная ширина",
 }

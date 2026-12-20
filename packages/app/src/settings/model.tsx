@@ -66,9 +66,11 @@ import {
   sanitizeGitHubToken,
   sanitizeNickname,
   sanitizeProfileBio,
+  sanitizeProfileStack,
   sanitizeProfileStatus,
   sanitizeProfileStatusText,
   sanitizeSafeImageSource,
+  sanitizeStackTag,
   verifyGitHubTokenWithPlatform,
   type GitHubProfileAccount,
   type ProfileBackupBundle,
@@ -665,6 +667,7 @@ const userProfileSchema = Persistence.struct({
   status: Persistence.optional(Schema.Literals(PROFILE_STATUSES)),
   statusText: Persistence.optional(Schema.String),
   bio: Persistence.optional(Schema.String),
+  stack: Persistence.optional(Persistence.array(Schema.String)),
   includeInPrompt: Persistence.optional(Schema.Boolean),
   prompted: Persistence.optional(Schema.Boolean),
   presentationSeen: Persistence.optional(Schema.Boolean),
@@ -831,7 +834,7 @@ export const defaultSettings: Settings = {
   },
   rules: { presets: [] },
   memory: { ...DEFAULT_MEMORY_SETTINGS, items: [] },
-  profile: { ...DEFAULT_USER_PROFILE },
+  profile: { ...DEFAULT_USER_PROFILE, stack: [] },
 }
 
 function withFallback<T>(read: () => T | undefined, fallback: T) {
@@ -936,6 +939,7 @@ export const {
     const profileStatus = createMemo(() => sanitizeProfileStatus(store.profile?.status))
     const profileStatusText = createMemo(() => sanitizeProfileStatusText(store.profile?.statusText))
     const profileBio = createMemo(() => sanitizeProfileBio(store.profile?.bio))
+    const profileStack = createMemo(() => sanitizeProfileStack(store.profile?.stack))
     const profileIncludeInPrompt = withFallback(
       () => store.profile?.includeInPrompt,
       DEFAULT_USER_PROFILE.includeInPrompt,
@@ -957,6 +961,7 @@ export const {
       status: profileStatus(),
       statusText: profileStatusText(),
       bio: profileBio(),
+      stack: profileStack(),
       includeInPrompt: profileIncludeInPrompt(),
       prompted: profilePrompted(),
       presentationSeen: store.profile?.presentationSeen,
@@ -972,6 +977,7 @@ export const {
       status?: ProfileStatus
       statusText?: string | undefined
       bio?: string | undefined
+      stack?: readonly string[] | undefined
       includeInPrompt?: boolean
       prompted?: boolean
       presentationSeen?: boolean
@@ -986,6 +992,7 @@ export const {
       const status = "status" in patch ? sanitizeProfileStatus(patch.status) : current.status
       const statusText = "statusText" in patch ? sanitizeProfileStatusText(patch.statusText) : current.statusText
       const bio = "bio" in patch ? sanitizeProfileBio(patch.bio) : current.bio
+      const stack = "stack" in patch ? sanitizeProfileStack(patch.stack) : sanitizeProfileStack(current.stack)
       const includeInPrompt = patch.includeInPrompt ?? current.includeInPrompt
       const prompted = patch.prompted ?? current.prompted
       const presentationSeen = patch.presentationSeen ?? current.presentationSeen
@@ -1000,6 +1007,7 @@ export const {
         status,
         statusText,
         bio,
+        stack: [...stack],
         includeInPrompt,
         prompted,
         presentationSeen,
@@ -1041,6 +1049,7 @@ export const {
       if (state.bannerImage !== undefined) result.bannerImage = state.bannerImage
       if (state.statusText !== undefined) result.statusText = state.statusText
       if (state.bio !== undefined) result.bio = state.bio
+      if (state.stack && state.stack.length > 0) result.stack = [...state.stack]
       if (state.githubToken !== undefined) result.githubToken = state.githubToken
       if (account !== undefined) result.githubAccount = account
 
@@ -1114,6 +1123,7 @@ export const {
                 status: backup.profile.status ?? current.status,
                 statusText: backup.profile.statusText,
                 bio: backup.profile.bio,
+                stack: backup.profile.stack,
                 includeInPrompt: backup.profile.includeInPrompt ?? current.includeInPrompt,
                 prompted:
                   backup.profile.prompted ??
@@ -1130,6 +1140,10 @@ export const {
 
               if (!current.nickname && backup.profile.nickname) {
                 patch.nickname = backup.profile.nickname
+                changed = true
+              }
+              if ((!current.stack || current.stack.length === 0) && backup.profile.stack && backup.profile.stack.length > 0) {
+                patch.stack = backup.profile.stack
                 changed = true
               }
               if (!current.githubToken && cleanBackupToken) {
@@ -1255,6 +1269,7 @@ export const {
           profile.avatar ||
           profile.bannerImage ||
           profile.bio ||
+          (profile.stack && profile.stack.length > 0) ||
           profile.statusText ||
           profile.banner !== DEFAULT_USER_PROFILE.banner ||
           profile.status !== DEFAULT_USER_PROFILE.status,
@@ -2357,6 +2372,7 @@ export const {
         status: profileStatus,
         statusText: profileStatusText,
         bio: profileBio,
+        stack: profileStack,
         includeInPrompt: profileIncludeInPrompt,
         prompted: profilePrompted,
         presentationSeen: profilePresentationSeen,
@@ -2394,6 +2410,19 @@ export const {
         },
         setBio(value: string | undefined) {
           writeProfilePatch({ bio: value })
+        },
+        setStack(tags: readonly string[]) {
+          writeProfilePatch({ stack: tags })
+        },
+        toggleStackTag(rawTag: string) {
+          const clean = sanitizeStackTag(rawTag)
+          if (!clean) return
+          const existing = profileStack()
+          const target = clean.toLowerCase()
+          const hasTag = existing.some((item) => item.toLowerCase() === target)
+          writeProfilePatch({
+            stack: hasTag ? existing.filter((item) => item.toLowerCase() !== target) : [...existing, clean],
+          })
         },
         setIncludeInPrompt(value: boolean) {
           writeProfilePatch({ includeInPrompt: value })
@@ -2441,6 +2470,7 @@ export const {
           writeProfilePatch({
             nickname: bundle.profile.nickname,
             bio: bundle.profile.bio,
+            stack: bundle.profile.stack,
             avatar: bundle.profile.avatar,
             banner: bundle.profile.banner,
             bannerImage: bundle.profile.bannerImage,
