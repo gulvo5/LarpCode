@@ -8,7 +8,13 @@ import {
   CurrentReadToolGroup,
   ToolDisplay,
 } from "../tools/tool-renderer"
-import { currentToolError, currentToolInput, currentToolMetadata, currentToolOutput } from "./current-tool-state"
+import {
+  currentToolError,
+  currentToolInput,
+  currentToolMetadata,
+  currentToolOutput,
+  type UserMessageReceipt,
+} from "./current-tool-state"
 import type { UserRun } from "../timeline/user-runs"
 import type { TurnSources } from "../sources/sources"
 
@@ -16,7 +22,7 @@ export type { SessionUserActions, SessionUserAttachmentReference, SessionUserCom
 
 export { SessionShellMessage } from "../tools/tool-renderer"
 
-export { currentContentDefaultOpen } from "./current-tool-state"
+export { currentContentDefaultOpen, userMessageReceiptStatuses, type UserMessageReceipt } from "./current-tool-state"
 
 export function SessionUserMessage(props: {
   sessionID: string
@@ -28,6 +34,7 @@ export function SessionUserMessage(props: {
   historicalAgent: string
   historicalModel: SessionMessageAssistant["model"]
   actions?: SessionUserActions
+  receipt?: UserMessageReceipt
   run?: UserRun
   /** The newest delivered prompt, whose revert undoes the last turn. */
   latest?: boolean
@@ -50,6 +57,7 @@ export function SessionUserMessage(props: {
       agent={props.historicalAgent}
       model={props.historicalModel}
       actions={props.actions}
+      receipt={props.receipt}
       run={props.run}
       latest={props.latest}
       runSnaps={props.runSnaps}

@@ -15,6 +15,7 @@ import {
   setNotchBounds,
   setNotchExpanded,
   setNotchHovered,
+  setNotchMounted,
 } from "@/shell/notifications/notch-store"
 import "./dynamic-notch.css"
 
@@ -53,6 +54,7 @@ export function TitlebarDynamicNotch() {
     clearTimeout(hoverCollapseTimer)
     clearTimeout(pulseTimer)
     setNotchBounds(undefined)
+    setNotchMounted(false)
   })
 
   const measureBounds = () => {
@@ -70,6 +72,7 @@ export function TitlebarDynamicNotch() {
   }
 
   onMount(() => {
+    setNotchMounted(true)
     measureBounds()
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(() => measureBounds()) : undefined
     if (rootRef) {

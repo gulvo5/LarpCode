@@ -1239,31 +1239,48 @@ export class EgressPool {
 
   private async restoreLast() {
     const saved = loadPersistedEgress()
-    if (!saved) return
-    if (typeof saved.warpPoolSize === "number" && Number.isFinite(saved.warpPoolSize)) {
-      this.warpPoolSize = Math.min(4, Math.max(1, Math.round(saved.warpPoolSize)))
+    if (saved) {
+      if (typeof saved.warpPoolSize === "number" && Number.isFinite(saved.warpPoolSize)) {
+        this.warpPoolSize = Math.min(4, Math.max(1, Math.round(saved.warpPoolSize)))
+      }
+      if (typeof saved.autoRotate429 === "boolean") {
+        this.autoRotate429 = saved.autoRotate429
+      }
+      if (typeof saved.jitterMin === "number") {
+        this.jitterMin = Math.max(0, saved.jitterMin)
+      }
+      if (typeof saved.jitterMax === "number") {
+        this.jitterMax = Math.max(this.jitterMin, saved.jitterMax)
+      }
+      if (Array.isArray(saved.accountTokens)) {
+        this.accountTokens = saved.accountTokens.filter((t) => typeof t === "string" && t.length > 0)
+      }
     }
-    if (typeof saved.autoRotate429 === "boolean") {
-      this.autoRotate429 = saved.autoRotate429
-    }
-    if (typeof saved.jitterMin === "number") {
-      this.jitterMin = Math.max(0, saved.jitterMin)
-    }
-    if (typeof saved.jitterMax === "number") {
-      this.jitterMax = Math.max(this.jitterMin, saved.jitterMax)
-    }
-    if (Array.isArray(saved.accountTokens)) {
-      this.accountTokens = saved.accountTokens.filter((t) => typeof t === "string" && t.length > 0)
-    }
+    this.applyEnvDefaults(saved)
     this.router.configure({
       jitterMin: this.jitterMin,
       jitterMax: this.jitterMax,
-      hostPacingMs: saved.hostPacingMs,
-      circuitThreshold: saved.circuitThreshold,
-      circuitCooldownMs: saved.circuitCooldownMs,
+      hostPacingMs: saved?.hostPacingMs,
+      circuitThreshold: saved?.circuitThreshold,
+      circuitCooldownMs: saved?.circuitCooldownMs,
       accountTokens: this.accountTokens,
     })
-    await this.select(saved.mode, saved.url, saved.bridges, saved.country, saved.standby)
+    if (saved) await this.select(saved.mode, saved.url, saved.bridges, saved.country, saved.standby)
+  }
+
+  /**
+   * Seeds account tokens and the WARP pool size from the environment as a fallback when nothing was persisted.
+   * OPENCODE_ACCOUNT_TOKENS is a comma-separated list; OPENCODE_WARP_POOL_SIZE caps the WARP pool at 4.
+   */
+  private applyEnvDefaults(saved: PersistedEgress | null) {
+    const tokens = process.env.OPENCODE_ACCOUNT_TOKENS?.split(",").map((t) => t.trim()).filter((t) => t.length > 0)
+    if (tokens && tokens.length > 0 && this.accountTokens.length === 0) {
+      this.accountTokens = tokens
+    }
+    const pool = Number(process.env.OPENCODE_WARP_POOL_SIZE)
+    if (Number.isFinite(pool) && pool >= 1 && !saved?.warpPoolSize) {
+      this.warpPoolSize = Math.min(4, Math.round(pool))
+    }
   }
 
   private persistCurrent() {

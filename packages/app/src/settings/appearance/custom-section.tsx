@@ -1226,6 +1226,18 @@ export function CustomAppearanceSection() {
           </SettingsRow>
 
           <SettingsRow
+            title={language.t("settings.appearance.dynamicNotch.title")}
+            description={language.t("settings.appearance.dynamicNotch.description")}
+          >
+            <div data-action="settings-dynamic-notch">
+              <Switch
+                checked={settings.appearance.dynamicNotch()}
+                onChange={(checked) => settings.appearance.setDynamicNotch(checked)}
+              />
+            </div>
+          </SettingsRow>
+
+          <SettingsRow
             title={language.t("settings.appearance.zenMode.title")}
             description={language.t("settings.appearance.zenMode.description")}
           >

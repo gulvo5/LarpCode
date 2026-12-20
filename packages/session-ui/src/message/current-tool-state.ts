@@ -1,4 +1,4 @@
-import type { SessionMessageAssistant, SessionMessageAssistantTool } from "@opencode/client/promise"
+import type { SessionMessageAssistant, SessionMessageAssistantTool, SessionMessageInfo } from "@opencode/client/promise"
 import { Option, Predicate, Schema } from "effect"
 import type { ToolProps } from "../tools/tool-renderer"
 
@@ -158,4 +158,46 @@ export function currentContentDefaultOpen(
   if (!Array.isArray(files) || files.length === 0) return true
 
   return !files.every((file) => Predicate.hasProperty(file, "status") && file.status === "deleted")
+}
+
+export type UserMessageReceipt = "sent" | "delivered" | "read"
+
+/** Computes Telegram/WhatsApp-style delivery and read receipt states across user messages from turn replies. */
+export function userMessageReceiptStatuses(
+  messages: Iterable<SessionMessageInfo>,
+  activeMessageID?: string,
+): Map<string, UserMessageReceipt> {
+  const result = new Map<string, UserMessageReceipt>()
+
+  ;[...messages].reduceRight(
+    (seen, message) => {
+      if (message.type === "assistant") {
+        return {
+          started: true,
+          completed: seen.completed || message.time.completed !== undefined,
+        }
+      }
+
+      if (message.type !== "user") return seen
+
+      if (seen.completed) {
+        result.set(message.id, "read")
+
+        return seen
+      }
+
+      if (seen.started || activeMessageID === message.id) {
+        result.set(message.id, "delivered")
+
+        return seen
+      }
+
+      result.set(message.id, "sent")
+
+      return seen
+    },
+    { started: false, completed: false },
+  )
+
+  return result
 }

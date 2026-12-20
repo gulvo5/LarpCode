@@ -1,11 +1,21 @@
-import { Component, Show, createMemo, createSignal } from "solid-js"
+import { Component, For, Show, createMemo, createSignal, onMount } from "solid-js"
 import { AsciiWordmark, type AsciiWordmarkPieceId } from "@opencode/ui/ascii-wordmark"
 import { Button } from "@opencode/ui/button"
 import { useDialog } from "@opencode/ui/context/dialog"
+import { IconButton } from "@opencode/ui/icon-button"
 import { Select } from "@opencode/ui/select"
 import { TextInput } from "@opencode/ui/text-input"
 import { useLanguage } from "@/runtime/i18n/language"
 import { ExternalLink } from "@/runtime/platform/external-link"
+import { showToast } from "@/shell/notifications/toast"
+import {
+  CustomFontUploadError,
+  ensureCustomFontsLoaded,
+  formatFontSizeLabel,
+  removeCustomFont,
+  uploadCustomFontFile,
+  uploadedFonts,
+} from "@/settings/custom-fonts"
 import { useSettings } from "@/settings/model"
 import { SettingsList } from "@/settings/list"
 import { SettingsRow } from "@/settings/row"
@@ -65,32 +75,190 @@ const fontSettings = {
   },
 } as const
 
+function fontErrorKey(error: unknown) {
+  if (error instanceof CustomFontUploadError) {
+    if (error.code === "unsupported_format") return "settings.appearance.fonts.errorUnsupported" as const
+
+    if (error.code === "file_too_large") return "settings.appearance.fonts.errorTooLarge" as const
+  }
+
+  return "settings.appearance.fonts.errorInvalid" as const
+}
+
 const FontSetting: Component<{
   kind: "ui" | "code" | "terminal"
   fonts: AppearanceSettingsController["fonts"]
 }> = (props) => {
   const language = useLanguage()
   const config = () => fontSettings[props.kind]
+  const [uploading, setUploading] = createSignal(false)
+  let fileInputRef: HTMLInputElement | undefined
+
+  const uploadFile = (file: File) => {
+    setUploading(true)
+    void uploadCustomFontFile(file)
+      .then((record) => {
+        props.fonts[config().input](record.family)
+        showToast({
+          variant: "success",
+          icon: "circle-check",
+          title: language.t("settings.appearance.fonts.appliedToast", { family: record.family }),
+        })
+      })
+      .catch((error) => {
+        showToast({ variant: "error", title: language.t(fontErrorKey(error)) })
+      })
+      .finally(() => {
+        setUploading(false)
+      })
+  }
 
   return (
     <SettingsRow title={language.t(config().title)} description={language.t(config().description)}>
-      <div class="w-full sm:w-[220px]">
-        <TextInput
-          data-action={config().action}
-          type="text"
-          appearance="base"
-          value={props.fonts[config().font]().value}
-          onInput={(event) => props.fonts[config().input](event.currentTarget.value)}
-          placeholder={props.fonts[config().font]().placeholder}
-          spellcheck={false}
-          autocorrect="off"
-          autocomplete="off"
-          autocapitalize="off"
-          aria-label={language.t(config().title)}
-          style={{ "font-family": props.fonts[config().font]().family }}
+      <div class="settings-font-control">
+        <div class="w-full sm:w-[196px]">
+          <TextInput
+            data-action={config().action}
+            type="text"
+            appearance="base"
+            value={props.fonts[config().font]().value}
+            onInput={(event) => props.fonts[config().input](event.currentTarget.value)}
+            placeholder={props.fonts[config().font]().placeholder}
+            spellcheck={false}
+            autocorrect="off"
+            autocomplete="off"
+            autocapitalize="off"
+            aria-label={language.t(config().title)}
+            style={{ "font-family": props.fonts[config().font]().family }}
+          />
+        </div>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2"
+          class="hidden"
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0]
+            event.currentTarget.value = ""
+
+            if (!file) return
+
+            uploadFile(file)
+          }}
         />
+
+        <Button
+          size="small"
+          variant="neutral"
+          icon="cloud-upload"
+          data-action={`${config().action}-upload`}
+          disabled={uploading()}
+          onClick={() => fileInputRef?.click()}
+        >
+          {language.t("settings.appearance.fonts.upload")}
+        </Button>
+
+        <Show when={props.fonts[config().font]().value.trim().length > 0}>
+          <IconButton
+            icon="close"
+            size="small"
+            variant="ghost-muted"
+            aria-label={language.t("settings.appearance.fonts.reset")}
+            onClick={() => props.fonts[config().input]("")}
+          />
+        </Show>
       </div>
     </SettingsRow>
+  )
+}
+
+const UploadedFontsRow: Component<{
+  fonts: AppearanceSettingsController["fonts"]
+}> = (props) => {
+  const language = useLanguage()
+
+  return (
+    <Show when={uploadedFonts().length > 0}>
+      <div class="settings-uploaded-fonts-row" data-settings-target="settings-uploaded-fonts">
+        <div class="settings-uploaded-fonts-head">
+          <div data-slot="settings-row-copy">
+            <div data-slot="settings-row-title">{language.t("settings.appearance.fonts.uploadedTitle")}</div>
+            <div data-slot="settings-row-description">{language.t("settings.appearance.fonts.uploadedDescription")}</div>
+          </div>
+        </div>
+
+        <div class="settings-uploaded-fonts-list">
+          <For each={uploadedFonts()}>
+            {(font) => {
+              const activeUi = () => props.fonts.ui().value === font.family
+              const activeCode = () => props.fonts.code().value === font.family
+              const activeTerminal = () => props.fonts.terminal().value === font.family
+
+              return (
+                <div class="settings-uploaded-font-card">
+                  <div class="settings-uploaded-font-meta">
+                    <span
+                      class="settings-uploaded-font-preview"
+                      style={{ "font-family": `"${font.family}", sans-serif` }}
+                    >
+                      {font.family}
+                    </span>
+                    <span class="settings-uploaded-font-sub">
+                      {`${font.fileName} · ${formatFontSizeLabel(font.sizeBytes)}`}
+                    </span>
+                  </div>
+
+                  <div class="settings-uploaded-font-actions">
+                    <Button
+                      size="small"
+                      variant={activeUi() ? "contrast" : "outline"}
+                      onClick={() => props.fonts.setUI(font.family)}
+                    >
+                      {language.t("settings.appearance.fonts.applyUi")}
+                    </Button>
+                    <Button
+                      size="small"
+                      variant={activeCode() ? "contrast" : "outline"}
+                      onClick={() => props.fonts.setCode(font.family)}
+                    >
+                      {language.t("settings.appearance.fonts.applyCode")}
+                    </Button>
+                    <Button
+                      size="small"
+                      variant={activeTerminal() ? "contrast" : "outline"}
+                      onClick={() => props.fonts.setTerminal(font.family)}
+                    >
+                      {language.t("settings.appearance.fonts.applyTerminal")}
+                    </Button>
+                    <IconButton
+                      icon="trash"
+                      size="small"
+                      variant="ghost-muted"
+                      aria-label={language.t("settings.appearance.fonts.remove")}
+                      onClick={() => {
+                        if (activeUi()) props.fonts.setUI("")
+
+                        if (activeCode()) props.fonts.setCode("")
+
+                        if (activeTerminal()) props.fonts.setTerminal("")
+
+                        void removeCustomFont(font.id).then(() => {
+                          showToast({
+                            variant: "info",
+                            title: language.t("settings.appearance.fonts.removedToast", { family: font.family }),
+                          })
+                        })
+                      }}
+                    />
+                  </div>
+                </div>
+              )
+            }}
+          </For>
+        </div>
+      </div>
+    </Show>
   )
 }
 
@@ -102,6 +270,10 @@ export const SettingsAppearance: Component = () => {
   const [preview, setPreview] = createSignal<AsciiWordmarkPieceId>()
   const activeCustom = () => settings.appearance.activeCustomAscii()
   const asciiLayout = () => settings.appearance.asciiLayout()
+
+  onMount(() => {
+    void ensureCustomFontsLoaded()
+  })
 
   const asciiWordmarkOptions = createMemo(() =>
     appearance.asciiWordmark.options.map((id) => ({
@@ -171,6 +343,7 @@ export const SettingsAppearance: Component = () => {
             <FontSetting kind="ui" fonts={appearance.fonts} />
             <FontSetting kind="code" fonts={appearance.fonts} />
             <FontSetting kind="terminal" fonts={appearance.fonts} />
+            <UploadedFontsRow fonts={appearance.fonts} />
 
             <Show when={appearance.zoom.available()}>
               <SettingsRow

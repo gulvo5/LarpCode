@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import type { JsonValue, SessionMessageAssistantTool } from "@opencode/client/promise"
-import { currentContentDefaultOpen } from "./current-tool-state"
+import type { JsonValue, SessionMessageAssistantTool, SessionMessageInfo } from "@opencode/client/promise"
+import { currentContentDefaultOpen, userMessageReceiptStatuses } from "./current-tool-state"
 
 function tool(name: string, files: JsonValue[] = []): SessionMessageAssistantTool {
   return {
@@ -61,5 +61,55 @@ describe("current content default open", () => {
         true,
       ),
     ).toBe(true)
+  })
+})
+
+function userMsg(id: string, created = 1): SessionMessageInfo {
+  return {
+    type: "user",
+    id,
+    text: id,
+    time: { created },
+  }
+}
+
+function assistantMsg(id: string, completed?: number): SessionMessageInfo {
+  return {
+    type: "assistant",
+    id,
+    agent: "build",
+    model: { providerID: "openai", id: "gpt-5" },
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    content: [],
+    time: { created: 1, ...(completed !== undefined ? { completed } : {}) },
+  }
+}
+
+describe("user message receipt statuses", () => {
+  test("marks completed replies as read, active or streaming turns as delivered, and unstarted prompts as sent", () => {
+    const map = userMessageReceiptStatuses(
+      [
+        userMsg("u1", 1),
+        userMsg("u2", 2),
+        assistantMsg("a1", 3),
+        userMsg("u3", 4),
+        assistantMsg("a2"),
+        userMsg("u4", 6),
+      ],
+      "u3",
+    )
+
+    expect(map.get("u1")).toBe("read")
+    expect(map.get("u2")).toBe("read")
+    expect(map.get("u3")).toBe("delivered")
+    expect(map.get("u4")).toBe("sent")
+  })
+
+  test("marks the active prompt delivered before its first assistant message arrives", () => {
+    const map = userMessageReceiptStatuses([userMsg("u1", 1), assistantMsg("a1", 2), userMsg("u2", 3)], "u2")
+
+    expect(map.get("u1")).toBe("read")
+    expect(map.get("u2")).toBe("delivered")
   })
 })

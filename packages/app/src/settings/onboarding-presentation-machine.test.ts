@@ -40,6 +40,7 @@ describe("onboarding presentation machine", () => {
       { type: "open" },
       { type: "step.select", step: "features" },
       { type: "feature.select", feature: "workflow" },
+      { type: "feature.select", feature: "dynamicNotch" },
       { type: "feature.select", feature: "liquidGlass" },
     ])
 

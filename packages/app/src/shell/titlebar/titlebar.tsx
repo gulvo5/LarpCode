@@ -1042,7 +1042,9 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                                     </Switch>
                                   </div>
                                   <div data-slot="vertical-tabs-footer" class="mt-2 flex w-full shrink-0 flex-col gap-1">
-                                    <TitlebarActivityHud compact />
+                                    <Show when={!settings.appearance.dynamicNotch() || mobile()}>
+                                      <TitlebarActivityHud compact />
+                                    </Show>
                                     <ProfileChipButton variant="titlebar-vertical" />
                                     <Show when={!windows() && titlebarItems.ids().length > 0}>
                                       <TitlebarItems items={titlebarItems} vertical />
@@ -1055,14 +1057,14 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                         </Show>
                       </Show>
                       <div class="flex-1" data-titlebar-tabs-spacer />
-                      <Show when={!mobile()}>
+                      <Show when={!mobile() && settings.appearance.dynamicNotch()}>
                         <div class="pointer-events-none fixed top-0 left-1/2 z-[60] flex h-9 -translate-x-1/2 items-start justify-center overflow-visible">
                           <TitlebarDynamicNotch />
                         </div>
                       </Show>
                       <Show when={!props.verticalTabs || windows()}>
                         <div class="relative z-20 flex shrink-0 items-center justify-end gap-1 overflow-visible">
-                          <Show when={!props.verticalTabs}>
+                          <Show when={!props.verticalTabs && (!settings.appearance.dynamicNotch() || mobile())}>
                             <TitlebarActivityHud />
                           </Show>
                           <Show when={!props.verticalTabs && !mobile()}>

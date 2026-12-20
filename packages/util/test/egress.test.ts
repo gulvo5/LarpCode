@@ -262,4 +262,74 @@ describe("EgressRouter", () => {
     expect(router.snapshot().accounts[0]?.quotaUntil).toBe(cooledUntil)
     expect(router.snapshot().accounts[1]?.quotaUntil).toBeNull()
   })
+
+  test("paces same-host requests and lets different hosts through immediately", async () => {
+    const router = new EgressRouter()
+    router.configure({ hostPacingMs: 100 })
+    router.upsertProxy({ url: "http://10.0.0.1:8080", label: "pub-1", tier: "public", weight: 1, healthy: true })
+    router.setActive("http://10.0.0.1:8080", "public", null)
+
+    const times: number[] = []
+    const wrapped = router.fetch(async () => {
+      times.push(Date.now())
+      return new Response("ok", { status: 200 })
+    })
+
+    await wrapped("https://a.example.com/1")
+    await wrapped("https://a.example.com/2")
+    expect(times[1]! - times[0]!).toBeGreaterThanOrEqual(90)
+
+    // A different host is not throttled by the pacing slot of the first one.
+    times.length = 0
+    await wrapped("https://b.example.com/1")
+    await wrapped("https://a.example.com/3")
+    expect(times[1]! - times[0]!).toBeGreaterThanOrEqual(90)
+  })
+
+  test("opens a per-host circuit after repeated failures and closes it on success", async () => {
+    const router = new EgressRouter()
+    router.configure({ circuitThreshold: 2, circuitCooldownMs: 60_000 })
+    router.upsertProxy({ url: "http://10.0.0.1:8080", label: "pub-1", tier: "public", weight: 1, healthy: true })
+    router.setActive("http://127.0.0.1:8080", "public", null)
+
+    let seenProxy = false
+    const wrapped = router.fetch(async (_input, init) => {
+      seenProxy = (init as RequestInit & { proxy?: string })?.proxy !== undefined
+      return new Response("service unavailable", { status: 503 })
+    })
+
+    // One exit in the pool means one attempt per request; two requests trip the breaker.
+    await wrapped("https://sick.example.com/1")
+    expect(seenProxy).toBe(true)
+    await wrapped("https://sick.example.com/2")
+    expect(seenProxy).toBe(true)
+
+    // The next request sees the open circuit and bypasses the exit pool entirely.
+    seenProxy = false
+    await wrapped("https://sick.example.com/3")
+    expect(seenProxy).toBe(false)
+    await wrapped("https://sick.example.com/4")
+    expect(seenProxy).toBe(false)
+
+    // A clean answer on another host does not close the sick host's circuit.
+    const ok = router.fetch(async () => new Response("ok", { status: 200 }))
+    await ok("https://healthy.example.com/1")
+    seenProxy = false
+    await wrapped("https://sick.example.com/5")
+    expect(seenProxy).toBe(false)
+  })
+
+  test("exposes pacing and breaker settings through the snapshot", async () => {
+    const router = new EgressRouter()
+    router.configure({ hostPacingMs: 250, circuitThreshold: 7, circuitCooldownMs: 30_000 })
+    const snap = router.snapshot()
+    expect(snap.hostPacingMs).toBe(250)
+    expect(snap.circuitThreshold).toBe(7)
+    expect(snap.circuitCooldownMs).toBe(30_000)
+
+    // Invalid values are ignored.
+    router.configure({ hostPacingMs: -5, circuitThreshold: 0 })
+    expect(router.snapshot().hostPacingMs).toBe(250)
+    expect(router.snapshot().circuitThreshold).toBe(7)
+  })
 })

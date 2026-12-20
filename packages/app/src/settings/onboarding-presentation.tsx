@@ -136,19 +136,54 @@ const GLASS_INTENSITY_PRESETS: readonly {
   },
 ]
 
-const GLASS_SCROLL_LINES: readonly {
+type GlassBackdropTone = "display" | "code" | "accent" | "github" | "base"
+
+type GlassBackdropLine = {
   readonly text: string
-  readonly tone: "display" | "code" | "accent" | "base"
-}[] = [
-  { text: "LARPCODE // LIQUID GLASS", tone: "display" },
-  { text: "const refraction = sampleRoundedRectLensOffset(nx, ny)", tone: "code" },
-  { text: "Optical Refraction · Chromatic Bevel · Specular Rim", tone: "base" },
-  { text: "Qwen4-35B-A3B · GitHub MCP · Cross-Session Memory", tone: "accent" },
-  { text: "backdrop-filter: blur(6px) url(#oc-liquid-glass-panel)", tone: "code" },
-  { text: "AI Workspace · Streaming Responses · Instant Diffs", tone: "base" },
-  { text: "LIQUID GLASS SHADER", tone: "display" },
-  { text: "vibrancy: 1.65 · highlight: 0.55 · dispersion: 0.38", tone: "code" },
-]
+  readonly tone: GlassBackdropTone
+}
+
+function buildGlassScrollLines(input: {
+  readonly locale: string
+  readonly displayName: string
+  readonly githubLogin?: string
+  readonly version?: string
+  readonly blur: number
+  readonly refraction: number
+}): readonly GlassBackdropLine[] {
+  const isRu = input.locale.startsWith("ru")
+  const handle = (input.githubLogin ?? input.displayName).trim().slice(0, 18) || "operator"
+  const versionLabel = input.version?.trim() || "dev"
+
+  const githubLine = input.githubLogin
+    ? isRu
+      ? `GitHub @${handle} · общий MCP и коммиты`
+      : `GitHub @${handle} · shared MCP & commits`
+    : isRu
+      ? `${handle} -> подключи GitHub для всех сессий`
+      : `${handle} -> connect GitHub across sessions`
+
+  return [
+    { text: "LARPCODE // AI WORKSPACE", tone: "display" },
+    { text: "github.com/gulvo5/LarpCode · @gulvo5", tone: "github" },
+    { text: githubLine, tone: "code" },
+    {
+      text: isRu
+        ? "llmfit · Ollama · Фото в чате · Память"
+        : "llmfit · Local AI · Images · Memory",
+      tone: "accent",
+    },
+    { text: "git clone github.com/gulvo5/LarpCode.git", tone: "code" },
+    { text: "GITHUB · LIQUID GLASS · UI", tone: "display" },
+    {
+      text: isRu
+        ? "Dynamic Notch · Свои шрифты · Чистый чёрный"
+        : "Dynamic Notch · Custom Fonts · Pure Dark UI",
+      tone: "base",
+    },
+    { text: `build:${versionLabel} · blur(${input.blur}px) · ior(${input.refraction})`, tone: "github" },
+  ]
+}
 
 const [presentationSignal, setPresentationSignal] = createSignal<PresentationState>(INITIAL_PRESENTATION_STATE)
 
@@ -342,6 +377,21 @@ function FullscreenOnboardingPresentation() {
   const shareProfileWithAi = () => settings.profile.includeInPrompt()
   const liquidGlassState = () => settings.appearance.liquidGlass()
   const liquidGlassEnabled = () => liquidGlassState().enabled
+  const dynamicNotchEnabled = () => settings.appearance.dynamicNotch()
+
+  const glassScrollLines = createMemo(() => {
+    const glass = liquidGlassState()
+
+    return buildGlassScrollLines({
+      locale: language.locale(),
+      displayName: displayName(),
+      githubLogin: githubAccount()?.login,
+      version: platform.version,
+      blur: glass.blur,
+      refraction: glass.refraction,
+    })
+  })
+
   const backgroundState = () => settings.appearance.background()
   const backgroundKind = () => backgroundState().kind
   const chatBubblesEnabled = () => settings.appearance.chatStyle().bubbleStyle === "bubbles"
@@ -354,6 +404,10 @@ function FullscreenOnboardingPresentation() {
 
   const toggleLiquidGlass = (value: boolean) => {
     settings.appearance.setLiquidGlass({ enabled: value })
+  }
+
+  const toggleDynamicNotch = (value: boolean) => {
+    settings.appearance.setDynamicNotch(value)
   }
 
   const applyGlassPreset = (preset: (typeof GLASS_INTENSITY_PRESETS)[number]) => {
@@ -403,6 +457,7 @@ function FullscreenOnboardingPresentation() {
     settings.memory.setAutoCapture(true)
     settings.profile.setIncludeInPrompt(true)
     toggleLiquidGlass(true)
+    toggleDynamicNotch(true)
 
     if (backgroundKind() === "none") setQuickBackground("aurora")
     toggleChatBubbles(true)
@@ -413,7 +468,7 @@ function FullscreenOnboardingPresentation() {
   const quickFeatureRows = createMemo<
     readonly {
       readonly id: QuickFeatureId
-      readonly icon: "brain" | "appearance" | "sliders" | "comment" | "arrow-right" | "notifications"
+      readonly icon: "brain" | "appearance" | "waveform" | "sliders" | "comment" | "arrow-right" | "notifications"
       readonly title: string
       readonly description: string
       readonly checked: () => boolean
@@ -435,6 +490,14 @@ function FullscreenOnboardingPresentation() {
       description: language.t("onboarding.presentation.feature.liquidGlass.description"),
       checked: liquidGlassEnabled,
       onToggle: toggleLiquidGlass,
+    },
+    {
+      id: "dynamicNotch",
+      icon: "waveform",
+      title: language.t("onboarding.presentation.feature.dynamicNotch.title"),
+      description: language.t("onboarding.presentation.feature.dynamicNotch.description"),
+      checked: dynamicNotchEnabled,
+      onToggle: toggleDynamicNotch,
     },
     {
       id: "background",
@@ -960,7 +1023,7 @@ function FullscreenOnboardingPresentation() {
                                   <For each={[0, 1]}>
                                     {() => (
                                       <div class="welcome-glass-scroll-block">
-                                        <For each={GLASS_SCROLL_LINES}>
+                                        <For each={glassScrollLines()}>
                                           {(line) => (
                                             <span class="welcome-glass-scroll-line" data-tone={line.tone}>
                                               {line.text}
@@ -1031,6 +1094,98 @@ function FullscreenOnboardingPresentation() {
                                     blur: String(Math.round(liquidGlassState().blur)),
                                     refraction: String(Math.round(liquidGlassState().refraction)),
                                   })}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </Match>
+
+                        <Match when={activeFeature() === "dynamicNotch"}>
+                          <div class="flex flex-col gap-3">
+                            <div class="welcome-notch-demo-stage" data-notch={dynamicNotchEnabled() ? "true" : undefined}>
+                              <div class="welcome-notch-mock-bar">
+                                <div class="welcome-notch-mock-tabs">
+                                  <span class="welcome-notch-mock-tab" data-active="true">
+                                    dev
+                                  </span>
+                                  <span class="welcome-notch-mock-tab">app</span>
+                                </div>
+
+                                <Show when={dynamicNotchEnabled()}>
+                                  <button
+                                    type="button"
+                                    class="welcome-notch-preview-island"
+                                    onClick={() => toggleDynamicNotch(false)}
+                                    title={language.t("onboarding.presentation.feature.dynamicNotch.modeNotch")}
+                                  >
+                                    <span class="welcome-notch-preview-dots" aria-hidden="true">
+                                      ⠿
+                                    </span>
+                                    <span class="welcome-notch-preview-text">{language.t("activity.phase.editing")}</span>
+                                  </button>
+                                </Show>
+
+                                <div class="welcome-notch-mock-right">
+                                  <Show when={!dynamicNotchEnabled()}>
+                                    <button
+                                      type="button"
+                                      class="welcome-notch-preview-pill"
+                                      onClick={() => toggleDynamicNotch(true)}
+                                      title={language.t("onboarding.presentation.feature.dynamicNotch.modeClassic")}
+                                    >
+                                      <span class="welcome-notch-preview-dots" aria-hidden="true">
+                                        ⠿
+                                      </span>
+                                      <span class="welcome-notch-preview-text">{language.t("activity.phase.editing")}</span>
+                                    </button>
+                                  </Show>
+                                  <span class="welcome-notch-mock-avatar" aria-hidden="true">
+                                    {profileInitials(displayName())}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div class="welcome-notch-preview-canvas">
+                                <div class="welcome-notch-preview-caption">
+                                  <span class="text-13-semibold text-v2-text-text-strong">
+                                    {dynamicNotchEnabled()
+                                      ? language.t("onboarding.presentation.feature.dynamicNotch.modeNotch")
+                                      : language.t("onboarding.presentation.feature.dynamicNotch.modeClassic")}
+                                  </span>
+                                  <span class="text-12-regular text-v2-text-text-muted">
+                                    {dynamicNotchEnabled()
+                                      ? language.t("onboarding.presentation.feature.dynamicNotch.previewOn")
+                                      : language.t("onboarding.presentation.feature.dynamicNotch.previewOff")}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div class="welcome-subcontrols">
+                              <div class="welcome-preset-strip">
+                                <span class="text-12-medium text-v2-text-text-muted">
+                                  {language.t("onboarding.presentation.feature.dynamicNotch.modeLabel")}
+                                </span>
+                                <div class="welcome-bg-preset-row">
+                                  <button
+                                    type="button"
+                                    class="profile-chip"
+                                    data-active={dynamicNotchEnabled() ? "true" : undefined}
+                                    onClick={() => toggleDynamicNotch(true)}
+                                  >
+                                    {language.t("onboarding.presentation.feature.dynamicNotch.modeNotch")}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="profile-chip"
+                                    data-active={!dynamicNotchEnabled() ? "true" : undefined}
+                                    onClick={() => toggleDynamicNotch(false)}
+                                  >
+                                    {language.t("onboarding.presentation.feature.dynamicNotch.modeClassic")}
+                                  </button>
+                                </div>
+                                <span class="text-11-regular text-v2-text-text-faint">
+                                  {language.t("onboarding.presentation.feature.dynamicNotch.hint")}
                                 </span>
                               </div>
                             </div>

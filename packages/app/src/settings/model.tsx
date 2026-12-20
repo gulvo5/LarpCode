@@ -11,6 +11,7 @@ import {
 } from "@opencode/ui/ascii-wordmark"
 import { timelinePresets, type TimelineCategory, type TimelineDetail } from "@opencode/session-ui/timeline/detail"
 import { persisted } from "@/runtime/persistence/storage"
+import { ensureCustomFontsLoaded } from "./custom-fonts"
 import { Persistence } from "@/runtime/persistence/schema"
 import {
   type DesktopBackupMemory,
@@ -521,6 +522,7 @@ const appearanceSchema = Persistence.struct({
   autoThemeDarkHour: Persistence.optional(Schema.Number),
   statusAccent: Persistence.optional(Schema.Boolean),
   sessionHud: Persistence.optional(Schema.Boolean),
+  dynamicNotch: Persistence.optional(Schema.Boolean),
   sendButtonImage: Persistence.optional(Schema.String),
   liquidGlass: Persistence.optional(liquidGlassSchema),
   chatStyle: Persistence.optional(chatStyleSchema),
@@ -882,11 +884,17 @@ export const {
       if (typeof document === "undefined") return
       const root = document.documentElement
       const mono = monoFontFamily(store.appearance?.mono)
+      const sans = sansFontFamily(store.appearance?.sans)
+      const terminal = terminalFontFamily(store.appearance?.terminal)
       root.style.setProperty("--font-family-mono", mono)
-      root.style.setProperty("--font-family-sans", sansFontFamily(store.appearance?.sans))
-      // Inline code can first appear during history backfill. Load its selected
-      // face with the shell so that font discovery does not resize that mount.
-      void document.fonts?.load(`440 13px ${mono}`).catch(() => undefined)
+      root.style.setProperty("--font-family-sans", sans)
+      void ensureCustomFontsLoaded()
+        .then(() => {
+          void document.fonts?.load(`440 13px ${mono}`).catch(() => undefined)
+          void document.fonts?.load(`440 14px ${sans}`).catch(() => undefined)
+          void document.fonts?.load(`400 13px ${terminal}`).catch(() => undefined)
+        })
+        .catch(() => undefined)
     })
 
     const reduceMotion = withFallback(() => store.appearance?.reduceMotion, defaultSettings.appearance.reduceMotion)
@@ -1776,6 +1784,10 @@ export const {
         sessionHud: withFallback(() => store.appearance?.sessionHud, true),
         setSessionHud(value: boolean) {
           setStore("appearance", "sessionHud", value)
+        },
+        dynamicNotch: withFallback(() => store.appearance?.dynamicNotch, true),
+        setDynamicNotch(value: boolean) {
+          setStore("appearance", "dynamicNotch", value)
         },
         sendButtonImage: () => sanitizeSendButtonImage(store.appearance?.sendButtonImage),
         setSendButtonImage(value: string | undefined) {

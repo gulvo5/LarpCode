@@ -293,6 +293,7 @@ describe("settings schema", () => {
         autoThemeDarkHour: 20,
         statusAccent: true,
         sessionHud: false,
+        dynamicNotch: false,
       },
       snippets: [
         {
@@ -311,6 +312,7 @@ describe("settings schema", () => {
     expect(valid.appearance.autoThemeDarkHour).toBe(20)
     expect(valid.appearance.statusAccent).toBe(true)
     expect(valid.appearance.sessionHud).toBe(false)
+    expect(valid.appearance.dynamicNotch).toBe(false)
     expect(valid.snippets).toEqual([
       {
         id: "custom-1",

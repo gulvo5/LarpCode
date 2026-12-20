@@ -95,6 +95,7 @@ import {
   type PacedTextEvent,
 } from "./paced-text-machine"
 import { createCopyFeedback, writeClipboard } from "../components/copy"
+import type { UserMessageReceipt } from "./current-tool-state"
 
 type MetaItem = { label: string; variant?: boolean }
 
@@ -253,6 +254,56 @@ function UserMessageComments(props: { comments: SessionUserComment[]; bounded: b
   )
 }
 
+function ReceiptGlyph(props: { status: UserMessageReceipt }) {
+  return (
+    <Show
+      when={props.status !== "sent"}
+      fallback={
+        <svg
+          data-slot="user-message-receipt-icon"
+          viewBox="0 0 16 12"
+          width="13"
+          height="10"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M2.5 6.5L5.75 9.75L13.25 2.25"
+            stroke="currentColor"
+            stroke-width="1.65"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      }
+    >
+      <svg
+        data-slot="user-message-receipt-icon"
+        viewBox="0 0 20 12"
+        width="16"
+        height="10"
+        fill="none"
+        aria-hidden="true"
+      >
+        <path
+          d="M1.5 6.5L4.75 9.75L12.25 2.25"
+          stroke="currentColor"
+          stroke-width="1.65"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+        <path
+          d="M7.5 7.5L9.75 9.75L17.25 2.25"
+          stroke="currentColor"
+          stroke-width="1.65"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </svg>
+    </Show>
+  )
+}
+
 export function CurrentUserMessageDisplay(props: {
   sessionID: string
   message: SessionMessageUser
@@ -260,6 +311,7 @@ export function CurrentUserMessageDisplay(props: {
   agent: string
   model: SessionMessageAssistant["model"]
   actions?: SessionUserActions
+  receipt?: UserMessageReceipt
   comments?: SessionUserComment[]
   references?: SessionUserAttachmentReference[]
   voice?: boolean
@@ -297,6 +349,7 @@ export function CurrentUserMessageDisplay(props: {
   const sending = createMemo(() => status() === "sending")
   const pending = createMemo(() => status() !== undefined && status() !== "queued" && !sending())
   const waiting = createMemo(() => status() === "steering" || status() === "stranded" || sending())
+  const receipt = createMemo<UserMessageReceipt>(() => (status() !== undefined ? "sent" : (props.receipt ?? "sent")))
   // SAFETY: opted-in reads leave stored files as `media:` refs, a PromptAttachment variant the generated message type does not list.
   const files = createMemo(() => (props.message.files ?? []) as PromptAttachment[])
   const attachments = createMemo(() => files().filter(attached))
@@ -343,6 +396,32 @@ export function CurrentUserMessageDisplay(props: {
 
     return new Intl.DateTimeFormat(i18n.locale(), { dateStyle: "medium", timeStyle: "short" }).format(created)
   }
+
+  const sentTime = () =>
+    new Intl.DateTimeFormat(i18n.locale(), { timeStyle: "short" }).format(new Date(props.message.time.created))
+
+  const receiptLabel = () => {
+    const current = receipt()
+
+    if (current === "read") return i18n.t("ui.message.receipt.read")
+
+    if (current === "delivered") return i18n.t("ui.message.receipt.delivered")
+
+    return i18n.t("ui.message.receipt.sent")
+  }
+
+  const renderReceipt = () => (
+    <span data-slot="user-message-receipt" data-status={receipt()} aria-label={receiptLabel()}>
+      <Tooltip appearance="compact" value={`${receiptLabel()} \u00B7 ${sent()}`} placement="top" gutter={4}>
+        <span data-slot="user-message-receipt-inner">
+          <time data-slot="user-message-receipt-time" dateTime={new Date(props.message.time.created).toISOString()}>
+            {sentTime()}
+          </time>
+          <ReceiptGlyph status={receipt()} />
+        </span>
+      </Tooltip>
+    </span>
+  )
 
   // A waiting steer reads agent · model · Pending; mobile shows the agent and model in the composer instead.
   const metaLabels = createMemo(() => (mobile() ? [] : [...agentItems(), ...modelItems(data, props.model)]))
@@ -714,12 +793,16 @@ export function CurrentUserMessageDisplay(props: {
                 <UserMessageComments comments={comments()} bounded />
               </Show>
               {renderMenu()}
+              {renderReceipt()}
             </div>
           </div>
           <Show when={data.userAvatar}>
             {(avatar) => <img data-slot="user-message-avatar" src={avatar()} alt="" draggable={false} />}
           </Show>
         </div>
+      </Show>
+      <Show when={!bubble() && attachments().length + references().length > 0}>
+        <div data-slot="user-message-receipt-row">{renderReceipt()}</div>
       </Show>
       {/* Like the TUI, a pending steer of only attachments still offers its actions. */}
       <Show when={bubble() || comments().length > 0 || pending()}>

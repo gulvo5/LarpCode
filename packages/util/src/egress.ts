@@ -226,6 +226,8 @@ const ESCALATION_STEPS = [1, 2, 5, 10]
 /** Per-host circuit breaker defaults: five straight failures trip it, and it stays open for a minute. */
 const DEFAULT_CIRCUIT_THRESHOLD = 5
 const DEFAULT_CIRCUIT_COOLDOWN_MS = 60_000
+/** Default per-host pacing gap; spreads bursts of same-host requests to stay under rate limits. */
+const DEFAULT_HOST_PACING_MS = 300
 
 const DEFAULT_USER_AGENTS = [
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -304,7 +306,7 @@ export class EgressRouter {
   private hostLastRequestAt = new Map<string, number>()
   /** Per-host circuit breaker: consecutive failure count and, once tripped, the deadline to stop probing it. */
   private hostCircuit = new Map<string, { failures: number; openUntil: number }>()
-  private hostPacingMs = 0
+  private hostPacingMs = DEFAULT_HOST_PACING_MS
   private circuitThreshold = DEFAULT_CIRCUIT_THRESHOLD
   private circuitCooldownMs = DEFAULT_CIRCUIT_COOLDOWN_MS
 

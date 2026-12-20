@@ -535,6 +535,59 @@
     }
   }
 
+  [data-slot="user-message-receipt-row"] {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 4px;
+  }
+
+  [data-slot="user-message-receipt"] {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    margin-top: 3px;
+    user-select: none;
+    line-height: 1;
+    color: var(--v2-text-text-faint);
+
+    [data-component="tooltip-v2-trigger"] {
+      display: inline-flex;
+      width: fit-content;
+    }
+
+    &[data-status="delivered"] {
+      color: var(--v2-text-text-muted);
+    }
+
+    &[data-status="read"] [data-slot="user-message-receipt-icon"] {
+      color: #0284c7;
+
+      [data-color-scheme="dark"] & {
+        color: #38bdf8;
+      }
+    }
+  }
+
+  [data-slot="user-message-receipt-inner"] {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: default;
+  }
+
+  [data-slot="user-message-receipt-time"] {
+    font-family: var(--v2-font-family-sans);
+    font-size: 10.5px;
+    font-weight: 440;
+    letter-spacing: 0.01em;
+    color: var(--v2-text-text-faint);
+  }
+
+  [data-slot="user-message-receipt-icon"] {
+    display: block;
+    flex: none;
+  }
+
   /* Without hover the chevron always shows, so the first line keeps room for it instead of fading text under it. The
      float also widens a short bubble, so a one-word prompt stays readable. 20px spans the 20px button, less the 12px
      text padding it overlaps, plus a 4px gap at the 8px inset. */

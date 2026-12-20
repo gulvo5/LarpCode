@@ -42,6 +42,7 @@ const [notchHovered, setNotchHovered] = createSignal(false)
 const [notchExpanded, setNotchExpanded] = createSignal(false)
 const [notchPulseKey, setNotchPulseKey] = createSignal(0)
 const [notchBounds, setNotchBounds] = createSignal<NotchBounds | undefined>(undefined)
+const [notchMounted, setNotchMounted] = createSignal(false)
 
 function clearTimer(id: number) {
   const existing = timers.get(id)
@@ -128,9 +129,11 @@ export {
   notchBounds,
   notchExpanded,
   notchHovered,
+  notchMounted,
   notchPulseKey,
   notificationHistory,
   setNotchBounds,
   setNotchExpanded,
   setNotchHovered,
+  setNotchMounted,
 }

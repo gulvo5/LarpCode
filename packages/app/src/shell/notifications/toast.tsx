@@ -1,10 +1,10 @@
-import { type IconProps } from "@opencode/ui/icon"
-import { Toast, toaster, type ToastOptions } from "@opencode/ui/toast"
+import { Icon, type IconProps } from "@opencode/ui/icon"
+import { showToast as showUiToast, Toast, toaster, type ToastOptions } from "@opencode/ui/toast"
 import { createEffect } from "solid-js"
 import { Predicate } from "effect"
 import { useLanguage } from "@/runtime/i18n/language"
 import { acknowledgeLocalStorageNotice, localStorageNoticePending } from "@/runtime/persistence/storage"
-import { dismissNotchNotification, pushNotchNotification, type NotchVariant } from "./notch-store"
+import { dismissNotchNotification, notchMounted, pushNotchNotification, type NotchVariant } from "./notch-store"
 
 type AppToastOptions = Omit<ToastOptions, "icon" | "variant"> & {
   icon?: IconProps["name"]
@@ -40,6 +40,20 @@ function mapVariant(variant: AppToastOptions["variant"]): NotchVariant {
 }
 
 function showAppToast(options: AppToastOptions | string) {
+  if (!notchMounted()) {
+    if (Predicate.isString(options)) {
+      return showUiToast(options)
+    }
+
+    const iconName = options.icon ?? (options.variant === "success" ? "check" : undefined)
+
+    return showUiToast({
+      ...options,
+      variant: mapVariant(options.variant),
+      icon: iconName ? () => <Icon name={iconName} /> : undefined,
+    })
+  }
+
   if (Predicate.isString(options)) {
     return pushNotchNotification({
       title: options,

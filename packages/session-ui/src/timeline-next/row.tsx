@@ -30,7 +30,7 @@ import type { SessionUserActions, SessionUserAttachmentReference, SessionUserCom
 import { useData } from "../context"
 import { useSources } from "../context/sources"
 import { turnSources } from "../sources/sources"
-import { SessionReadToolGroup, SessionUserMessage } from "../message/current-message"
+import { SessionReadToolGroup, SessionUserMessage, userMessageReceiptStatuses } from "../message/current-message"
 import { FileChangeRuns, fileRuns, runDisclosureKey, ScriptChanges, taskAgentName } from "../tools/tool-renderer"
 import { SessionRetry } from "../components/session-retry"
 import { SessionError } from "../components/session-error"
@@ -277,6 +277,10 @@ export function createNextTimelineRowRenderer(input: {
     })
 
   const phase = (messageID: string) => viewTurnPhase(input.projection.turnPhaseByID().get(messageID) ?? IDLE_TURN_PHASE)
+
+  const receipts = createMemo(() =>
+    userMessageReceiptStatuses(input.projection.messageByID().values(), input.projection.activeMessageID()),
+  )
 
   const duration = (messageID: string) => {
     const user = input.projection.messageByID().get(messageID)
@@ -1220,6 +1224,7 @@ export function createNextTimelineRowRenderer(input: {
                       historicalAgent={context()?.agent ?? ""}
                       historicalModel={context()?.model ?? { id: "", providerID: "" }}
                       actions={input.actions}
+                      receipt={receipts().get(message().id)}
                       run={joined()}
                       latest={latestSent() === message().id}
                       runSnaps={runSnaps}

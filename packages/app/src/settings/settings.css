@@ -2531,3 +2531,77 @@ pre.settings-about-wordmark:not([data-piece="wordmark"]) {
 .settings-ascii-preview-art[data-piece="wordmark"] {
   font-size: 8px;
 }
+
+.settings-font-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.settings-uploaded-fonts-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-block: 12px;
+  border-bottom: 0.5px solid var(--v2-border-border-muted);
+}
+
+.settings-uploaded-fonts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-uploaded-fonts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings-uploaded-font-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--v2-background-bg-layer-01);
+  border: 0.5px solid var(--v2-border-border-muted);
+}
+
+.settings-uploaded-font-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 180px;
+  gap: 2px;
+}
+
+.settings-uploaded-font-preview {
+  font-size: 13.5px;
+  font-weight: 520;
+  line-height: 1.3;
+  color: var(--v2-text-text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-uploaded-font-sub {
+  font-size: 11px;
+  color: var(--v2-text-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-uploaded-font-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}

@@ -54,35 +54,54 @@ function defaultWhisperModelsDir() {
   return path.join(os.homedir(), ".larpcode", "whisper-models")
 }
 
-function isAllowedVoiceUrl(raw: string): boolean {
+/** Verifies that a whisper download or redirect target uses HTTPS on a trusted GitHub or Hugging Face host. */
+export function isAllowedVoiceUrl(raw: string): boolean {
   const parsed = URL.parse(raw)
+
   if (!parsed || parsed.protocol !== "https:") return false
+
   const host = parsed.hostname.toLowerCase()
+
   if (ALLOWED_VOICE_HOSTS.has(host)) return true
-  return host.endsWith(".githubusercontent.com") || host.endsWith(".huggingface.co")
+
+  return (
+    host.endsWith(".github.com") ||
+    host.endsWith(".githubusercontent.com") ||
+    host.endsWith(".huggingface.co") ||
+    host.endsWith(".hf.co")
+  )
 }
 
 async function fetchVoiceWithRedirects(url: string, signal: AbortSignal): Promise<Response | Error> {
   let current = url
+
   for (let hop = 0; hop < 8; hop++) {
     if (!isAllowedVoiceUrl(current)) {
       return new Error(`Blocked untrusted host in whisper download redirect: ${current}`)
     }
+
     const res = await fetch(current, {
       method: "GET",
       headers: { "User-Agent": "LarpCode-Desktop" },
       redirect: "manual",
       signal,
     }).catch((error) => (error instanceof Error ? error : new Error(String(error))))
+
     if (res instanceof Error) return res
+
     if (res.status >= 300 && res.status < 400) {
-      const location = res.headers.get("location")
+      const location = res.headers.get("location")?.trim()
+
+      await res.body?.cancel().catch(() => undefined)
       if (!location) return new Error(`Redirect (${res.status}) without Location header`)
+
       current = new URL(location, current).toString()
       continue
     }
+
     return res
   }
+
   return new Error("Too many redirects while downloading whisper asset")
 }
 
@@ -108,21 +127,39 @@ async function streamDownloadFile(input: {
     const totalBytes = Number(res.headers.get("content-length") || "0") || undefined
     const reader = res.body.getReader()
     const stream = fsSync.createWriteStream(partPath)
+    let streamError: Error | undefined
+
+    stream.on("error", (error) => {
+      streamError = error instanceof Error ? error : new Error(String(error))
+    })
+
     let downloadedBytes = 0
 
     const writeResult = await (async () => {
       for (;;) {
         const chunk = await reader.read()
+
         if (chunk.done) break
+        if (streamError) throw streamError
+
         stream.write(Buffer.from(chunk.value))
         downloadedBytes += chunk.value.byteLength
         const percent =
           totalBytes && totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : undefined
+
         voiceState = { phase: input.phase, percent, detail: input.detail }
       }
+
+      if (streamError) throw streamError
+
       await new Promise<void>((resolve, reject) => {
+        if (streamError) {
+          reject(streamError)
+          return
+        }
+
+        stream.once("error", reject)
         stream.end(() => resolve())
-        stream.on("error", reject)
       })
       await fs.rename(partPath, input.destPath)
       return true

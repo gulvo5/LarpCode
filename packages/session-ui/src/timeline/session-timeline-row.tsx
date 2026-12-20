@@ -39,6 +39,7 @@ import {
   SessionShellMessage,
   SessionUserMessage,
   currentContentDefaultOpen,
+  userMessageReceiptStatuses,
 } from "../message/current-message"
 import {
   AssistantReasoningContent,
@@ -309,6 +310,10 @@ export function createSessionTimelineRowRenderer(input: {
     })
 
   const phase = (messageID: string) => viewTurnPhase(input.projection.turnPhaseByID().get(messageID) ?? IDLE_TURN_PHASE)
+
+  const receipts = createMemo(() =>
+    userMessageReceiptStatuses(input.projection.messageByID().values(), input.projection.activeMessageID()),
+  )
 
   const duration = (messageID: string) => {
     const user = input.projection.messageByID().get(messageID)
@@ -1255,6 +1260,7 @@ export function createSessionTimelineRowRenderer(input: {
                       historicalAgent={context()?.agent ?? ""}
                       historicalModel={context()?.model ?? { id: "", providerID: "" }}
                       actions={input.actions}
+                      receipt={receipts().get(message().id)}
                       run={joined()}
                       latest={latestSent() === message().id}
                       runSnaps={runSnaps}

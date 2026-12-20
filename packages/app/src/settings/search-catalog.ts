@@ -357,6 +357,14 @@ export const clientSettings: Entry<SettingsRootTab>[] = [
   },
   {
     tab: "appearance",
+    label: "settings.appearance.dynamicNotch.title",
+    description: "settings.appearance.dynamicNotch.description",
+    target: "settings-dynamic-notch",
+    section: "settings.appearance.customTheme.section",
+    keywords: "dynamic notch island titlebar status indicator pill activity",
+  },
+  {
+    tab: "appearance",
     label: "settings.appearance.zenMode.title",
     description: "settings.appearance.zenMode.description",
     target: "settings-zen-mode",
