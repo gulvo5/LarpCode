@@ -147,7 +147,11 @@ const setup: Plugin.Setup<typeof definition> = (ctx) => {
     (): Command => ({
       id: "whats-new",
       title: ctx.t("command.whatsNew"),
-      hidden: !state()?.status || (state()?.status !== "downloading" && state()?.status !== "ready" && state()?.status !== "download-required"),
+      hidden:
+        !state()?.status ||
+        (state()?.status !== "downloading" && state()?.status !== "ready" && state()?.status !== "download-required")
+          ? true
+          : undefined,
       run: () => void preview(),
     }),
   )

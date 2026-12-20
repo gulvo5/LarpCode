@@ -219,6 +219,7 @@ function makeRoutes(
       const requestServices = Layer.merge(
         Layer.succeedContext(
           Context.pick(
+            Bus.Service,
             Database.Service,
             Credential.Service,
             PermissionSaved.Service,

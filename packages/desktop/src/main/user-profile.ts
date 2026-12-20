@@ -455,18 +455,15 @@ function cloneGitHubAccount(
 ): DesktopBackupGitHubAccount | undefined {
   if (!account) return undefined
 
-  const result: DesktopBackupGitHubAccount = {
+  return {
     login: account.login,
     avatarUrl: account.avatarUrl,
     htmlUrl: account.htmlUrl,
     scopes: [...account.scopes],
+    ...(account.name ? { name: account.name } : {}),
+    ...(account.bio ? { bio: account.bio } : {}),
+    ...(account.verifiedAt !== undefined ? { verifiedAt: account.verifiedAt } : {}),
   }
-
-  if (account.name) result.name = account.name
-  if (account.bio) result.bio = account.bio
-  if (account.verifiedAt !== undefined) result.verifiedAt = account.verifiedAt
-
-  return result
 }
 
 function cloneBackupProfile(
@@ -519,14 +516,13 @@ function cloneBackupMemoryItem(item: typeof BackupMemoryItemSchema.Type) {
 function cloneBackupMemory(memory: typeof BackupMemorySchema.Type | undefined): DesktopBackupState["memory"] | undefined {
   if (!memory) return undefined
 
-  const result: NonNullable<DesktopBackupState["memory"]> = {}
-  if (memory.enabled !== undefined) result.enabled = memory.enabled
-  if (memory.autoCapture !== undefined) result.autoCapture = memory.autoCapture
-  if (memory.maxInjectedChars !== undefined) result.maxInjectedChars = memory.maxInjectedChars
-  if (memory.prompted !== undefined) result.prompted = memory.prompted
-  if (memory.items) result.items = memory.items.map(cloneBackupMemoryItem)
-
-  return result
+  return {
+    ...(memory.enabled !== undefined ? { enabled: memory.enabled } : {}),
+    ...(memory.autoCapture !== undefined ? { autoCapture: memory.autoCapture } : {}),
+    ...(memory.maxInjectedChars !== undefined ? { maxInjectedChars: memory.maxInjectedChars } : {}),
+    ...(memory.prompted !== undefined ? { prompted: memory.prompted } : {}),
+    ...(memory.items ? { items: memory.items.map(cloneBackupMemoryItem) } : {}),
+  }
 }
 
 function mergeRecoveredProfile(

@@ -93,7 +93,8 @@ export const api: ElectronAPI = {
   setGeneratedImageNsfw: (input) => invoke("FilesSetGeneratedImageNsfw", input).then(mutable),
   deleteGeneratedImage: (input) => invoke("FilesDeleteGeneratedImage", input).then(mutable),
   getLocalVoiceStatus: () => invoke("FilesGetLocalVoiceStatus").then(mutable),
-  transcribeLocalAudio: (input) => invoke("FilesTranscribeLocalAudio", input).then(mutable),
+  transcribeLocalAudio: (input) =>
+    invoke("FilesTranscribeLocalAudio", { ...input, wavBytes: new Uint8Array(input.wavBytes) }).then(mutable),
   getWindowFocused: () => invoke("WindowGetFocused"),
   requestAttention: () => invoke("WindowRequestAttention"),
   requestMicrophone: () => invoke("WindowRequestMicrophone"),

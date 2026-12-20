@@ -10,9 +10,13 @@ import {
 import { parseHexColor } from "./custom-theme-css"
 import type { CustomThemeSetting } from "./model"
 
+function isHexColor(value: ColorValue): value is HexColor {
+  return !value.startsWith("var(--")
+}
+
 function resolveHex(value: ColorValue | undefined, tokens: ResolvedTheme, fallback: HexColor): HexColor {
   if (!value) return fallback
-  if (!value.startsWith("var(--")) return value
+  if (isHexColor(value)) return value
   const key = value.slice(6, -1)
   return resolveHex(tokens[key], tokens, fallback)
 }

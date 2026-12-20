@@ -249,7 +249,7 @@ describe("GooglePlugin OAuth", () => {
               }),
           },
         )
-        expect(resolved.id).toBe("gemini-2.5-flash")
+        expect(String(resolved.id)).toBe("gemini-2.5-flash")
       }),
     ),
   )

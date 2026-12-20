@@ -129,6 +129,9 @@ describe("settings schema", () => {
         errors: "nope-03",
         interfaceEnabled: true,
       },
+      memory: defaultSettings.memory,
+      profile: defaultSettings.profile,
+      rules: defaultSettings.rules,
     })
   })
 

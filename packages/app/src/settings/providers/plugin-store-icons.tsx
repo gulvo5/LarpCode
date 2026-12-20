@@ -1,4 +1,5 @@
-import { Icon, type IconName } from "@opencode/ui/icon"
+import { Icon } from "@opencode/ui/icon"
+import type { IconName } from "@opencode/ui/icons/catalog"
 import { createUniqueId } from "solid-js"
 
 /** Renders the official SVG brand emblem for curated Plugin Store integrations. */

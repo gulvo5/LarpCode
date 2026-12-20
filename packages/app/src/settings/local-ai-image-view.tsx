@@ -957,7 +957,7 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
                         when={item.previewUrl}
                         fallback={
                           <div class="local-ai-image-thumb-empty">
-                            <Icon name="photo" size="medium" />
+                            <Icon name="photo" size="normal" />
                           </div>
                         }
                       >

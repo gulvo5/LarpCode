@@ -66,7 +66,8 @@ const files = (
 
 const entries = (
   await Promise.all(
-    files.map(async (file) => {
+    files.map(async (raw) => {
+      const file = raw.replaceAll("\\", "/")
       const source = await Bun.file(path.join(repo(), file)).text()
       const exception = EXCEPTIONS.find(([re]) => re.test(file))?.[1]
       const allowed = allowedRanges(source)

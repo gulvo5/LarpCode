@@ -479,7 +479,7 @@ async function fetchModelBinaryWithRedirects(
   return new Error("Too many redirects while downloading model")
 }
 
-function pickBestHfWeightFile(siblings: ReadonlyArray<{ readonly rfilename?: string; readonly size?: number }> | undefined) {
+function pickBestHfWeightFile(siblings: ReadonlyArray<{ readonly rfilename?: string; readonly size?: number | null }> | undefined) {
   if (!siblings) return undefined
 
   const candidates = siblings

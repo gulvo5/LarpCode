@@ -259,7 +259,8 @@ export function createActiveSessionRegion(input: {
     revert.to(target.messageID, target.sessionID)
 
   const fork = useSessionFork()
-  const forkMessage: NonNullable<SessionUserActions["fork"]> = (target) => fork(target).then(() => undefined)
+  const forkMessage = (target: Parameters<NonNullable<SessionUserActions["fork"]>>[0]) =>
+    fork(target).then(() => undefined)
 
   const recalled = new Set<string>()
 

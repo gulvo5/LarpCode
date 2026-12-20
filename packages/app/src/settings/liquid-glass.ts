@@ -363,10 +363,10 @@ export function syncLiquidGlassSvgFilter(setting: LiquidGlassSetting): void {
   const depthEffect = Boolean(setting.depthEffect)
   const dispersion = clamp(setting.dispersion, 0, 1)
 
-  let svg = document.getElementById(LIQUID_GLASS_SVG_ID)
+  const existing = document.getElementById(LIQUID_GLASS_SVG_ID)
+  const svg = existing instanceof SVGSVGElement ? existing : document.createElementNS(SVG_NS, "svg")
 
-  if (!(svg instanceof SVGSVGElement)) {
-    svg = document.createElementNS(SVG_NS, "svg")
+  if (!(existing instanceof SVGSVGElement)) {
     svg.id = LIQUID_GLASS_SVG_ID
     svg.setAttribute("aria-hidden", "true")
     svg.style.position = "fixed"

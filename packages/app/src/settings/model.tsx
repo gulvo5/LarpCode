@@ -1021,19 +1021,17 @@ export const {
     })
 
     const buildBackupProfile = (state: UserProfileSettings): DesktopBackupProfile => {
-      let account: GitHubProfileAccount | undefined
-
-      if (state.githubAccount) {
-        account = {
-          login: state.githubAccount.login,
-          avatarUrl: state.githubAccount.avatarUrl,
-          htmlUrl: state.githubAccount.htmlUrl,
-          scopes: [...state.githubAccount.scopes],
-        }
-        if (state.githubAccount.name !== undefined) account.name = state.githubAccount.name
-        if (state.githubAccount.bio !== undefined) account.bio = state.githubAccount.bio
-        if (state.githubAccount.verifiedAt !== undefined) account.verifiedAt = state.githubAccount.verifiedAt
-      }
+      const account: GitHubProfileAccount | undefined = state.githubAccount
+        ? {
+            login: state.githubAccount.login,
+            avatarUrl: state.githubAccount.avatarUrl,
+            htmlUrl: state.githubAccount.htmlUrl,
+            scopes: [...state.githubAccount.scopes],
+            ...(state.githubAccount.name !== undefined ? { name: state.githubAccount.name } : {}),
+            ...(state.githubAccount.bio !== undefined ? { bio: state.githubAccount.bio } : {}),
+            ...(state.githubAccount.verifiedAt !== undefined ? { verifiedAt: state.githubAccount.verifiedAt } : {}),
+          }
+        : undefined
 
       const result: DesktopBackupProfile = {
         banner: state.banner,

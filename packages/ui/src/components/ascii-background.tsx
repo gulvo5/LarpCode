@@ -265,8 +265,8 @@ export function AsciiBackground(props: AsciiBackgroundProps) {
         : undefined
     io?.observe(container)
 
-    const unobserveReduced = observeReducedMotion((value) => {
-      reduced = value
+    const unobserveReduced = observeReducedMotion(() => {
+      reduced = prefersReducedMotion()
       sync()
     })
     document.addEventListener("visibilitychange", sync)

@@ -106,7 +106,7 @@ function isDarkHex(hex: HexColor): boolean {
 function filterOverrides<T extends ThemeVariant["overrides"] | ThemeVariant["v2Overrides"]>(
   entries: T,
   shouldOmit: (key: string) => boolean,
-): T {
+): T | undefined {
   if (!entries) return undefined
   const filtered: Array<[string, string]> = []
   for (const [key, value] of Object.entries(entries)) {

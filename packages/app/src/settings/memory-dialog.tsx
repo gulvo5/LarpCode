@@ -303,7 +303,7 @@ export function DialogMemory(props: DialogMemoryProps) {
               <div class="flex flex-wrap items-center gap-2">
                 <Select
                   appearance="small"
-                  options={hasProjectContext() ? [...MEMORY_SCOPES] : ["global"]}
+                  options={hasProjectContext() ? [...MEMORY_SCOPES] : (["global"] satisfies readonly MemoryScope[])}
                   current={draftScope()}
                   label={(scope) =>
                     scope === "global"

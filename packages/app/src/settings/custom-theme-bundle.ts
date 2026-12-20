@@ -43,15 +43,15 @@ export function serializeThemeBundle(input: {
     dim: input.background.dim,
     blur: input.background.blur,
     panelOpacity: input.background.panelOpacity,
+    ...(imageValue ? { image: imageValue } : {}),
   }
-  if (imageValue) background.image = imageValue
 
   const payload: ThemeBundle = {
     version: 1,
     customTheme: input.customTheme,
     background,
+    ...(input.name ? { name: input.name } : {}),
   }
-  if (input.name) payload.name = input.name
 
   return JSON.stringify(payload, null, 2)
 }

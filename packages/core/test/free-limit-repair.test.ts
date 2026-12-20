@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { SessionID } from "@opencode/schema/session-id"
 import { sql } from "drizzle-orm"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
+import { Global } from "@opencode/util/global"
 import { Database } from "../src/database/database"
 import { SessionFreeLimitRepair } from "../src/session/free-limit-repair"
 
@@ -41,7 +42,7 @@ describe("SessionFreeLimitRepair.reviveSession", () => {
       )
       const second = yield* SessionFreeLimitRepair.reviveSession(db, first!.sessionID)
       return { sessionID, first, seqRow, byPublic, second }
-    }).pipe(Effect.provide(Database.layer({ path: ":memory:" })))
+    }).pipe(Effect.provide(Database.layer({ path: ":memory:" }).pipe(Layer.provide(Global.layerWith({})))))
 
     const { sessionID, first, seqRow, byPublic, second } = await Effect.runPromise(prog)
     expect(first).not.toBeNull()

@@ -1,6 +1,7 @@
 import type { ExperimentalMcpAddInput, McpServer } from "@opencode/client/promise"
 import type { IconName } from "@opencode/ui/icons/catalog"
 import { Schema } from "effect"
+import { Persistence } from "@/runtime/persistence/schema"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import type { ServerScope } from "@/runtime/server/scope"
 
@@ -62,8 +63,8 @@ export const SavedStoreServerSchema = Schema.Struct({
 
 export type SavedStoreServer = typeof SavedStoreServerSchema.Type
 
-export const PluginStorePersistenceSchema = Schema.Struct({
-  servers: Schema.Array(SavedStoreServerSchema),
+export const PluginStorePersistenceSchema = Persistence.struct({
+  servers: Persistence.array(SavedStoreServerSchema),
 })
 
 export const PLUGIN_STORE_CATEGORIES: ReadonlyArray<{ id: StoreCategoryFilter; labelKey: string }> = [
@@ -900,9 +901,9 @@ export type PluginStoreDataSync = {
   readonly location: {
     readonly mcp: {
       readonly server: {
-        readonly list: (location?: { readonly directory?: string }) => McpServer[] | undefined
-        readonly invalidate: (location?: { readonly directory?: string }) => void
-        readonly sync: (location?: { readonly directory?: string }) => Promise<void>
+        readonly list: (location?: { readonly directory: string }) => McpServer[] | undefined
+        readonly invalidate: (location?: { readonly directory: string }) => void
+        readonly sync: (location?: { readonly directory: string }) => Promise<void>
       }
     }
   }

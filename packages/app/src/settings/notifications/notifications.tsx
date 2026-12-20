@@ -1,4 +1,4 @@
-import { Component, createMemo, createSignal, For, Show } from "solid-js"
+import { Component, createMemo, createSignal, For } from "solid-js"
 import { Button } from "@opencode/ui/button"
 import { Select } from "@opencode/ui/select"
 import { Switch } from "@opencode/ui/switch"

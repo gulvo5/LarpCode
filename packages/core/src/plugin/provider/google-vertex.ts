@@ -7,6 +7,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Bus } from "../../bus.js"
 import { Credential } from "../../credential.js"
+import { Integration } from "../../integration.js"
 import { Provider } from "../../provider.js"
 import { configuredSettings } from "./configured.js"
 import {
@@ -163,8 +164,9 @@ export const GoogleVertexPlugin = define({
       return {}
     })
     const selected = { settings: yield* load() }
+    const integrationID = Integration.ID.make(Provider.ID.googleVertex)
     const loadSavedClient = Effect.fn("GoogleVertexPlugin.loadSavedClient")(function* () {
-      const list = yield* credentials.list(Provider.ID.googleVertex)
+      const list = yield* credentials.list(integrationID)
       return rememberGoogleOAuthClient(list)
     })
     const remembered: { client: GoogleOAuthClientCredentials | undefined } = { client: yield* loadSavedClient() }
@@ -191,7 +193,7 @@ export const GoogleVertexPlugin = define({
       })
       editor.method.update(
         createGoogleOAuthMethod({
-          integrationID: Provider.ID.googleVertex,
+          integrationID,
           kind: "google-vertex",
           http,
           scopes: VERTEX_OAUTH_SCOPES,
@@ -263,7 +265,7 @@ export const GoogleVertexPlugin = define({
       }
     })
     yield* bus.subscribe([Credential.Event.Updated, Credential.Event.Switched]).pipe(
-      Stream.filter((event) => event.data.integrationID === Provider.ID.googleVertex),
+      Stream.filter((event) => event.data.integrationID === integrationID),
       Stream.runForEach(() =>
         Effect.gen(function* () {
           const next = yield* load()
