@@ -8,139 +8,142 @@ import type {
   TokenUsageInfo,
 } from "@opencode/client/promise"
 import {
+  COMPACT_MOBILE_PROVIDERS,
+  type CompactMobileProto,
+  type CompactMobileProviderRow,
+} from "./catalog.generated"
+import {
   mobileNativeHttpFetch,
   parseJsonObject,
   type JsonObject,
 } from "./bridge"
 
-export type MobileProviderProtocol = "openai-compatible" | "anthropic" | "gemini"
+export type MobileProviderProtocol = "openai-compatible" | "openai-responses" | "anthropic" | "gemini"
+
+export type MobileModelSpec = {
+  readonly id: string
+  readonly name: string
+  readonly family: string
+  readonly context: number
+  readonly output: number
+  readonly reasoning?: boolean
+  readonly free?: boolean
+  readonly input?: readonly string[]
+  readonly protocol?: MobileProviderProtocol
+  readonly baseUrl?: string
+}
 
 export type MobileProviderSpec = {
   readonly id: string
   readonly name: string
   readonly protocol: MobileProviderProtocol
   readonly defaultBaseUrl: string
-  readonly models: readonly {
-    readonly id: string
-    readonly name: string
-    readonly family: string
-    readonly context: number
-    readonly output: number
-    readonly reasoning?: boolean
-    readonly input?: readonly string[]
-  }[]
+  readonly models: readonly MobileModelSpec[]
   readonly defaultEndpointPlaceholder?: string
   readonly defaultModelPlaceholder?: string
   readonly optionalKey?: boolean
 }
 
+const PREFERRED_OPENCODE_FREE = [
+  "big-pickle",
+  "deepseek-v4.1-flash-free",
+  "muse-spark-1.3-contributor-free",
+  "glm-5-free",
+  "mimo-v2-flash-free",
+  "minimax-m3.1-flash-free",
+] as const
+
+const PREFERRED_OPENCODE_FREE_SET = new Set<string>(PREFERRED_OPENCODE_FREE)
+
+function decodeProtocol(code: CompactMobileProto): MobileProviderProtocol {
+  if (code === "a") return "anthropic"
+
+  if (code === "g") return "gemini"
+
+  if (code === "r") return "openai-responses"
+
+  return "openai-compatible"
+}
+
+function expandCompactProvider(row: CompactMobileProviderRow): MobileProviderSpec {
+  const [id, name, defProtoCode, defUrl, compactModels] = row
+  const defaultProto = decodeProtocol(defProtoCode)
+
+  const models: MobileModelSpec[] = compactModels.map((item) => {
+    const modelId = item[0]
+    const modelName = item[1]
+    const family = item[2]
+    const context = item[3]
+    const output = item[4]
+    const reasoning = item[5] === 1
+    const free = item[6] === 1
+    const hasImg = item[7] === 1
+    const protoCode = item[8]
+    const customUrl = item[9]
+
+    const model: MobileModelSpec = {
+      id: modelId,
+      name: modelName,
+      family,
+      context,
+      output,
+      input: hasImg ? ["text", "image"] : ["text"],
+      reasoning: reasoning ? true : undefined,
+      free: free ? true : undefined,
+      protocol: protoCode ? decodeProtocol(protoCode) : undefined,
+      baseUrl: customUrl || undefined,
+    }
+
+    return model
+  })
+
+  if (id === "lmstudio") {
+    return {
+      id,
+      name,
+      protocol: defaultProto,
+      defaultBaseUrl: defUrl || "http://127.0.0.1:1234/v1",
+      defaultEndpointPlaceholder: "http://192.168.1.50:1234/v1",
+      defaultModelPlaceholder: "local-model",
+      optionalKey: true,
+      models,
+    }
+  }
+
+  return {
+    id,
+    name,
+    protocol: defaultProto,
+    defaultBaseUrl: defUrl,
+    models,
+  }
+}
+
+const OLLAMA_MOBILE_PROVIDER: MobileProviderSpec = {
+  id: "ollama",
+  name: "Ollama / Custom OpenAI Server",
+  protocol: "openai-compatible",
+  defaultBaseUrl: "http://127.0.0.1:11434/v1",
+  defaultEndpointPlaceholder: "http://192.168.1.50:11434/v1",
+  defaultModelPlaceholder: "qwen2.5-coder:7b",
+  optionalKey: true,
+  models: [
+    { id: "qwen3:8b", name: "Qwen3 8B", family: "qwen", context: 131_072, output: 32_768, reasoning: true },
+    { id: "qwen2.5-coder:7b", name: "Qwen 2.5 Coder 7B", family: "qwen", context: 32_768, output: 8_192 },
+  ],
+}
+
 export const MOBILE_PROVIDERS: readonly MobileProviderSpec[] = [
-  {
-    id: "google",
-    name: "Google Gemini",
-    protocol: "gemini",
-    defaultBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
-    models: [
-      { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro", family: "gemini-pro", context: 1_048_576, output: 65_536, reasoning: true },
-      { id: "gemini-2.5-flash", name: "Gemini 2.5 Flash", family: "gemini-flash", context: 1_048_576, output: 65_536, reasoning: true },
-      { id: "gemini-2.5-flash-lite", name: "Gemini 2.5 Flash Lite", family: "gemini-flash", context: 1_048_576, output: 65_536 },
-      { id: "gemini-3-flash-preview", name: "Gemini 3 Flash Preview", family: "gemini-flash", context: 1_048_576, output: 65_536, reasoning: true },
-      { id: "gemini-3.1-pro-preview", name: "Gemini 3.1 Pro Preview", family: "gemini-pro", context: 1_048_576, output: 65_536, reasoning: true },
-    ],
-  },
-  {
-    id: "openai",
-    name: "OpenAI",
-    protocol: "openai-compatible",
-    defaultBaseUrl: "https://api.openai.com/v1",
-    models: [
-      { id: "gpt-4.1", name: "GPT-4.1", family: "gpt-4.1", context: 1_000_000, output: 32_768 },
-      { id: "gpt-4o", name: "GPT-4o", family: "gpt-4o", context: 128_000, output: 16_384 },
-      { id: "o4-mini", name: "o4-mini", family: "o4", context: 200_000, output: 100_000, reasoning: true },
-      { id: "gpt-5", name: "GPT-5", family: "gpt-5", context: 400_000, output: 128_000, reasoning: true },
-    ],
-  },
-  {
-    id: "anthropic",
-    name: "Anthropic",
-    protocol: "anthropic",
-    defaultBaseUrl: "https://api.anthropic.com/v1",
-    models: [
-      { id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5", family: "claude-sonnet", context: 200_000, output: 64_000, reasoning: true },
-      { id: "claude-opus-4-1", name: "Claude Opus 4.1", family: "claude-opus", context: 200_000, output: 32_000, reasoning: true },
-      { id: "claude-3-5-haiku-latest", name: "Claude 3.5 Haiku", family: "claude-haiku", context: 200_000, output: 8_192 },
-    ],
-  },
-  {
-    id: "openrouter",
-    name: "OpenRouter",
-    protocol: "openai-compatible",
-    defaultBaseUrl: "https://openrouter.ai/api/v1",
-    models: [
-      { id: "anthropic/claude-sonnet-4", name: "Claude Sonnet 4 (OpenRouter)", family: "claude", context: 200_000, output: 64_000, reasoning: true },
-      { id: "google/gemini-2.5-pro", name: "Gemini 2.5 Pro (OpenRouter)", family: "gemini", context: 1_048_576, output: 65_536, reasoning: true },
-      { id: "openai/gpt-4o", name: "GPT-4o (OpenRouter)", family: "gpt", context: 128_000, output: 16_384 },
-      { id: "deepseek/deepseek-r1", name: "DeepSeek R1 (OpenRouter)", family: "deepseek", context: 128_000, output: 32_768, reasoning: true },
-      { id: "qwen/qwen3-coder", name: "Qwen3 Coder (OpenRouter)", family: "qwen", context: 262_144, output: 65_536 },
-    ],
-  },
-  {
-    id: "deepseek",
-    name: "DeepSeek",
-    protocol: "openai-compatible",
-    defaultBaseUrl: "https://api.deepseek.com/v1",
-    models: [
-      { id: "deepseek-chat", name: "DeepSeek Chat", family: "deepseek", context: 128_000, output: 8_192 },
-      { id: "deepseek-reasoner", name: "DeepSeek Reasoner", family: "deepseek", context: 128_000, output: 65_536, reasoning: true },
-    ],
-  },
-  {
-    id: "groq",
-    name: "Groq",
-    protocol: "openai-compatible",
-    defaultBaseUrl: "https://api.groq.com/openai/v1",
-    models: [
-      { id: "llama-3.3-70b-versatile", name: "Llama 3.3 70B", family: "llama", context: 128_000, output: 32_768 },
-      { id: "qwen/qwen3-32b", name: "Qwen3 32B", family: "qwen", context: 131_072, output: 32_768, reasoning: true },
-    ],
-  },
-  {
-    id: "xai",
-    name: "xAI Grok",
-    protocol: "openai-compatible",
-    defaultBaseUrl: "https://api.x.ai/v1",
-    models: [
-      { id: "grok-3", name: "Grok 3", family: "grok", context: 131_072, output: 32_768 },
-      { id: "grok-3-mini", name: "Grok 3 Mini", family: "grok", context: 131_072, output: 32_768, reasoning: true },
-    ],
-  },
-  {
-    id: "ollama",
-    name: "Ollama / Custom OpenAI Server",
-    protocol: "openai-compatible",
-    defaultBaseUrl: "http://127.0.0.1:11434/v1",
-    defaultEndpointPlaceholder: "http://192.168.1.50:11434/v1",
-    defaultModelPlaceholder: "qwen2.5-coder:7b",
-    optionalKey: true,
-    models: [
-      { id: "qwen3:8b", name: "Qwen3 8B", family: "qwen", context: 131_072, output: 32_768, reasoning: true },
-      { id: "qwen2.5-coder:7b", name: "Qwen 2.5 Coder 7B", family: "qwen", context: 32_768, output: 8_192 },
-    ],
-  },
-  {
-    id: "lmstudio",
-    name: "LM Studio",
-    protocol: "openai-compatible",
-    defaultBaseUrl: "http://127.0.0.1:1234/v1",
-    defaultEndpointPlaceholder: "http://192.168.1.50:1234/v1",
-    defaultModelPlaceholder: "local-model",
-    optionalKey: true,
-    models: [],
-  },
+  ...COMPACT_MOBILE_PROVIDERS.map(expandCompactProvider),
+  OLLAMA_MOBILE_PROVIDER,
 ]
 
+const MOBILE_PROVIDER_MAP = new Map<string, MobileProviderSpec>(
+  MOBILE_PROVIDERS.map((spec) => [spec.id, spec]),
+)
+
 export function findMobileProviderSpec(providerID: string) {
-  return MOBILE_PROVIDERS.find((spec) => spec.id === providerID)
+  return MOBILE_PROVIDER_MAP.get(providerID)
 }
 
 function activeCredentialsFor(credentials: readonly CredentialEntry[], providerID: string) {
@@ -205,10 +208,24 @@ export function buildMobileProvidersAndModels(credentials: readonly CredentialEn
   const providers: ProviderInfo[] = []
   const models: ModelInfo[] = []
 
-  for (const spec of MOBILE_PROVIDERS) {
-    const entries = activeCredentialsFor(credentials, spec.id)
+  const credentialsByProvider = new Map<string, CredentialEntry[]>()
 
-    if (entries.length === 0) continue
+  for (const entry of credentials) {
+    const existing = credentialsByProvider.get(entry.integrationID)
+
+    if (existing) existing.push(entry)
+    else credentialsByProvider.set(entry.integrationID, [entry])
+  }
+
+  for (const spec of MOBILE_PROVIDERS) {
+    const entries = credentialsByProvider.get(spec.id) ?? []
+    const isOpencode = spec.id === "opencode"
+
+    if (entries.length === 0 && !isOpencode) continue
+
+    const hasExplicitOpencodeKey =
+      isOpencode &&
+      entries.some((entry) => entry.value.type !== "key" || (entry.value.key && entry.value.key !== "public"))
 
     providers.push({
       id: spec.id,
@@ -254,10 +271,25 @@ export function buildMobileProvidersAndModels(credentials: readonly CredentialEn
       }
     }
 
-    for (const model of spec.models) {
+    const orderedModels =
+      isOpencode && !hasExplicitOpencodeKey
+        ? [
+            ...PREFERRED_OPENCODE_FREE.flatMap((id) => {
+              const found = spec.models.find((m) => m.id === id)
+
+              return found ? [found] : []
+            }),
+            ...spec.models.filter((m) => !PREFERRED_OPENCODE_FREE_SET.has(m.id)),
+          ]
+        : spec.models
+
+    for (const model of orderedModels) {
+      if (isOpencode && !hasExplicitOpencodeKey && !model.free) continue
+
       if (seenModels.has(model.id)) continue
 
       seenModels.add(model.id)
+      const price = model.free ? 0 : 1
       models.push({
         id: model.id,
         modelID: model.id,
@@ -273,7 +305,7 @@ export function buildMobileProvidersAndModels(credentials: readonly CredentialEn
         },
         variants: model.reasoning ? [{ id: "high" }, { id: "medium" }] : [],
         time: { released: 0 },
-        cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
+        cost: [{ input: price, output: price, cache: { read: 0, write: 0 } }],
         status: "active",
         enabled: true,
         limit: { context: model.context, output: model.output },
@@ -433,7 +465,25 @@ export async function streamMobileLlmStep(options: {
   readonly signal: AbortSignal
   readonly callbacks: MobileStreamCallbacks
 }) {
-  const usable = options.credentials.filter((entry) => entry.integrationID === options.spec.id)
+  const modelSpec = options.spec.models.find((item) => item.id === options.modelID)
+  const stored = options.credentials.filter((entry) => entry.integrationID === options.spec.id)
+
+  const isOpencodeFreeFallback =
+    options.spec.id === "opencode" &&
+    stored.length === 0 &&
+    Boolean(modelSpec?.free || options.modelID.endsWith("-free") || options.modelID === "big-pickle")
+
+  const usable: readonly CredentialEntry[] = isOpencodeFreeFallback
+    ? [
+        {
+          id: "cred_opencode_public",
+          integrationID: "opencode",
+          label: "OpenCode Free",
+          active: true,
+          value: { type: "key", key: "public" },
+        },
+      ]
+    : stored
 
   if (usable.length === 0) {
     throw new MobileProviderHttpError(`Connect ${options.spec.name} with an API key first`, 401)
@@ -444,7 +494,7 @@ export async function streamMobileLlmStep(options: {
   // Rotate automatically across connected keys for the provider when rate-limited (429).
   for (const credential of usable) {
     try {
-      return await runSingleCredentialStream({ ...options, credential })
+      return await runSingleCredentialStream({ ...options, modelSpec, credential })
     } catch (error) {
       if (error instanceof MobileProviderHttpError && error.status === 429 && usable.length > 1) {
         lastError = error
@@ -460,6 +510,7 @@ export async function streamMobileLlmStep(options: {
 
 async function runSingleCredentialStream(options: {
   readonly spec: MobileProviderSpec
+  readonly modelSpec?: MobileModelSpec
   readonly credential: CredentialEntry
   readonly modelID: string
   readonly messages: readonly MobileTurnMessage[]
@@ -468,18 +519,24 @@ async function runSingleCredentialStream(options: {
   readonly callbacks: MobileStreamCallbacks
 }): Promise<MobileStepStreamResult> {
   const apiKey = options.credential.value.type === "key" ? options.credential.value.key : ""
+  const protocol = options.modelSpec?.protocol ?? options.spec.protocol
 
-  const baseUrl = (credentialMetadataString(options.credential, "baseUrl") ?? options.spec.defaultBaseUrl).replace(
-    /\/+$/,
-    "",
-  )
+  const baseUrl = (
+    credentialMetadataString(options.credential, "baseUrl") ??
+    options.modelSpec?.baseUrl ??
+    options.spec.defaultBaseUrl
+  ).replace(/\/+$/, "")
 
-  if (options.spec.protocol === "gemini") {
+  if (protocol === "gemini") {
     return streamGemini({ ...options, apiKey, baseUrl })
   }
 
-  if (options.spec.protocol === "anthropic") {
+  if (protocol === "anthropic") {
     return streamAnthropic({ ...options, apiKey, baseUrl })
+  }
+
+  if (protocol === "openai-responses") {
+    return streamOpenAIResponses({ ...options, apiKey, baseUrl })
   }
 
   return streamOpenAICompatible({ ...options, apiKey, baseUrl })
@@ -1258,6 +1315,267 @@ async function streamGemini(options: {
     reasoning,
     toolCalls,
     finishReason: toolCalls.length > 0 ? "tool-calls" : "stop",
+    tokens,
+  }
+}
+
+const ResponsesEventSchema = Schema.Struct({
+  type: Schema.String,
+  delta: Schema.optional(Schema.String),
+  item_id: Schema.optional(Schema.String),
+  output_index: Schema.optional(Schema.Number),
+  item: Schema.optional(
+    Schema.Struct({
+      id: Schema.optional(Schema.String),
+      type: Schema.optional(Schema.String),
+      call_id: Schema.optional(Schema.String),
+      name: Schema.optional(Schema.String),
+      arguments: Schema.optional(Schema.String),
+    }),
+  ),
+  response: Schema.optional(
+    Schema.Struct({
+      usage: Schema.optional(
+        Schema.Struct({
+          input_tokens: Schema.optional(Schema.Number),
+          output_tokens: Schema.optional(Schema.Number),
+        }),
+      ),
+    }),
+  ),
+})
+
+const decodeResponsesEvent = Schema.decodeUnknownOption(Schema.fromJsonString(ResponsesEventSchema))
+
+type ResponsesInputItem =
+  | { readonly role: "user" | "assistant"; readonly content: string }
+  | { readonly type: "function_call"; readonly call_id: string; readonly name: string; readonly arguments: string }
+  | { readonly type: "function_call_output"; readonly call_id: string; readonly output: string }
+
+type ResponsesRequestBody = {
+  model: string
+  input: ResponsesInputItem[]
+  stream: true
+  instructions?: string
+  tools?: Array<{
+    type: "function"
+    name: string
+    description: string
+    parameters: MobileToolDeclaration["parameters"]
+  }>
+}
+
+async function streamOpenAIResponses(options: {
+  readonly baseUrl: string
+  readonly apiKey: string
+  readonly modelID: string
+  readonly messages: readonly MobileTurnMessage[]
+  readonly tools: readonly MobileToolDeclaration[]
+  readonly signal: AbortSignal
+  readonly callbacks: MobileStreamCallbacks
+}): Promise<MobileStepStreamResult> {
+  const instructions = options.messages
+    .flatMap((msg) => (msg.role === "system" ? [msg.text] : []))
+    .join("\n\n")
+
+  const inputItems: ResponsesInputItem[] = []
+
+  for (const msg of options.messages) {
+    if (msg.role === "system") continue
+
+    if (msg.role === "user") {
+      inputItems.push({ role: "user", content: msg.text })
+      continue
+    }
+
+    if (msg.role === "assistant") {
+      if (msg.text) inputItems.push({ role: "assistant", content: msg.text })
+
+      for (const call of msg.toolCalls ?? []) {
+        inputItems.push({
+          type: "function_call",
+          call_id: call.id,
+          name: call.name,
+          arguments: call.inputText,
+        })
+      }
+
+      continue
+    }
+
+    inputItems.push({
+      type: "function_call_output",
+      call_id: msg.callId,
+      output: msg.output,
+    })
+  }
+
+  const body: ResponsesRequestBody = {
+    model: options.modelID,
+    input: inputItems,
+    stream: true,
+  }
+
+  if (instructions) body.instructions = instructions
+
+  if (options.tools.length > 0) {
+    body.tools = options.tools.map((tool) => ({
+      type: "function",
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.parameters,
+    }))
+  }
+
+  const headers = new Headers({
+    "content-type": "application/json",
+    accept: "text/event-stream",
+  })
+
+  if (options.apiKey && options.apiKey !== "local") {
+    headers.set("authorization", `Bearer ${options.apiKey}`)
+  }
+
+  const response = await mobileNativeHttpFetch(
+    `${options.baseUrl}/responses`,
+    {
+      method: "POST",
+      headers,
+      signal: options.signal,
+      body: JSON.stringify(body),
+    },
+    { stream: true },
+  )
+
+  if (!response.ok) {
+    const bodyText = await response.text().catch(() => "")
+
+    throw new MobileProviderHttpError(
+      bodyText || `Provider returned HTTP ${response.status}`,
+      response.status,
+      parseRetryAfterMs(response.headers),
+    )
+  }
+
+  let firstToken = false
+  let textStarted = false
+  let reasoningStarted = false
+  let text = ""
+  let reasoning = ""
+  let tokens = zeroTokens()
+  const activeCalls = new Map<string, { id: string; name: string; inputText: string }>()
+  const finishedTools: MobileToolCallOutput[] = []
+
+  for await (const raw of iterateSseJsonPayloads(response)) {
+    const event = Option.getOrUndefined(decodeResponsesEvent(raw))
+
+    if (!event) continue
+
+    if (event.type === "response.reasoning_summary_text.delta" && event.delta) {
+      if (!firstToken) {
+        firstToken = true
+        options.callbacks.onFirstToken()
+      }
+
+      if (!reasoningStarted) {
+        reasoningStarted = true
+        options.callbacks.onReasoningStart()
+      }
+
+      reasoning += event.delta
+      options.callbacks.onReasoningDelta(event.delta)
+    }
+
+    if (event.type === "response.output_text.delta" && event.delta) {
+      if (!firstToken) {
+        firstToken = true
+        options.callbacks.onFirstToken()
+      }
+
+      if (reasoningStarted) {
+        reasoningStarted = false
+        options.callbacks.onReasoningEnd(reasoning)
+      }
+
+      if (!textStarted) {
+        textStarted = true
+        options.callbacks.onTextStart()
+      }
+
+      text += event.delta
+      options.callbacks.onTextDelta(event.delta)
+    }
+
+    if (event.type === "response.output_item.added" && event.item?.type === "function_call") {
+      if (!firstToken) {
+        firstToken = true
+        options.callbacks.onFirstToken()
+      }
+
+      if (reasoningStarted) {
+        reasoningStarted = false
+        options.callbacks.onReasoningEnd(reasoning)
+      }
+
+      if (textStarted) {
+        textStarted = false
+        options.callbacks.onTextEnd(text)
+      }
+
+      const itemKey = event.item.id ?? String(event.output_index ?? activeCalls.size)
+      const callId = event.item.call_id ?? itemKey
+      const callName = event.item.name ?? "read"
+
+      activeCalls.set(itemKey, { id: callId, name: callName, inputText: "" })
+      options.callbacks.onToolInputStart(callId, callName)
+    }
+
+    if (event.type === "response.function_call_arguments.delta" && event.delta && event.item_id) {
+      const current = activeCalls.get(event.item_id)
+
+      if (current) {
+        current.inputText += event.delta
+        options.callbacks.onToolInputDelta(current.id, event.delta)
+      }
+    }
+
+    if (event.type === "response.output_item.done" && event.item?.type === "function_call") {
+      const itemKey = event.item.id ?? String(event.output_index ?? "")
+      const current = activeCalls.get(itemKey)
+
+      if (current) {
+        const finalArgs = current.inputText || event.item.arguments || "{}"
+        options.callbacks.onToolInputEnd(current.id, finalArgs)
+        finishedTools.push({ id: current.id, name: current.name, inputText: finalArgs })
+        activeCalls.delete(itemKey)
+      }
+    }
+
+    if (event.type === "response.completed" && event.response?.usage) {
+      tokens = {
+        input: event.response.usage.input_tokens ?? tokens.input,
+        output: event.response.usage.output_tokens ?? tokens.output,
+        reasoning: 0,
+        cache: { read: 0, write: 0 },
+      }
+    }
+  }
+
+  if (reasoningStarted) options.callbacks.onReasoningEnd(reasoning)
+
+  if (textStarted) options.callbacks.onTextEnd(text)
+
+  for (const leftover of activeCalls.values()) {
+    const finalArgs = leftover.inputText || "{}"
+    options.callbacks.onToolInputEnd(leftover.id, finalArgs)
+    finishedTools.push({ id: leftover.id, name: leftover.name, inputText: finalArgs })
+  }
+
+  return {
+    text,
+    reasoning,
+    toolCalls: finishedTools,
+    finishReason: finishedTools.length > 0 ? "tool-calls" : "stop",
     tokens,
   }
 }

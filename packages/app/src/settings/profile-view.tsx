@@ -4,7 +4,7 @@ import { Icon } from "@opencode/ui/icon"
 import { IconButton } from "@opencode/ui/icon-button"
 import { Switch } from "@opencode/ui/switch"
 import { TextInput } from "@opencode/ui/text-input"
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, type JSX, Show } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
 import { ExternalLink } from "@/runtime/platform/external-link"
 import { usePlatform } from "@/runtime/platform/platform"
@@ -52,7 +52,7 @@ function statusLabelKey(status: ProfileStatus) {
 }
 
 /** Profile settings tab for banner, status indicator, avatar, nickname, backup, and global GitHub MCP. */
-export function SettingsProfile() {
+export function SettingsProfile(props: { offline?: boolean; headerAction?: JSX.Element }) {
   const language = useLanguage()
   const settings = useSettings()
   const platform = usePlatform()
@@ -266,8 +266,15 @@ export function SettingsProfile() {
   return (
     <>
       <div class="settings-tab-header">
-        <h2 class="settings-tab-title">{language.t("settings.tab.profile")}</h2>
-        <p class="settings-tab-subtitle">{language.t("settings.profile.subtitle")}</p>
+        <div class="settings-tab-header-row">
+          <div class="flex min-w-0 flex-col gap-1">
+            <h2 class="settings-tab-title">{language.t("settings.tab.profile")}</h2>
+            <p class="settings-tab-subtitle">{language.t("settings.profile.subtitle")}</p>
+          </div>
+          <Show when={props.headerAction}>
+            {(action) => <div class="settings-tab-header-actions">{action()}</div>}
+          </Show>
+        </div>
       </div>
 
       <div class="settings-tab-body profile-tab-body">
@@ -676,7 +683,7 @@ export function SettingsProfile() {
 
         <ProfileGitAndReposSection />
 
-        <ProfileAlbumSection />
+        <ProfileAlbumSection offline={props.offline} />
 
         <div class="settings-section" data-action="settings-profile-backup">
           <h3 class="settings-section-title">{language.t("settings.profile.backup.title")}</h3>

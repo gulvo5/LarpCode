@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { MOBILE_LOCAL_SERVER_URL, base64ToBytes, bytesToBase64, type MobileNativeBridge } from "./bridge"
 import { applyTextEdit, buildFileDiffStats } from "./diff"
-import { buildMobileProvidersAndModels } from "./providers"
+import { MOBILE_PROVIDERS, buildMobileProvidersAndModels } from "./providers"
 import { createMobileServerHandler } from "./server"
 import { executeMobileTool, mobileToolDeclarations, type MobileToolMutationBackup } from "./tools"
 
@@ -390,17 +390,70 @@ describe("mobile standalone server", () => {
     expect(deniedDelete.ok).toBe(false)
   })
 
-  test("serves fast direct egress status and exposes synced LM Studio & Ollama models in catalog", async () => {
+  test("serves full egress state, proxy/select/patch/reset routes, PC providers and opencode free models", async () => {
     const bridge = createMemoryBridge()
     const handle = createMobileServerHandler(bridge)
 
     const egressRes = await handle(new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/egress`))
     expect(egressRes.status).toBe(200)
-    expect((await egressRes.json()).activeProvider).toBe("direct")
+    const egressState = await egressRes.json()
+    expect(egressState.activeProvider).toBe("ipv6")
+    expect(egressState.spoof).toBeDefined()
+    expect(egressState.spoof.userAgent).toBeNull()
+    expect(Array.isArray(egressState.spoof.userAgents)).toBe(true)
+
+    const patchRes = await handle(
+      new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/egress`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ spoof: { enabled: true, userAgent: "CustomAgent/1.0" }, maxAttempts: 5 }),
+      }),
+    )
+    expect(patchRes.status).toBe(200)
+    const patched = await patchRes.json()
+    expect(patched.spoof.enabled).toBe(true)
+    expect(patched.spoof.userAgent).toBe("CustomAgent/1.0")
+    expect(patched.maxAttempts).toBe(5)
+
+    const selectCustomRes = await handle(
+      new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/egress/select`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ mode: "custom", url: "socks5://127.0.0.1:9050" }),
+      }),
+    )
+    expect(selectCustomRes.status).toBe(200)
+    const selectedCustom = await selectCustomRes.json()
+    expect(selectedCustom.enabled).toBe(true)
+    expect(selectedCustom.activeProvider).toBe("custom")
+    expect(selectedCustom.active).toBe("socks5://127.0.0.1:9050")
+
+    const refreshRes = await handle(
+      new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/egress/refresh`, { method: "POST" }),
+    )
+    expect(refreshRes.status).toBe(200)
+
+    const resetRes = await handle(
+      new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/egress/reset`, { method: "POST" }),
+    )
+    expect(resetRes.status).toBe(200)
+    expect((await resetRes.json()).activeProvider).toBe("ipv6")
 
     const ipRes = await handle(new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/egress/ip`))
     expect(ipRes.status).toBe(200)
     expect((await ipRes.json()).via).toBe("iPhone Direct")
+
+    const supportRes = await handle(new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/egress/support`))
+    expect(supportRes.status).toBe(200)
+    expect((await supportRes.json()).platform).toBe("ios")
+
+    expect(MOBILE_PROVIDERS.length).toBeGreaterThanOrEqual(300)
+    expect(MOBILE_PROVIDERS.some((item) => item.id === "opencode")).toBe(true)
+    expect(MOBILE_PROVIDERS.some((item) => item.id === "opencode-go")).toBe(true)
+
+    const keylessCatalog = buildMobileProvidersAndModels([])
+    expect(keylessCatalog.providers.some((item) => item.id === "opencode")).toBe(true)
+    expect(keylessCatalog.models.some((item) => item.providerID === "opencode" && item.id === "big-pickle")).toBe(true)
 
     const catalog = buildMobileProvidersAndModels([
       {

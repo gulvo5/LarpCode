@@ -5,7 +5,7 @@ import { Select } from "@opencode/ui/select"
 import { Switch } from "@opencode/ui/switch"
 import { TextInput } from "@opencode/ui/text-input"
 import { Textarea } from "@opencode/ui/textarea"
-import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createSignal, For, type JSX, on, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { type EgressController, useEgressController } from "@/egress/controller"
 import { EgressPanel } from "@/egress/panel"
@@ -26,7 +26,7 @@ const fingerprintPresets = ["chrome", "firefox", "safari", "edge", "chrome-andro
  * The LarpCode page controls the server's outbound requests and exit path. Changes apply to the running server.
  */
 /** `controller` stands in for the server-backed one in stories. */
-export function SettingsIii(props: { controller?: EgressController }) {
+export function SettingsIii(props: { controller?: EgressController; headerAction?: JSX.Element }) {
   const language = useLanguage()
   const egress = props.controller ?? useEgressController()
   const profiles = useEgressProfiles(egress)
@@ -125,9 +125,14 @@ export function SettingsIii(props: { controller?: EgressController }) {
   return (
     <>
       <div class="settings-tab-header">
-        <div class="flex flex-col gap-1">
-          <h2 class="settings-tab-title">{language.t("settings.tab.iii")}</h2>
-          <span class="text-11-regular text-v2-text-text-muted">{language.t("settings.iii.description")}</span>
+        <div class="settings-tab-header-row">
+          <div class="flex min-w-0 flex-col gap-1">
+            <h2 class="settings-tab-title">{language.t("settings.tab.iii")}</h2>
+            <span class="text-11-regular text-v2-text-text-muted">{language.t("settings.iii.description")}</span>
+          </div>
+          <Show when={props.headerAction}>
+            {(action) => <div class="settings-tab-header-actions">{action()}</div>}
+          </Show>
         </div>
       </div>
 

@@ -664,6 +664,7 @@ function updateTask(
 ) {
   activeTask = {
     ...activeTask,
+    error: patch.phase === "error" ? activeTask.error : undefined,
     ...patch,
     updatedAt: Date.now(),
   }
@@ -843,6 +844,15 @@ export async function pullMobileLocalModel(input: {
         error: `Сервер Ollama не найден (${ollamaUrl}). Для прямой загрузки на iPhone выберите модель из каталога HuggingFace (например, Qwen 3.5) или укажите hf.co/owner/repo.`,
       })
     }
+
+    updateTask({
+      taskId,
+      phase: "pulling_model",
+      modelTag,
+      percent: 0,
+      detail: "resolving_gguf",
+      error: undefined,
+    })
 
     const infoRaw = await fetchTextWithTimeout(
       `https://huggingface.co/api/models/${hfSpec.repo}?expand[]=siblings`,

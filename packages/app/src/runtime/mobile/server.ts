@@ -2,6 +2,9 @@ import { Match, Option, Predicate, Schema } from "effect"
 import type {
   AgentInfo,
   CredentialEntry,
+  EgressExit,
+  EgressState,
+  EgressSupportCheck,
   FileDiffInfo,
   FileSystemEntry,
   ModelRef,
@@ -31,6 +34,7 @@ import {
   bytesToBase64,
   getMobileNativeBridge,
   isJsonObject,
+  mobileNativeHttpFetch,
   parseJsonObject,
   readJsonBoolean,
   readJsonNumber,
@@ -376,6 +380,72 @@ function makeDefaultState(paths: MobileNativePaths): MobilePersistedState {
   }
 }
 
+function createInitialEgressState(): EgressState {
+  return {
+    enabled: false,
+    active: null,
+    activeTier: null,
+    activeProvider: "ipv6",
+    standbyProvider: null,
+    standbyReady: false,
+    warpPoolSize: 1,
+    autoRotate429: true,
+    lastFailover: null,
+    country: null,
+    strategy: "sticky",
+    torBridges: false,
+    proxies: [],
+    spoof: {
+      enabled: false,
+      userAgent: null,
+      userAgents: [],
+      acceptLanguage: "en-US,en;q=0.9",
+      fingerprintPresets: ["safari-ios"],
+    },
+    stickyTTL: 300_000,
+    maxAttempts: 3,
+    jitterMin: 0,
+    jitterMax: 0,
+    hostPacingMs: 0,
+    circuitThreshold: 3,
+    circuitCooldownMs: 60_000,
+    rateLimits: [],
+    accountTokens: 0,
+    accounts: [],
+    stats: {
+      attempts: 0,
+      failures: 0,
+      failovers: 0,
+      proxies: [],
+    },
+  }
+}
+
+function asEgressProvider(value: string | undefined): EgressState["activeProvider"] {
+  if (
+    value === "ipv6" ||
+    value === "tor" ||
+    value === "warp" ||
+    value === "psiphon" ||
+    value === "lantern" ||
+    value === "i2p" ||
+    value === "vpngate" ||
+    value === "custom"
+  ) {
+    return value
+  }
+
+  return null
+}
+
+function readStringArray(record: JsonObject, key: string) {
+  const raw = record[key]
+
+  if (!Array.isArray(raw)) return undefined
+
+  return raw.filter((item): item is string => Predicate.isString(item))
+}
+
 class MobileAgentRuntime {
   private readonly bridge: MobileNativeBridge
   private paths: MobileNativePaths | undefined
@@ -386,6 +456,16 @@ class MobileAgentRuntime {
   private readonly activeRuns = new Map<string, ActiveRun>()
   private readonly scheduledDrains = new Set<string>()
   private readonly pendingPermissions = new Map<string, PendingPermissionWaiter>()
+  private egressState: EgressState = createInitialEgressState()
+  private lastEgressExit: EgressExit = {
+    ip: "127.0.0.1",
+    country: null,
+    via: "iPhone Direct",
+    tier: null,
+    quotaState: "ok",
+    ms: 1,
+  }
+  private lastEgressProbeAt = 0
 
   constructor(bridge: MobileNativeBridge) {
     this.bridge = bridge
@@ -2182,51 +2262,252 @@ class MobileAgentRuntime {
     }
 
     if (method === "GET" && pathname === "/api/experimental/egress") {
-      return jsonResponse({
-        enabled: false,
-        activeProvider: "direct",
-        torBridges: false,
-        autoRotate429: false,
-        warpPoolSize: 1,
-        proxies: [],
-      })
+      return jsonResponse(this.egressState)
+    }
+
+    if (method === "PATCH" && pathname === "/api/experimental/egress") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const strategy = readJsonString(body, "strategy")
+
+      if (strategy === "sticky" || strategy === "rotate" || strategy === "random") {
+        this.egressState.strategy = strategy
+      }
+
+      const stickyTTL = readJsonNumber(body, "stickyTTL")
+
+      if (stickyTTL !== undefined) this.egressState.stickyTTL = Math.max(0, stickyTTL)
+
+      const maxAttempts = readJsonNumber(body, "maxAttempts")
+
+      if (maxAttempts !== undefined) this.egressState.maxAttempts = Math.max(1, Math.round(maxAttempts))
+
+      const torBridges = readJsonBoolean(body, "torBridges")
+
+      if (torBridges !== undefined) this.egressState.torBridges = torBridges
+
+      if ("country" in body) {
+        this.egressState.country = readJsonString(body, "country") ?? null
+      }
+
+      if ("standbyProvider" in body) {
+        this.egressState.standbyProvider = asEgressProvider(readJsonString(body, "standbyProvider"))
+      }
+
+      const warpPoolSize = readJsonNumber(body, "warpPoolSize")
+
+      if (warpPoolSize !== undefined) this.egressState.warpPoolSize = Math.max(1, Math.min(4, Math.round(warpPoolSize)))
+
+      const autoRotate429 = readJsonBoolean(body, "autoRotate429")
+
+      if (autoRotate429 !== undefined) this.egressState.autoRotate429 = autoRotate429
+
+      const jitterMin = readJsonNumber(body, "jitterMin")
+
+      if (jitterMin !== undefined) this.egressState.jitterMin = Math.max(0, jitterMin)
+
+      const jitterMax = readJsonNumber(body, "jitterMax")
+
+      if (jitterMax !== undefined) this.egressState.jitterMax = Math.max(0, jitterMax)
+
+      const hostPacingMs = readJsonNumber(body, "hostPacingMs")
+
+      if (hostPacingMs !== undefined) this.egressState.hostPacingMs = Math.max(0, hostPacingMs)
+
+      const circuitThreshold = readJsonNumber(body, "circuitThreshold")
+
+      if (circuitThreshold !== undefined) this.egressState.circuitThreshold = Math.max(1, Math.round(circuitThreshold))
+
+      const circuitCooldownMs = readJsonNumber(body, "circuitCooldownMs")
+
+      if (circuitCooldownMs !== undefined) this.egressState.circuitCooldownMs = Math.max(0, circuitCooldownMs)
+
+      const tokens = readStringArray(body, "accountTokens")
+
+      if (tokens !== undefined) this.egressState.accountTokens = tokens.length
+
+      const spoof = readJsonObject(body, "spoof")
+
+      if (spoof) {
+        const enabled = readJsonBoolean(spoof, "enabled")
+
+        if (enabled !== undefined) this.egressState.spoof.enabled = enabled
+
+        if ("userAgent" in spoof) {
+          this.egressState.spoof.userAgent = readJsonString(spoof, "userAgent") ?? null
+        }
+
+        const acceptLanguage = readJsonString(spoof, "acceptLanguage")
+
+        if (acceptLanguage !== undefined) this.egressState.spoof.acceptLanguage = acceptLanguage
+
+        const userAgents = readStringArray(spoof, "userAgents")
+
+        if (userAgents !== undefined) this.egressState.spoof.userAgents = userAgents
+
+        const presets = readStringArray(spoof, "fingerprintPresets")
+
+        if (presets !== undefined) {
+          const valid = presets.filter(
+            (item): item is EgressState["spoof"]["fingerprintPresets"][number] =>
+              item === "chrome" ||
+              item === "firefox" ||
+              item === "safari" ||
+              item === "edge" ||
+              item === "chrome-android" ||
+              item === "safari-ios",
+          )
+
+          this.egressState.spoof.fingerprintPresets = valid
+        }
+      }
+
+      return jsonResponse(this.egressState)
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/egress/select") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const mode = asEgressProvider(readJsonString(body, "mode"))
+      const proxyUrl = readJsonString(body, "url")?.trim()
+      const bridges = readJsonBoolean(body, "bridges")
+
+      if (bridges !== undefined) this.egressState.torBridges = bridges
+
+      if ("country" in body) {
+        this.egressState.country = readJsonString(body, "country") ?? null
+      }
+
+      if ("standby" in body) {
+        this.egressState.standbyProvider = asEgressProvider(readJsonString(body, "standby"))
+      }
+
+      if (!mode || mode === "ipv6") {
+        this.egressState.enabled = false
+        this.egressState.active = null
+        this.egressState.activeTier = null
+        this.egressState.activeProvider = "ipv6"
+
+        return jsonResponse(this.egressState)
+      }
+
+      if (mode === "custom") {
+        if (proxyUrl) {
+          if (!this.egressState.proxies.some((item) => item.url === proxyUrl)) {
+            this.egressState.proxies.push({
+              url: proxyUrl,
+              label: proxyUrl,
+              tier: "custom",
+              provider: "custom",
+              weight: 1,
+              healthy: true,
+            })
+          }
+
+          this.egressState.enabled = true
+          this.egressState.active = proxyUrl
+          this.egressState.activeTier = "custom"
+          this.egressState.activeProvider = "custom"
+        }
+
+        return jsonResponse(this.egressState)
+      }
+
+      return apiError(
+        400,
+        "InvalidRequestError",
+        "Встроенные туннели Tor/WARP/Psiphon недоступны в песочнице iOS; используйте Напрямую или Свой прокси.",
+      )
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/egress/proxy") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const proxyUrl = readJsonString(body, "url")?.trim()
+
+      if (!proxyUrl) return apiError(400, "InvalidRequestError", "Missing proxy url")
+
+      if (!this.egressState.proxies.some((item) => item.url === proxyUrl)) {
+        this.egressState.proxies.push({
+          url: proxyUrl,
+          label: proxyUrl,
+          tier: "custom",
+          provider: "custom",
+          weight: 1,
+          healthy: true,
+        })
+      }
+
+      return jsonResponse(this.egressState)
+    }
+
+    if (method === "DELETE" && pathname === "/api/experimental/egress/proxy") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const proxyUrl = readJsonString(body, "url")?.trim() ?? ""
+
+      this.egressState.proxies = this.egressState.proxies.filter((item) => item.url !== proxyUrl)
+
+      if (this.egressState.active === proxyUrl) {
+        this.egressState.enabled = false
+        this.egressState.active = null
+        this.egressState.activeTier = null
+        this.egressState.activeProvider = "ipv6"
+      }
+
+      return jsonResponse(this.egressState)
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/egress/reset") {
+      this.egressState.enabled = false
+      this.egressState.active = null
+      this.egressState.activeTier = null
+      this.egressState.activeProvider = "ipv6"
+      this.egressState.proxies = []
+
+      return jsonResponse(this.egressState)
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/egress/public-feed") {
+      return jsonResponse(this.egressState)
     }
 
     if (method === "GET" && pathname === "/api/experimental/egress/ip") {
-      return jsonResponse({
-        ip: "127.0.0.1",
-        country: null,
-        via: "iPhone Direct",
-        tier: null,
-        quotaState: "ok",
-        ms: 1,
-      })
+      const exit = await this.probeEgressExit(false)
+
+      return jsonResponse(exit)
     }
 
     if (method === "POST" && pathname === "/api/experimental/egress/refresh") {
+      const previousIp = this.lastEgressExit.ip
+      const exit = await this.probeEgressExit(true)
+      const changed = previousIp && exit.ip ? previousIp !== exit.ip : false
+
       return jsonResponse({
-        changed: false,
-        state: {
-          enabled: false,
-          activeProvider: "direct",
-          torBridges: false,
-          autoRotate429: false,
-          warpPoolSize: 1,
-          proxies: [],
-        },
-        exit: {
-          ip: "127.0.0.1",
-          country: null,
-          via: "iPhone Direct",
-          tier: null,
-          quotaState: "ok",
-          ms: 1,
-        },
+        changed,
+        state: this.egressState,
+        exit,
       })
     }
 
-    if (method === "GET" && pathname === "/api/experimental/egress/support") {
-      return jsonResponse({ supported: true, direct: true, ipv6: false, providers: [] })
+    if (
+      (method === "GET" && pathname === "/api/experimental/egress/support") ||
+      (method === "POST" && pathname === "/api/experimental/egress/enable-ipv6")
+    ) {
+      const support: EgressSupportCheck = {
+        platform: "ios",
+        supported: true,
+        ipv6Enabled: true,
+        ipv6Addresses: [],
+        disabledAdapters: [],
+        enableCommand: null,
+        vpnDetected: false,
+        vpnAdapters: [],
+        exitIp: this.lastEgressExit.ip,
+        exitIsp: null,
+        exitAsn: null,
+        exitIsHosting: false,
+        exitIsProxy: false,
+        reasons: [],
+      }
+
+      return jsonResponse(support)
     }
 
     if (method === "GET" && pathname === "/api/vcs") {
@@ -3082,6 +3363,7 @@ class MobileAgentRuntime {
     if (baseUrl) {
       const normalized = `${baseUrl.replace(/\/+$/, "").replace(/\/v1$/i, "")}/v1`
       const cleanModels = (input.models ?? []).map((item) => item.trim()).filter(Boolean)
+
       const firstDefault =
         input.defaultModel && input.defaultModel.startsWith(`${input.providerID}/`)
           ? input.defaultModel.slice(input.providerID.length + 1)
@@ -3094,6 +3376,7 @@ class MobileAgentRuntime {
       if (firstDefault) metadata.modelId = firstDefault
 
       const credId = `cred_local_${input.providerID}`
+
       const nextEntry: CredentialEntry = {
         id: credId,
         integrationID: input.providerID,
@@ -3139,6 +3422,77 @@ class MobileAgentRuntime {
       key: chosen.value.key,
       metadata: chosen.value.metadata,
     }
+  }
+
+  /** Probes current outbound IPv4/IPv6 exit address when online on iPhone, or returns cached direct exit immediately. */
+  async probeEgressExit(force: boolean): Promise<EgressExit> {
+    const via = this.egressState.active ?? "iPhone Direct"
+    const tier = this.egressState.activeTier
+    const now = Date.now()
+
+    if (!force && now - this.lastEgressProbeAt < 15_000) {
+      return { ...this.lastEgressExit, via, tier }
+    }
+
+    if (!getMobileNativeBridge()) {
+      this.lastEgressExit = {
+        ip: this.lastEgressExit.ip ?? "127.0.0.1",
+        country: this.egressState.country,
+        via,
+        tier,
+        quotaState: "ok",
+        ms: 1,
+      }
+      this.lastEgressProbeAt = now
+
+      return this.lastEgressExit
+    }
+
+    const startedAt = Date.now()
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 2200)
+
+    try {
+      const res = await mobileNativeHttpFetch("https://api.ipify.org?format=json", {
+        method: "GET",
+        signal: controller.signal,
+      })
+
+      if (res.ok) {
+        const parsed = parseJsonObject(await res.text())
+        const ip = parsed ? readJsonString(parsed, "ip") : undefined
+
+        if (ip) {
+          this.lastEgressExit = {
+            ip,
+            country: this.egressState.country,
+            via,
+            tier,
+            quotaState: "ok",
+            ms: Math.max(1, Date.now() - startedAt),
+          }
+          this.lastEgressProbeAt = Date.now()
+
+          return this.lastEgressExit
+        }
+      }
+    } catch {
+      // Offline / unreachable probe keeps cached local exit without blocking UI.
+    } finally {
+      clearTimeout(timer)
+    }
+
+    this.lastEgressExit = {
+      ip: this.lastEgressExit.ip ?? "127.0.0.1",
+      country: this.egressState.country,
+      via,
+      tier,
+      quotaState: "ok",
+      ms: Math.max(1, Date.now() - startedAt),
+    }
+    this.lastEgressProbeAt = Date.now()
+
+    return this.lastEgressExit
   }
 
   /** Expose loaded provider catalog count for diagnostics. */

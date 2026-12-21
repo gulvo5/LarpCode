@@ -466,7 +466,7 @@ export function Composer(props: {
         exitShellKeybind={[formatKeybind("esc", language.t)]}
         suggestionBoundary={props.suggestionBoundary}
         modelControl={
-          <div class="flex items-center gap-0.5">
+          <div class="flex min-w-0 max-w-full flex-wrap items-center gap-0.5">
             <Tooltip
               placement="top"
               value={`${language.t("composer.permissions.label")}: ${language.t(`composer.permissions.${settings.permissions.mode()}`)}`}

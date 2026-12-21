@@ -54,6 +54,7 @@ export const SettingsServerList: Component<{
   selected?: string
   onAddServer: () => void
   onServerChange: (server: ServerConnection.Any) => void
+  onServerSelect?: (server: ServerConnection.Any) => void
 }> = (props) => {
   const language = useLanguage()
 
@@ -72,7 +73,9 @@ export const SettingsServerList: Component<{
               <SettingsList>
                 <ServerConnectionRow
                   entry={entry}
+                  selected={entry.key === props.selected}
                   onServerChange={props.onServerChange}
+                  onServerSelect={props.onServerSelect}
                   shellMenu
                   action={entry.key === props.selected ? undefined : `settings-shell:${entry.key}`}
                 />
@@ -105,7 +108,9 @@ function SettingsServersHeader(props: { title: string; onAddServer: () => void }
 
 function ServerConnectionRow(props: {
   entry: SettingsServer
+  selected?: boolean
   onServerChange?: (server: ServerConnection.Any) => void
+  onServerSelect?: (server: ServerConnection.Any) => void
   shellMenu?: boolean
   /** Search reveals the row with the default action; the Servers page names the other servers' rows apart. */
   action?: string
@@ -138,6 +143,19 @@ function ServerConnectionRow(props: {
                 </div>
               </div>
               <div class="settings-servers-actions">
+                <Show when={props.onServerSelect}>
+                  {(select) => (
+                    <Button
+                      size="small"
+                      variant={props.selected ? "contrast" : "outline"}
+                      icon={props.selected ? "check" : undefined}
+                      data-action={props.selected ? "settings-server-active" : `settings-server-switch:${props.entry.key}`}
+                      onClick={() => select()(server())}
+                    >
+                      {language.t(props.selected ? "composer.account.active" : "session.new.location.select")}
+                    </Button>
+                  )}
+                </Show>
                 <Show when={unauthorizedHttpServer(props.entry.availability)}>
                   {(http) => (
                     <Button size="small" variant="neutral" onClick={() => edit(http())}>

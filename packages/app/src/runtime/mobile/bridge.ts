@@ -353,10 +353,19 @@ export async function mobileNativeHttpFetch(
   const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase()
   const headers = headerRecordFromInit(init?.headers ?? (input instanceof Request ? input.headers : undefined))
   const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined)
-  const bodySource = init?.body ?? (input instanceof Request ? await input.clone().arrayBuffer() : undefined)
+  const allowBody = method !== "GET" && method !== "HEAD"
+  const rawBody = allowBody ? (init?.body ?? (input instanceof Request ? await input.clone().arrayBuffer() : undefined)) : undefined
+  const bodySource = rawBody instanceof ArrayBuffer && rawBody.byteLength === 0 ? undefined : rawBody
   const bodyPayload = await encodeRequestBody(bodySource)
 
-  if (options?.stream || headers.accept?.includes("text/event-stream")) {
+  const parsedUrl = URL.canParse(requestUrl) ? new URL(requestUrl) : undefined
+
+  const isEventStream =
+    Boolean(options?.stream) ||
+    Boolean(headers.accept?.includes("text/event-stream")) ||
+    Boolean(parsedUrl && (parsedUrl.pathname.endsWith("/api/event") || parsedUrl.pathname.endsWith("/event")))
+
+  if (isEventStream) {
     return startNativeStreamingFetch(bridge, {
       url: requestUrl,
       method,
@@ -375,7 +384,9 @@ export async function mobileNativeHttpFetch(
     ...bodyPayload,
   })
 
-  return new Response(base64ToBytes(response.bodyBase64), {
+  const nullBodyStatus = response.status === 204 || response.status === 205 || response.status === 304
+
+  return new Response(nullBodyStatus ? null : base64ToBytes(response.bodyBase64), {
     status: response.status,
     headers: response.headers,
   })

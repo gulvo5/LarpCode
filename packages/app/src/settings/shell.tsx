@@ -5,7 +5,7 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { useTabs } from "@/shell/tabs/tabs"
 import { useGlobal, useServerCtx } from "@/runtime/server/runtime"
 import { ServerConnection } from "@/runtime/server/registry"
-import type { LocalProject } from "@/shell/state/layout"
+import { useLayout, type LocalProject } from "@/shell/state/layout"
 import { DialogServer } from "@/servers/connect/dialog"
 import { LocationProvider } from "@/workspaces/location"
 import { SettingsGeneral } from "./general/general"
@@ -183,6 +183,7 @@ export function SettingsScreen() {
 function RootSettings() {
   const language = useLanguage()
   const dialog = useDialog()
+  const layout = useLayout()
   const surface = useSettingsSurface()
   const inventory = useSettingsServers()
 
@@ -210,7 +211,14 @@ function RootSettings() {
     if (view.tab === "experimental" && !experimentalSettingsAvailable) surface.open("general")
   })
 
-  const selectServer = (server: ServerConnection.Any) => surface.selectServer(ServerConnection.key(server))
+  const selectServer = (server: ServerConnection.Any) => {
+    const key = ServerConnection.key(server)
+    surface.selectServer(key)
+    layout.home.setSelection({
+      server: key,
+      directory: layout.home.selection().server === key ? layout.home.selection().directory : undefined,
+    })
+  }
 
   const addServer = () => void dialog.push(() => <DialogServer mode="add" onSave={selectServer} />)
 
@@ -267,18 +275,21 @@ function RootSettings() {
       onChange={change}
     >
       <SettingsPanel value="profile">
-        <SettingsProfile />
         <Show
           when={reachable()}
           keyed
           fallback={
-            <div class="settings-tab-body pt-0">
-              <ProfileStatsSection active={surface.view().tab === "profile"} offline />
-            </div>
+            <>
+              <SettingsProfile offline />
+              <div class="settings-tab-body pt-0">
+                <ProfileStatsSection active={surface.view().tab === "profile"} offline />
+              </div>
+            </>
           }
         >
           {(server) => (
             <SettingsServerDataScope server={server}>
+              <SettingsProfile headerAction={<SettingsServerSwitcher />} />
               <div class="settings-tab-body pt-0">
                 <ProfileStatsSection active={surface.view().tab === "profile"} />
               </div>
@@ -354,7 +365,7 @@ function RootSettings() {
         {(server) => (
           <SettingsServerDataScope server={server}>
             <SettingsPanel value="ivy">
-              <SettingsIvy />
+              <SettingsIvy headerAction={<SettingsServerSwitcher />} />
             </SettingsPanel>
             <SettingsPanel value="providers">
               <SettingsProviders
@@ -418,6 +429,7 @@ function RootSettings() {
               selected={surface.server()?.key}
               onAddServer={addServer}
               onServerChange={selectServer}
+              onServerSelect={selectServer}
             />
           }
         >

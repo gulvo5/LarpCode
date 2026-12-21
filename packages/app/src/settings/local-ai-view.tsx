@@ -333,7 +333,14 @@ export const SettingsLocalAi: Component<{
     }
     if (!platform.pullLocalModel || taskBusy()) return
 
-    setTask({ taskId: "ui-pull", phase: "checking", modelTag: clean, percent: 0, updatedAt: Date.now() })
+    setTask({
+      taskId: "ui-pull",
+      phase: "checking",
+      modelTag: clean,
+      percent: 0,
+      error: undefined,
+      updatedAt: Date.now(),
+    })
     startPolling()
     try {
       const outcome = await platform.pullLocalModel({ modelTag: clean, ollamaUrl: ollamaUrl() })
@@ -809,7 +816,7 @@ export const SettingsLocalAi: Component<{
 
           <div class="local-ai-card" data-settings-target="settings-local-ai-installed">
             <div class="local-ai-card-header">
-              <div class="flex min-w-0 flex-1 flex-col gap-1">
+              <div class="local-ai-card-lead">
                 <div class="local-ai-card-title-row">
                   <Icon name="models" size="small" />
                   <span class="local-ai-card-title">{language.t("settings.localAi.installed.title")}</span>
@@ -1004,7 +1011,7 @@ export const SettingsLocalAi: Component<{
             {(pick) => (
               <div class="local-ai-card local-ai-card--featured" data-settings-target="settings-local-ai-advisor">
                 <div class="local-ai-card-header">
-                  <div class="flex min-w-0 flex-1 flex-col gap-1">
+                  <div class="local-ai-card-lead">
                     <div class="local-ai-card-title-row">
                       <Badge>{language.t("settings.localAi.topPick.badge")}</Badge>
                       <span class="local-ai-card-title">{pick().entry.name}</span>

@@ -38,6 +38,7 @@ import { CommentCard, commentCardTarget, quoteTooltip } from "@opencode/session-
 import { typeLabel } from "@opencode/session-ui/message-file"
 import { getFilename } from "@opencode/util/path"
 import { Skill } from "@opencode/schema/skill"
+import { isMobileNativeApp } from "@/runtime/mobile/bridge"
 import { SettingsContext } from "@/settings/model"
 import type {
   ComposerAgentPart,
@@ -120,6 +121,8 @@ export function ComposerEditor(props: ComposerEditorProps) {
   const historyHeight = createMemo(() => composerHistoryPreviewHeight(state))
   // Phones and tablets, whatever their width: a narrow desktop window keeps the desktop composer.
   const touch = createMediaQuery("(hover: none) and (pointer: coarse)")
+  // Native iPhone shell keeps inline + and Send inside the composer card instead of the separate bottom touch bar.
+  const showTouchBar = () => touch() && !isMobileNativeApp()
   // The shell's slot at the bottom of the screen; without one (a story), the touch bar stays under the composer.
   const [dock, setDock] = createSignal<HTMLElement>()
 
@@ -462,8 +465,8 @@ export function ComposerEditor(props: ComposerEditorProps) {
           </div>
         </div>
 
-        <div class="flex min-h-11 shrink-0 items-center px-2 max-md:h-auto max-md:py-1.5" classList={{ hidden: touch() && mode() === "shell" }}>
-          <Show when={!touch()}>
+        <div class="flex min-h-11 shrink-0 items-center px-2 max-md:h-auto max-md:py-1.5" classList={{ hidden: showTouchBar() && mode() === "shell" }}>
+          <Show when={!showTouchBar()}>
             <div
               class="flex shrink-0 items-center"
               aria-hidden={mode() === "shell"}
@@ -492,7 +495,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
             data-overflow-start={overflow.start}
             data-overflow-end={overflow.end}
             class="h-full min-w-0 flex-1 overflow-x-auto overscroll-x-contain no-scrollbar max-md:h-auto max-md:overflow-visible"
-            classList={{ "ms-1 me-3": !touch() }}
+            classList={{ "ms-1 me-3": !showTouchBar() }}
             onScroll={updateOverflow}
             // Chromium leaves a partly visible control where it is when it takes focus, cut off by the edge.
             onFocusIn={() => document.activeElement?.scrollIntoView({ block: "nearest", inline: "nearest" })}
@@ -542,7 +545,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
               </Show>
             </div>
           </div>
-          <Show when={!touch()}>
+          <Show when={!showTouchBar()}>
             <div data-slot="composer-actions" class="flex shrink-0 items-center">
               <Show when={mode() === "normal"}>
                 <ComposerEditorAlternateDelivery
@@ -585,7 +588,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
           </Show>
         </div>
       </form>
-      <Show when={touch()}>
+      <Show when={showTouchBar()}>
         <Show when={dock()} fallback={<ComposerEditorTouchBar controller={props.controller} />}>
           {(mount) => (
             <Portal mount={mount()}>

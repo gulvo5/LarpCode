@@ -306,6 +306,7 @@ export function computeCustomAppearanceCss(input: CustomAppearanceCssInput): str
     )
 
     lines.push(`--v2-background-bg-base: color-mix(in srgb, ${baseColor} ${baseOpacity}%, transparent);`)
+    lines.push(`--v2-background-bg-base-solid: ${baseColor};`)
     lines.push(`--v2-background-bg-deep: color-mix(in srgb, ${deepColor} ${deepOpacity}%, transparent);`)
     lines.push(`--background-base: color-mix(in srgb, ${baseColor} ${baseOpacity}%, transparent);`)
     lines.push(`--background-weak: color-mix(in srgb, ${v1Tokens["background-weak"]} ${baseOpacity}%, transparent);`)

@@ -18,13 +18,13 @@ import { useTabs } from "@/shell/tabs/tabs"
 type AlbumFilter = "all" | "sfw" | "nsfw"
 
 /** Profile section showcasing AI-generated photos via AccordionGallery with 18+ safety blur. */
-export function ProfileAlbumSection() {
+export function ProfileAlbumSection(props: { offline?: boolean }) {
   const language = useLanguage()
   const platform = usePlatform()
   const surface = useSettingsSurface()
   const tabs = useTabs()
-  const serverSdk = useServerSDK()
-  const data = useData()
+  const serverSdk = props.offline ? undefined : useServerSDK()
+  const data = props.offline ? undefined : useData()
 
   const [items, setItems] = createSignal<GeneratedAlbumItem[]>([])
   const [albumDir, setAlbumDir] = createSignal<string>("")
@@ -196,8 +196,8 @@ export function ProfileAlbumSection() {
 
     const pathName = typeof window !== "undefined" ? window.location.pathname : ""
     const inSession = pathName.includes("/session") || pathName.includes("/new-session")
-    const dir = data.location.default()?.directory
-    if (!inSession && dir) {
+    const dir = data?.location.default()?.directory
+    if (!inSession && dir && serverSdk) {
       await tabs.newDraft({ server: ServerConnection.key(serverSdk.server), directory: dir })
     }
     if (mode === "img2img") {

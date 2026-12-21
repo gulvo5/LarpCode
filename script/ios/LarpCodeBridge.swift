@@ -84,7 +84,7 @@ public class LarpCodeNativePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPicker
     private let streamQueue = DispatchQueue(label: "rocks.larpcode.ios.stream")
     private var activeStreams: [Int: (id: String, task: URLSessionDataTask)] = [:]
     private let downloadQueue = DispatchQueue(label: "rocks.larpcode.ios.download")
-    private var activeDownloads: [Int: (id: String, destUrl: URL, task: URLSessionDownloadTask)] = [:]
+    private var activeDownloads: [Int: (id: String, destUrl: URL, request: URLRequest, retriesLeft: Int, task: URLSessionDownloadTask)] = [:]
     private var downloadStates: [String: [String: Any]] = [:]
     private var latestDownloadId: String?
     private lazy var streamSession: URLSession = {
@@ -95,8 +95,17 @@ public class LarpCodeNativePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPicker
     }()
     private lazy var downloadSession: URLSession = {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 120
+        config.timeoutIntervalForRequest = 180
         config.timeoutIntervalForResource = 7200
+        config.waitsForConnectivity = true
+        config.allowsCellularAccess = true
+        config.allowsExpensiveNetworkAccess = true
+        config.allowsConstrainedNetworkAccess = true
+        config.httpMaximumConnectionsPerHost = 2
+        config.httpAdditionalHeaders = [
+            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 LarpCode/1.3",
+            "Accept": "*/*",
+        ]
         return URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }()
 
@@ -505,7 +514,9 @@ public class LarpCodeNativePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPicker
             return nil
         }
         var request = URLRequest(url: url)
-        request.httpMethod = call.getString("method") ?? "GET"
+        let method = (call.getString("method") ?? "GET").uppercased()
+        request.httpMethod = method
+        request.timeoutInterval = 30
         if let headers = call.getObject("headers") {
             for (key, value) in headers {
                 if let str = value as? String {
@@ -513,10 +524,15 @@ public class LarpCodeNativePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPicker
                 }
             }
         }
-        if let bodyBase64 = call.getString("bodyBase64"), let data = Data(base64Encoded: bodyBase64) {
-            request.httpBody = data
-        } else if let body = call.getString("body") {
-            request.httpBody = Data(body.utf8)
+        if method != "GET" && method != "HEAD" {
+            if let bodyBase64 = call.getString("bodyBase64"),
+               !bodyBase64.isEmpty,
+               let data = Data(base64Encoded: bodyBase64),
+               !data.isEmpty {
+                request.httpBody = data
+            } else if let body = call.getString("body"), !body.isEmpty {
+                request.httpBody = Data(body.utf8)
+            }
         }
         return request
     }
@@ -673,20 +689,66 @@ public class LarpCodeNativePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPicker
         }
     }
 
+    public func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(request)
+    }
+
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         if let dlTask = task as? URLSessionDownloadTask {
             let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+            var retryEntry: (id: String, destUrl: URL, request: URLRequest, retriesLeft: Int, resumeData: Data?)?
             downloadQueue.sync {
                 guard let entry = activeDownloads.removeValue(forKey: dlTask.taskIdentifier) else { return }
                 guard let error = error else { return }
-                var state: [String: Any] = downloadStates[entry.id] ?? ["taskId": entry.id]
                 let nsErr = error as NSError
+                let isTransient = nsErr.code == NSURLErrorNetworkConnectionLost
+                    || nsErr.code == NSURLErrorTimedOut
+                    || nsErr.code == NSURLErrorNotConnectedToInternet
+                    || nsErr.code == NSURLErrorCannotConnectToHost
+                if isTransient && entry.retriesLeft > 0 {
+                    let resumeData = nsErr.userInfo[NSURLSessionDownloadTaskResumeData] as? Data
+                    var state: [String: Any] = downloadStates[entry.id] ?? ["taskId": entry.id]
+                    state["phase"] = "downloading"
+                    state.removeValue(forKey: "error")
+                    state["updatedAt"] = nowMs
+                    downloadStates[entry.id] = state
+                    retryEntry = (entry.id, entry.destUrl, entry.request, entry.retriesLeft - 1, resumeData)
+                    return
+                }
+                var state: [String: Any] = downloadStates[entry.id] ?? ["taskId": entry.id]
                 state["phase"] = nsErr.code == NSURLErrorCancelled ? "cancelled" : "error"
                 if nsErr.code != NSURLErrorCancelled {
                     state["error"] = error.localizedDescription
                 }
                 state["updatedAt"] = nowMs
                 downloadStates[entry.id] = state
+            }
+            if let retry = retryEntry {
+                downloadQueue.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                    guard let self = self else { return }
+                    let currentPhase = self.downloadStates[retry.id]?["phase"] as? String
+                    if currentPhase == "cancelled" { return }
+                    let nextTask: URLSessionDownloadTask
+                    if let data = retry.resumeData, !data.isEmpty {
+                        nextTask = self.downloadSession.downloadTask(withResumeData: data)
+                    } else {
+                        nextTask = self.downloadSession.downloadTask(with: retry.request)
+                    }
+                    self.activeDownloads[nextTask.taskIdentifier] = (
+                        id: retry.id,
+                        destUrl: retry.destUrl,
+                        request: retry.request,
+                        retriesLeft: retry.retriesLeft,
+                        task: nextTask
+                    )
+                    nextTask.resume()
+                }
             }
             return
         }
@@ -718,7 +780,10 @@ public class LarpCodeNativePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPicker
         let destUrl = resolvePath(rawDest)
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        request.setValue("LarpCode-iOS", forHTTPHeaderField: "User-Agent")
+        request.setValue(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 LarpCode/1.3",
+            forHTTPHeaderField: "User-Agent"
+        )
         if let headers = call.getObject("headers") {
             for (k, v) in headers {
                 if let str = v as? String {
@@ -739,7 +804,7 @@ public class LarpCodeNativePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPicker
                 "savedPath": destUrl.path,
                 "updatedAt": nowMs,
             ]
-            activeDownloads[task.taskIdentifier] = (id: taskId, destUrl: destUrl, task: task)
+            activeDownloads[task.taskIdentifier] = (id: taskId, destUrl: destUrl, request: request, retriesLeft: 3, task: task)
         }
         task.resume()
         call.resolve(["started": true, "taskId": taskId, "destPath": destUrl.path])

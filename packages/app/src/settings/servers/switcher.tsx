@@ -5,6 +5,8 @@ import { For, Show } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
 import { ServerHealthIndicator } from "@/servers/registry/row"
 import { ServerLabel } from "@/servers/registry/label"
+import { ServerConnection } from "@/runtime/server/registry"
+import { useLayout } from "@/shell/state/layout"
 import { useSettingsSurface } from "@/settings/surface"
 import { useSettingsServers, type SettingsServer } from "./inventory"
 import { isSettingsServerUnreachable, selectSettingsServerHealth } from "./machine"
@@ -12,8 +14,17 @@ import { isSettingsServerUnreachable, selectSettingsServerHealth } from "./machi
 /** Chooses the server per-server pages show; renders nothing with one server. */
 export function SettingsServerSwitcher() {
   const language = useLanguage()
+  const layout = useLayout()
   const surface = useSettingsSurface()
   const servers = useSettingsServers()
+
+  const selectServer = (key: string) => {
+    surface.selectServer(key)
+    layout.home.setSelection({
+      server: ServerConnection.Key.make(key),
+      directory: layout.home.selection().server === key ? layout.home.selection().directory : undefined,
+    })
+  }
 
   return (
     <Show when={servers().length > 1 && surface.server()}>
@@ -33,7 +44,7 @@ export function SettingsServerSwitcher() {
           </Menu.Trigger>
           <Menu.Portal>
             <Menu.Content class="settings-server-switcher-menu">
-              <Menu.RadioGroup value={selected().key} onChange={(key) => surface.selectServer(key)}>
+              <Menu.RadioGroup value={selected().key} onChange={selectServer}>
                 <For each={servers()}>
                   {(server) => (
                     <Menu.RadioItem value={server.key} closeOnSelect>

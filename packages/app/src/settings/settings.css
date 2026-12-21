@@ -645,8 +645,10 @@ pre.settings-about-wordmark:not([data-piece="wordmark"]) {
   position: sticky;
   top: 0;
   z-index: 10;
-  padding: 40px 40px 0;
-  background: var(--v2-background-bg-base);
+  padding: 40px 40px 10px;
+  background: var(--v2-background-bg-base-solid, var(--v2-background-bg-base));
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
 }
 
 /* Focus scrolled up stops below the sticky header and its 24px fade. tab-header.ts measures the header. */
@@ -660,7 +662,7 @@ pre.settings-about-wordmark:not([data-piece="wordmark"]) {
   inset-inline: 0;
   top: 100%;
   height: 24px;
-  background: linear-gradient(to bottom, var(--v2-background-bg-base), transparent);
+  background: linear-gradient(to bottom, var(--v2-background-bg-base-solid, var(--v2-background-bg-base)), transparent);
   pointer-events: none;
 }
 

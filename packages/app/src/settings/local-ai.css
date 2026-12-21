@@ -27,6 +27,14 @@
   gap: 10px;
 }
 
+.local-ai-card-lead {
+  display: flex;
+  min-width: min(100%, 240px);
+  flex: 1 1 240px;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .local-ai-card-title-row {
   display: flex;
   flex-wrap: wrap;
