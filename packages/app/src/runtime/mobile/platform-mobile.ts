@@ -18,6 +18,34 @@ import {
   readJsonNumber,
   readJsonString,
 } from "./bridge"
+import {
+  cancelMobileImageGenDownload,
+  cancelMobileLocalAiTask,
+  deleteMobileGeneratedImage,
+  deleteMobileImageGenModel,
+  deleteMobileLocalOllamaModel,
+  discoverMobileExternalImageModels,
+  downloadMobileImageGenModel,
+  ensureMobileOllamaReady,
+  fetchMobileHuggingFaceModels,
+  fetchMobileImageGenModels,
+  generateMobileLocalImage,
+  getMobileImageGenDownloadStatus,
+  getMobileImageGenStatus,
+  getMobileLocalAiTaskStatus,
+  getMobileLocalGitConfig,
+  importMobileGgufModel,
+  listMobileGeneratedImages,
+  probeMobileImageGenRuntimes,
+  probeMobileLocalRuntimes,
+  pullMobileLocalModel,
+  readMobileBackup,
+  recommendMobileCheckpointsForLora,
+  setMobileGeneratedImageNsfw,
+  syncMobileLocalGitConfig,
+  writeMobileBackup,
+  writeMobileLocalProviderConfig,
+} from "./local-ai"
 import { readMobileVoiceCredential } from "./server"
 
 function emptyReposResult(error: string): GitHubReposResult {
@@ -136,6 +164,14 @@ export function createMobilePlatformCapabilities() {
       const res = await bridge.revealPath({ path }).catch(() => ({ ok: false }))
 
       return res.ok
+    },
+
+    async openPath(path: string) {
+      const bridge = getMobileNativeBridge()
+
+      if (!bridge) return
+
+      await bridge.revealPath({ path }).catch(() => undefined)
     },
 
     async sendWebhook(input: { url: string; body: string }) {
@@ -401,5 +437,38 @@ export function createMobilePlatformCapabilities() {
         error: "Для голосового ввода на iPhone подключите API-ключ Google Gemini или OpenAI.",
       }
     },
+
+    fetchHuggingFaceModels: fetchMobileHuggingFaceModels,
+    probeLocalRuntimes: probeMobileLocalRuntimes,
+    ensureOllamaReady: ensureMobileOllamaReady,
+    pullLocalModel: pullMobileLocalModel,
+    importLocalGgufModel: importMobileGgufModel,
+    deleteLocalOllamaModel: deleteMobileLocalOllamaModel,
+    getLocalAiTaskStatus: getMobileLocalAiTaskStatus,
+    cancelLocalAiTask: cancelMobileLocalAiTask,
+    writeLocalProviderConfig: writeMobileLocalProviderConfig,
+    getLocalGitConfig: getMobileLocalGitConfig,
+    syncLocalGitConfig: syncMobileLocalGitConfig,
+    async writeUserProfileConfig() {
+      const bridge = getMobileNativeBridge()
+      const paths = bridge ? await bridge.getPaths().catch(() => undefined) : undefined
+
+      return { path: paths ? `${paths.root}/opencode.json` : "opencode.json" }
+    },
+    readDesktopBackup: readMobileBackup,
+    writeDesktopBackup: writeMobileBackup,
+    listGeneratedImages: listMobileGeneratedImages,
+    setGeneratedImageNsfw: setMobileGeneratedImageNsfw,
+    deleteGeneratedImage: deleteMobileGeneratedImage,
+    fetchImageGenModels: fetchMobileImageGenModels,
+    probeImageGenRuntimes: probeMobileImageGenRuntimes,
+    downloadImageGenModel: downloadMobileImageGenModel,
+    getImageGenDownloadStatus: getMobileImageGenDownloadStatus,
+    cancelImageGenDownload: cancelMobileImageGenDownload,
+    deleteImageGenModel: deleteMobileImageGenModel,
+    discoverExternalImageModels: discoverMobileExternalImageModels,
+    generateLocalImage: generateMobileLocalImage,
+    getImageGenStatus: getMobileImageGenStatus,
+    recommendCheckpointsForLora: recommendMobileCheckpointsForLora,
   }
 }

@@ -1016,13 +1016,51 @@ pre.settings-about-wordmark:not([data-piece="wordmark"]) {
     position: relative;
     z-index: 11;
     display: flex;
+    flex-direction: column;
     flex-shrink: 0;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 8px var(--settings-mobile-inner-inset, 16px);
+    gap: 8px;
+    padding: 8px var(--settings-mobile-inner-inset, 16px) 10px;
     border-bottom: 0.5px solid var(--v2-border-border-muted);
     background: var(--v2-background-bg-base);
+  }
+
+  .settings-mobile-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+  }
+
+  .settings-mobile-strip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+
+  .settings-mobile-pill {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 0.5px solid var(--v2-border-border-muted);
+    background: var(--v2-background-bg-layer-01);
+    color: var(--v2-text-text-muted);
+    font-size: 12px;
+    font-weight: 440;
+    white-space: nowrap;
+  }
+
+  .settings-mobile-pill[data-active="true"] {
+    background: var(--v2-background-bg-layer-02);
+    border-color: var(--v2-border-border-strong);
+    color: var(--v2-text-text-strong);
   }
 
   .settings-mobile-nav::after {

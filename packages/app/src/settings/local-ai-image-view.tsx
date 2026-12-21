@@ -517,7 +517,7 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
   }
 
   const handlePickModelsDir = async () => {
-    if (platform.platform !== "desktop") return
+    if ((platform.platform !== "desktop" && !platform.isMobileNative) || !platform.openDirectoryPickerDialog) return
 
     const picked = await platform.openDirectoryPickerDialog({
       title: language.t("settings.localAi.image.modelsDir.pickTitle"),
@@ -1104,7 +1104,7 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
                 onInput={(e) => setModelsDir(e.currentTarget.value)}
                 placeholder="~/.larpcode/image-models"
               />
-              <Show when={platform.platform === "desktop"}>
+              <Show when={platform.platform === "desktop" || platform.isMobileNative}>
                 <Button size="small" variant="neutral" icon="folder" onClick={() => void handlePickModelsDir()}>
                   {language.t("settings.localAi.image.modelsDir.choose")}
                 </Button>

@@ -774,11 +774,11 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                       <Show when={windows() && props.verticalTabs}>
                         <SidebarToggle />
                       </Show>
-                      <Show when={!mobile() && !props.verticalTabs}>
+                      <Show when={!props.verticalTabs}>
                         {/* Pulls the first tab's avatar 10px from Search, past the row gap plus the tab's own inset. */}
                         <div class="-me-0.5 flex shrink-0 items-center gap-0.5">
                           {homeButton()}
-                          <Show when={!settings.appearance.navigationPrototype()}>{searchButton()}</Show>
+                          <Show when={!mobile() && !settings.appearance.navigationPrototype()}>{searchButton()}</Show>
                         </div>
                       </Show>
 
@@ -792,7 +792,11 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                           >
                             <MobileDrawerTrigger
                               data-slot="mobile-tabs-trigger"
-                              class="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-[6px] px-2 text-[13px] leading-4 text-v2-text-text-base focus-visible:-outline-offset-2 [app-region:no-drag]"
+                              class="flex h-7 min-w-0 items-center gap-1.5 rounded-[8px] border border-v2-border-border-muted/60 bg-v2-background-bg-layer-01/75 px-2 text-[12px] leading-4 text-v2-text-text-base focus-visible:-outline-offset-2 [app-region:no-drag]"
+                              classList={{
+                                "max-w-[116px] shrink": settings.appearance.dynamicNotch(),
+                                "flex-1": !settings.appearance.dynamicNotch(),
+                              }}
                               aria-label={language.t("titlebar.tabs")}
                             >
                               <Show when={currentTab()} fallback={<Icon name="grid-plus" class="shrink-0" />}>
@@ -1057,18 +1061,43 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                         </Show>
                       </Show>
                       <div class="flex-1" data-titlebar-tabs-spacer />
-                      <Show when={!mobile() && settings.appearance.dynamicNotch()}>
-                        <div class="pointer-events-none fixed top-0 left-1/2 z-[60] flex h-10 -translate-x-1/2 items-start justify-center overflow-visible">
+                      <Show when={settings.appearance.dynamicNotch()}>
+                        <div
+                          class="pointer-events-none fixed left-1/2 z-[60] flex h-10 -translate-x-1/2 items-start justify-center overflow-visible"
+                          style={{
+                            top: mobileTop() ? "env(safe-area-inset-top, 0px)" : "0px",
+                          }}
+                        >
                           <TitlebarDynamicNotch />
                         </div>
                       </Show>
                       <Show when={!props.verticalTabs || windows()}>
                         <div class="relative z-20 flex shrink-0 items-center justify-end gap-1 overflow-visible">
-                          <Show when={!props.verticalTabs && (!settings.appearance.dynamicNotch() || mobile())}>
-                            <TitlebarActivityHud />
+                          <Show when={!props.verticalTabs && !settings.appearance.dynamicNotch()}>
+                            <TitlebarActivityHud compact={mobile()} />
                           </Show>
-                          <Show when={!props.verticalTabs && !mobile()}>
+                          <Show when={!props.verticalTabs}>
                             <ProfileChipButton variant="titlebar-horizontal" />
+                          </Show>
+                          <Show when={mobile()}>
+                            <IconButton
+                              type="button"
+                              variant="ghost-muted"
+                              size="normal"
+                              class="[app-region:no-drag]"
+                              icon={<Icon name="plus" />}
+                              onClick={openNewTab}
+                              aria-label={language.t("command.session.new")}
+                            />
+                            <IconButton
+                              type="button"
+                              variant="ghost-muted"
+                              size="normal"
+                              class="[app-region:no-drag]"
+                              icon={<Icon name="settings-gear" />}
+                              onClick={openSettings}
+                              aria-label={language.t("sidebar.settings")}
+                            />
                           </Show>
                           <TitlebarItems items={titlebarItems} />
                         </div>

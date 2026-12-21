@@ -73,7 +73,21 @@ export type MobileNativePaths = {
   readonly documents: string
   readonly root: string
   readonly defaultWorkspace: string
+  readonly modelsDir?: string
+  readonly imageModelsDir?: string
+  readonly generatedImagesDir?: string
   readonly stateFile: string
+}
+
+export type MobileNativeDownloadSnapshot = {
+  readonly taskId: string
+  readonly phase: "idle" | "downloading" | "completed" | "cancelled" | "error"
+  readonly percent?: number
+  readonly downloadedBytes?: number
+  readonly totalBytes?: number
+  readonly savedPath?: string
+  readonly error?: string
+  readonly updatedAt: number
 }
 
 export type MobileNativeHttpResponse = {
@@ -153,8 +167,18 @@ export interface MobileNativeBridge {
   httpFetch(opts: MobileHttpRequestPayload): Promise<MobileNativeHttpResponse>
   httpStreamStart(opts: MobileHttpRequestPayload): Promise<{ readonly started: boolean }>
   httpStreamAbort(opts: { readonly id: string }): Promise<{ readonly aborted: boolean }>
+  downloadFile?(opts: {
+    readonly taskId?: string
+    readonly url: string
+    readonly destPath: string
+    readonly headers?: Readonly<Record<string, string>>
+  }): Promise<{ readonly started: boolean; readonly taskId: string; readonly destPath: string }>
+  getDownloadStatus?(opts?: { readonly taskId?: string }): Promise<MobileNativeDownloadSnapshot>
+  cancelDownload?(opts?: { readonly taskId?: string }): Promise<{ readonly cancelled: boolean }>
   readState(): Promise<{ readonly exists: boolean; readonly json?: string }>
   writeState(opts: { readonly json: string }): Promise<{ readonly ok: boolean }>
+  readBackup?(): Promise<{ readonly exists: boolean; readonly json?: string }>
+  writeBackup?(opts: { readonly json: string }): Promise<{ readonly ok: boolean }>
   addListener(
     eventName: "httpStreamResponse",
     listener: (event: MobileNativeStreamResponseEvent) => void,

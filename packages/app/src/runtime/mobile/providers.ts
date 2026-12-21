@@ -127,6 +127,16 @@ export const MOBILE_PROVIDERS: readonly MobileProviderSpec[] = [
       { id: "qwen2.5-coder:7b", name: "Qwen 2.5 Coder 7B", family: "qwen", context: 32_768, output: 8_192 },
     ],
   },
+  {
+    id: "lmstudio",
+    name: "LM Studio",
+    protocol: "openai-compatible",
+    defaultBaseUrl: "http://127.0.0.1:1234/v1",
+    defaultEndpointPlaceholder: "http://192.168.1.50:1234/v1",
+    defaultModelPlaceholder: "local-model",
+    optionalKey: true,
+    models: [],
+  },
 ]
 
 export function findMobileProviderSpec(providerID: string) {
@@ -211,9 +221,20 @@ export function buildMobileProvidersAndModels(credentials: readonly CredentialEn
     const seenModels = new Set<string>()
 
     for (const entry of entries) {
-      const customModel = credentialMetadataString(entry, "modelId")
+      const customModelsRaw = credentialMetadataString(entry, "models")
 
-      if (customModel && !seenModels.has(customModel)) {
+      const extraModels = customModelsRaw
+        ? customModelsRaw
+            .split("\n")
+            .map((item) => item.trim())
+            .filter(Boolean)
+        : []
+
+      const singleCustom = credentialMetadataString(entry, "modelId")
+
+      for (const customModel of [...extraModels, ...(singleCustom ? [singleCustom] : [])]) {
+        if (seenModels.has(customModel)) continue
+
         seenModels.add(customModel)
         models.push({
           id: customModel,

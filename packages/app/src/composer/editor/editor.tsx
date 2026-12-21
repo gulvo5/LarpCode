@@ -462,7 +462,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
           </div>
         </div>
 
-        <div class="flex h-11 shrink-0 items-center px-2" classList={{ hidden: touch() && mode() === "shell" }}>
+        <div class="flex min-h-11 shrink-0 items-center px-2 max-md:h-auto max-md:py-1.5" classList={{ hidden: touch() && mode() === "shell" }}>
           <Show when={!touch()}>
             <div
               class="flex shrink-0 items-center"
@@ -491,7 +491,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
             data-slot="composer-controls"
             data-overflow-start={overflow.start}
             data-overflow-end={overflow.end}
-            class="h-full min-w-0 flex-1 overflow-x-auto overscroll-x-contain no-scrollbar"
+            class="h-full min-w-0 flex-1 overflow-x-auto overscroll-x-contain no-scrollbar max-md:h-auto max-md:overflow-visible"
             classList={{ "ms-1 me-3": !touch() }}
             onScroll={updateOverflow}
             // Chromium leaves a partly visible control where it is when it takes focus, cut off by the edge.
@@ -500,7 +500,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
             inert={mode() === "shell" ? true : undefined}
             style={buttons()}
           >
-            <div ref={controlsContent} class="flex h-full w-max min-w-full items-center gap-0.5">
+            <div ref={controlsContent} class="flex h-full w-max min-w-full items-center gap-0.5 max-md:h-auto max-md:w-full max-md:flex-wrap max-md:gap-y-1">
               <Show when={view.agent} keyed>
                 {(control) => (
                   <ComposerEditorConfiguredSelect

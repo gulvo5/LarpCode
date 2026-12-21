@@ -54,6 +54,12 @@
   scroll-padding-inline: 16px;
 }
 
+@media (max-width: 767px) {
+  [data-slot="composer-controls"] {
+    mask-image: none !important;
+  }
+}
+
 [data-slot="composer-controls"]:dir(rtl) {
   --mask-direction: to left;
 }

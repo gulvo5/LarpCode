@@ -29,14 +29,28 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 }
 
 open class LarpCodeViewController: CAPBridgeViewController {
+    override open var preferredStatusBarStyle: UIStatusBarStyle {
+        return .lightContent
+    }
+
+    override open func viewDidLoad() {
+        super.viewDidLoad()
+        overrideUserInterfaceStyle = .dark
+        view.backgroundColor = UIColor(red: 0.031, green: 0.031, blue: 0.031, alpha: 1.0)
+    }
+
     override open func capacitorDidLoad() {
         super.capacitorDidLoad()
+        webView?.isOpaque = false
+        let darkBg = UIColor(red: 0.031, green: 0.031, blue: 0.031, alpha: 1.0)
+        webView?.backgroundColor = darkBg
+        webView?.scrollView.backgroundColor = darkBg
         bridge?.registerPluginInstance(LarpCodeNativePlugin())
     }
 }
 
 @objc(LarpCodeNativePlugin)
-public class LarpCodeNativePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelegate, URLSessionDataDelegate {
+public class LarpCodeNativePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelegate, URLSessionDataDelegate, URLSessionDownloadDelegate {
     public let identifier = "LarpCodeNativePlugin"
     public let jsName = "LarpCodeNative"
 
@@ -56,18 +70,33 @@ public class LarpCodeNativePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPicker
         CAPPluginMethod(name: "httpFetch", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "httpStreamStart", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "httpStreamAbort", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "downloadFile", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getDownloadStatus", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "cancelDownload", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "readState", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "writeState", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "readBackup", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "writeBackup", returnType: CAPPluginReturnPromise),
     ]
 
     private let bookmarksKey = "larpcode.ios.bookmarks.v1"
     private let fm = FileManager.default
     private let streamQueue = DispatchQueue(label: "rocks.larpcode.ios.stream")
     private var activeStreams: [Int: (id: String, task: URLSessionDataTask)] = [:]
+    private let downloadQueue = DispatchQueue(label: "rocks.larpcode.ios.download")
+    private var activeDownloads: [Int: (id: String, destUrl: URL, task: URLSessionDownloadTask)] = [:]
+    private var downloadStates: [String: [String: Any]] = [:]
+    private var latestDownloadId: String?
     private lazy var streamSession: URLSession = {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 120
         config.timeoutIntervalForResource = 600
+        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
+    }()
+    private lazy var downloadSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 120
+        config.timeoutIntervalForResource = 7200
         return URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }()
 
@@ -94,14 +123,17 @@ public class LarpCodeNativePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPicker
         return base
     }
 
-    private func ensureWorkspaceDirs() throws -> (home: URL, workspace: URL) {
+    private func ensureWorkspaceDirs() throws -> (home: URL, root: URL, workspace: URL, models: URL, imageModels: URL, generatedImages: URL) {
         let docs = documentsUrl().standardizedFileURL
         let root = docs.appendingPathComponent("LarpCode", isDirectory: true)
         let workspace = root.appendingPathComponent("Workspace", isDirectory: true)
-        if !fm.fileExists(atPath: workspace.path) {
-            try fm.createDirectory(at: workspace, withIntermediateDirectories: true)
+        let models = root.appendingPathComponent("Models", isDirectory: true)
+        let imageModels = root.appendingPathComponent("ImageModels", isDirectory: true)
+        let generatedImages = root.appendingPathComponent("GeneratedImages", isDirectory: true)
+        for dir in [workspace, models, imageModels, generatedImages] where !fm.fileExists(atPath: dir.path) {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         }
-        return (docs, workspace)
+        return (docs, root, workspace, models, imageModels, generatedImages)
     }
 
     private func resolvePath(_ raw: String) -> URL {
@@ -150,8 +182,11 @@ public class LarpCodeNativePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPicker
             call.resolve([
                 "home": dirs.home.path,
                 "documents": dirs.home.path,
-                "root": dirs.home.appendingPathComponent("LarpCode").path,
+                "root": dirs.root.path,
                 "defaultWorkspace": dirs.workspace.path,
+                "modelsDir": dirs.models.path,
+                "imageModelsDir": dirs.imageModels.path,
+                "generatedImagesDir": dirs.generatedImages.path,
                 "stateFile": stateFile.path,
             ])
         } catch {
@@ -571,7 +606,91 @@ public class LarpCodeNativePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPicker
         ])
     }
 
+    public func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+        downloadQueue.sync {
+            guard let entry = activeDownloads[downloadTask.taskIdentifier] else { return }
+            let total = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : 0
+            let pct = total > 0 ? min(99, Int((Double(totalBytesWritten) / Double(total)) * 100.0)) : nil
+            var state: [String: Any] = downloadStates[entry.id] ?? [:]
+            state["taskId"] = entry.id
+            state["phase"] = "downloading"
+            state["downloadedBytes"] = totalBytesWritten
+            if total > 0 { state["totalBytes"] = total }
+            if let pct = pct { state["percent"] = pct }
+            state["updatedAt"] = nowMs
+            downloadStates[entry.id] = state
+        }
+    }
+
+    public func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didFinishDownloadingTo location: URL
+    ) {
+        let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+        let httpStatus = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 200
+        downloadQueue.sync {
+            guard let entry = activeDownloads[downloadTask.taskIdentifier] else { return }
+            var state: [String: Any] = downloadStates[entry.id] ?? ["taskId": entry.id]
+            if httpStatus >= 400 {
+                state["phase"] = "error"
+                state["error"] = "HTTP \(httpStatus)"
+                state["updatedAt"] = nowMs
+                downloadStates[entry.id] = state
+                return
+            }
+            do {
+                let parent = entry.destUrl.deletingLastPathComponent()
+                if !fm.fileExists(atPath: parent.path) {
+                    try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+                }
+                if fm.fileExists(atPath: entry.destUrl.path) {
+                    try fm.removeItem(at: entry.destUrl)
+                }
+                try fm.moveItem(at: location, to: entry.destUrl)
+                let attrs = try? fm.attributesOfItem(atPath: entry.destUrl.path)
+                let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+                state["phase"] = "completed"
+                state["percent"] = 100
+                state["downloadedBytes"] = size
+                state["totalBytes"] = size
+                state["savedPath"] = entry.destUrl.path
+                state["updatedAt"] = nowMs
+                downloadStates[entry.id] = state
+            } catch {
+                state["phase"] = "error"
+                state["error"] = error.localizedDescription
+                state["updatedAt"] = nowMs
+                downloadStates[entry.id] = state
+            }
+        }
+    }
+
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let dlTask = task as? URLSessionDownloadTask {
+            let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+            downloadQueue.sync {
+                guard let entry = activeDownloads.removeValue(forKey: dlTask.taskIdentifier) else { return }
+                guard let error = error else { return }
+                var state: [String: Any] = downloadStates[entry.id] ?? ["taskId": entry.id]
+                let nsErr = error as NSError
+                state["phase"] = nsErr.code == NSURLErrorCancelled ? "cancelled" : "error"
+                if nsErr.code != NSURLErrorCancelled {
+                    state["error"] = error.localizedDescription
+                }
+                state["updatedAt"] = nowMs
+                downloadStates[entry.id] = state
+            }
+            return
+        }
+
         let streamId: String? = streamQueue.sync {
             let entry = activeStreams.removeValue(forKey: task.taskIdentifier)
             return entry?.id
@@ -582,6 +701,82 @@ public class LarpCodeNativePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPicker
             payload["error"] = error.localizedDescription
         }
         notifyListeners("httpStreamEnd", data: payload)
+    }
+
+    @objc func downloadFile(_ call: CAPPluginCall) {
+        guard let rawUrl = call.getString("url"),
+              let url = URL(string: rawUrl),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let rawDest = call.getString("destPath"),
+              !rawDest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            call.reject("Invalid download url or destPath")
+            return
+        }
+
+        let taskId = call.getString("taskId") ?? "iosdl-\(Int(Date().timeIntervalSince1970 * 1000))"
+        let destUrl = resolvePath(rawDest)
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("LarpCode-iOS", forHTTPHeaderField: "User-Agent")
+        if let headers = call.getObject("headers") {
+            for (k, v) in headers {
+                if let str = v as? String {
+                    request.setValue(str, forHTTPHeaderField: k)
+                }
+            }
+        }
+
+        let task = downloadSession.downloadTask(with: request)
+        let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+        downloadQueue.sync {
+            latestDownloadId = taskId
+            downloadStates[taskId] = [
+                "taskId": taskId,
+                "phase": "downloading",
+                "percent": 0,
+                "downloadedBytes": 0,
+                "savedPath": destUrl.path,
+                "updatedAt": nowMs,
+            ]
+            activeDownloads[task.taskIdentifier] = (id: taskId, destUrl: destUrl, task: task)
+        }
+        task.resume()
+        call.resolve(["started": true, "taskId": taskId, "destPath": destUrl.path])
+    }
+
+    @objc func getDownloadStatus(_ call: CAPPluginCall) {
+        let requestedId = call.getString("taskId")
+        let state = downloadQueue.sync { () -> [String: Any] in
+            if let id = requestedId, let found = downloadStates[id] {
+                return found
+            }
+            if let latest = latestDownloadId, let found = downloadStates[latest] {
+                return found
+            }
+            return [
+                "taskId": requestedId ?? "idle",
+                "phase": "idle",
+                "updatedAt": Int(Date().timeIntervalSince1970 * 1000),
+            ]
+        }
+        call.resolve(state)
+    }
+
+    @objc func cancelDownload(_ call: CAPPluginCall) {
+        let requestedId = call.getString("taskId")
+        var targets: [URLSessionDownloadTask] = []
+        downloadQueue.sync {
+            for (_, entry) in activeDownloads {
+                if requestedId == nil || entry.id == requestedId {
+                    targets.append(entry.task)
+                }
+            }
+        }
+        for task in targets {
+            task.cancel()
+        }
+        call.resolve(["cancelled": !targets.isEmpty])
     }
 
     @objc func readState(_ call: CAPPluginCall) {
@@ -606,6 +801,31 @@ public class LarpCodeNativePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPicker
             call.resolve(["ok": true])
         } catch {
             call.reject("Failed to persist state: \(error.localizedDescription)")
+        }
+    }
+
+    @objc func readBackup(_ call: CAPPluginCall) {
+        let backupFile = appSupportUrl().appendingPathComponent("larpcode-backup.json")
+        guard fm.fileExists(atPath: backupFile.path),
+              let data = try? Data(contentsOf: backupFile),
+              let text = String(data: data, encoding: .utf8) else {
+            call.resolve(["exists": false])
+            return
+        }
+        call.resolve(["exists": true, "json": text])
+    }
+
+    @objc func writeBackup(_ call: CAPPluginCall) {
+        guard let json = call.getString("json") else {
+            call.reject("Missing json")
+            return
+        }
+        let backupFile = appSupportUrl().appendingPathComponent("larpcode-backup.json")
+        do {
+            try Data(json.utf8).write(to: backupFile, options: .atomic)
+            call.resolve(["ok": true])
+        } catch {
+            call.reject("Failed to write backup: \(error.localizedDescription)")
         }
     }
 }

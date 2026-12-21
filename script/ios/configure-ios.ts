@@ -61,6 +61,9 @@ export function buildLarpCodePlistEntries(options: { version: string; buildNumbe
     ITSAppUsesNonExemptEncryption: { kind: "boolean", value: false },
     UIFileSharingEnabled: { kind: "boolean", value: true },
     LSSupportsOpeningDocumentsInPlace: { kind: "boolean", value: true },
+    UIUserInterfaceStyle: { kind: "string", value: "Dark" },
+    UIStatusBarStyle: { kind: "string", value: "UIStatusBarStyleLightContent" },
+    UIViewControllerBasedStatusBarAppearance: { kind: "boolean", value: false },
     NSBonjourServices: {
       kind: "raw",
       xml: ["\t<array>", "\t\t<string>_http._tcp</string>", "\t\t<string>_opencode._tcp</string>", "\t</array>"].join(

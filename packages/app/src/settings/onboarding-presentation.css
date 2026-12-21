@@ -1118,17 +1118,37 @@ body:has(.welcome-presentation) [data-component="menu-v2-content"][data-slot="se
 }
 
 @media (max-width: 900px) {
+  .welcome-presentation {
+    overflow-y: auto;
+  }
+
   .welcome-split {
     grid-template-columns: 1fr;
   }
 
-  .welcome-presentation-chrome,
-  .welcome-presentation-stage,
+  .welcome-presentation-chrome {
+    padding-top: max(12px, env(safe-area-inset-top, 0px));
+    padding-inline: max(16px, env(safe-area-inset-left, 0px));
+    gap: 8px;
+  }
+
+  .welcome-presentation-stage {
+    padding-inline: max(16px, env(safe-area-inset-left, 0px));
+    padding-block: 12px 24px;
+    align-items: flex-start;
+  }
+
   .welcome-presentation-footer {
     padding-inline: max(16px, env(safe-area-inset-left, 0px));
+    padding-bottom: max(14px, env(safe-area-inset-bottom, 0px));
   }
 
   .welcome-presentation-steps {
+    display: flex;
+    gap: 4px;
+  }
+
+  .welcome-step-pill span:not(.welcome-step-dot) {
     display: none;
   }
 }

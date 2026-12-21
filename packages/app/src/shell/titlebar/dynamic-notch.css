@@ -407,3 +407,36 @@
   font-variant-numeric: tabular-nums;
   color: #7d8596;
 }
+
+@media (max-width: 767px) {
+  .dynamic-notch-slot {
+    --notch-width: clamp(118px, 35vw, 168px);
+  }
+
+  .dynamic-notch-slot[data-mode="activity"] {
+    --notch-width: clamp(134px, 40vw, 196px);
+  }
+
+  .dynamic-notch-slot[data-mode="notification"] {
+    --notch-width: clamp(150px, 44vw, 224px);
+  }
+
+  .dynamic-notch-shell {
+    min-height: 32px;
+    border-bottom-left-radius: 14px;
+    border-bottom-right-radius: 14px;
+  }
+
+  .dynamic-notch-shell[data-expanded="true"] {
+    --notch-shell-width: min(364px, calc(100vw - 24px));
+    border-bottom-left-radius: 20px;
+    border-bottom-right-radius: 20px;
+  }
+
+  .dynamic-notch-compact {
+    height: 32px;
+    padding: 0 11px;
+    gap: 6px;
+    font-size: 11.5px;
+  }
+}

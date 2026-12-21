@@ -119,7 +119,7 @@ export function NewSessionView(props: {
             <ConfiguredAsciiWordmark class="wordmark-ascii" />
           </div>
         </Show>
-        <div class="absolute inset-x-0 top-[25.375%] z-10 flex justify-center px-6">
+        <div class="absolute inset-x-0 top-[25.375%] max-md:top-[12%] z-10 flex justify-center px-6 max-md:px-3">
           <div class={NEW_SESSION_CONTENT_WIDTH}>
             <Show when={!isFloatingAscii()}>
               <NewSessionWordmark

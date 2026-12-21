@@ -112,55 +112,78 @@ export function SettingsNavigation(props: {
   return (
     <Tabs ref={root} orientation="vertical" variant="settings" value={props.value} onChange={change} class="settings">
       <div class="settings-mobile-nav">
-        <div class="flex min-w-0 items-center">
-          {/* Starts after the shell's 8px inset and this row's 16px padding. Its 32px height makes the row 48px tall,
-              like the session header, so the back button centers on the collapsed sidebar toggle's line. */}
-          <CollapsedSidebarToggleSpace start={24} class="h-8" />
-          <button type="button" class="settings-back" onClick={back}>
-            <Icon name="arrow-left" class="settings-back-icon" />
-            <span>{backLabel()}</span>
-          </button>
+        <div class="settings-mobile-top">
+          <div class="flex min-w-0 items-center">
+            {/* Starts after the shell's 8px inset and this row's 16px padding. Its 32px height makes the row 48px tall,
+                like the session header, so the back button centers on the collapsed sidebar toggle's line. */}
+            <CollapsedSidebarToggleSpace start={24} class="h-8" />
+            <button type="button" class="settings-back" onClick={back}>
+              <Icon name="arrow-left" class="settings-back-icon" />
+              <span>{backLabel()}</span>
+            </button>
+          </div>
+          <div class="settings-mobile-actions">
+            {props.mobileAction}
+            <Menu placement="bottom-end" gutter={8}>
+              <Menu.Trigger as={Button} size="normal" variant="outline" class="settings-mobile-menu-trigger">
+                <span>{current()?.label}</span>
+                <Icon name="chevron-down" />
+              </Menu.Trigger>
+              <Menu.Portal>
+                <Menu.Content class="settings-mobile-menu" onEscapeKeyDown={(event) => event.stopPropagation()}>
+                  <Menu.RadioGroup value={props.value} onChange={change}>
+                    <For each={props.groups}>
+                      {(group, index) => (
+                        <>
+                          <Show when={index() > 0}>
+                            <Menu.Separator />
+                          </Show>
+                          <For each={group.items}>
+                            {(item) => (
+                              <Menu.RadioItem
+                                value={item.value}
+                                disabled={item.disabled}
+                                closeOnSelect
+                                onPointerEnter={(event: PointerEvent) => {
+                                  if (item.disabled || event.pointerType === "touch") return
+                                  item.onPrefetch?.()
+                                }}
+                                onFocus={() => !item.disabled && item.onPrefetch?.()}
+                              >
+                                <Icon name={item.icon} />
+                                {item.label}
+                              </Menu.RadioItem>
+                            )}
+                          </For>
+                        </>
+                      )}
+                    </For>
+                  </Menu.RadioGroup>
+                </Menu.Content>
+              </Menu.Portal>
+            </Menu>
+          </div>
         </div>
-        <div class="settings-mobile-actions">
-          {props.mobileAction}
-          <Menu placement="bottom-end" gutter={8}>
-            <Menu.Trigger as={Button} size="normal" variant="outline" class="settings-mobile-menu-trigger">
-              <span>{current()?.label}</span>
-              <Icon name="chevron-down" />
-            </Menu.Trigger>
-            <Menu.Portal>
-              <Menu.Content class="settings-mobile-menu" onEscapeKeyDown={(event) => event.stopPropagation()}>
-                <Menu.RadioGroup value={props.value} onChange={change}>
-                  <For each={props.groups}>
-                    {(group, index) => (
-                      <>
-                        <Show when={index() > 0}>
-                          <Menu.Separator />
-                        </Show>
-                        <For each={group.items}>
-                          {(item) => (
-                            <Menu.RadioItem
-                              value={item.value}
-                              disabled={item.disabled}
-                              closeOnSelect
-                              onPointerEnter={(event: PointerEvent) => {
-                                if (item.disabled || event.pointerType === "touch") return
-                                item.onPrefetch?.()
-                              }}
-                              onFocus={() => !item.disabled && item.onPrefetch?.()}
-                            >
-                              <Icon name={item.icon} />
-                              {item.label}
-                            </Menu.RadioItem>
-                          )}
-                        </For>
-                      </>
-                    )}
-                  </For>
-                </Menu.RadioGroup>
-              </Menu.Content>
-            </Menu.Portal>
-          </Menu>
+        <div class="settings-mobile-strip no-scrollbar" role="tablist" aria-label={current()?.label}>
+          <For each={props.groups.flatMap((group) => group.items)}>
+            {(item) => (
+              <button
+                type="button"
+                role="tab"
+                class="settings-mobile-pill"
+                aria-selected={props.value === item.value}
+                data-active={props.value === item.value ? "true" : undefined}
+                disabled={item.disabled}
+                onClick={() => {
+                  item.onPrefetch?.()
+                  change(item.value)
+                }}
+              >
+                <Icon name={item.icon} size="small" />
+                <span>{item.label}</span>
+              </button>
+            )}
+          </For>
         </div>
       </div>
       <aside class="settings-sidebar" data-searchable={searchable()}>

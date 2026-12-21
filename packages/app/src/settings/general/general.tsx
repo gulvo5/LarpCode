@@ -331,7 +331,7 @@ export const SettingsGeneral: Component = () => {
           </div>
         </SettingsRow>
         <LanguageSetting />
-        <Show when={desktop()}>
+        <Show when={desktop() || platform.isMobileNative}>
           <VoiceLanguageSetting />
           <VoiceModelSetting />
         </Show>

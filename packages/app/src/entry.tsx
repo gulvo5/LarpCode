@@ -86,7 +86,7 @@ if (root instanceof HTMLElement && root.dataset.opencodeMounted === undefined) {
     render(
       () => (
         <PlatformProvider value={web.platform}>
-          <AppBaseProviders locale={locale}>
+          <AppBaseProviders locale={locale} defaultScheme={web.platform.isMobileNative ? "dark" : undefined}>
             <AppInterface
               canonicalLocalServer={server ? ServerConnection.key(server) : undefined}
               servers={server ? [server] : []}

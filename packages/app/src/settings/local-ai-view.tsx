@@ -346,8 +346,11 @@ export const SettingsLocalAi: Component<{
         showToast({ variant: "error", title: language.t("common.requestFailed"), description: outcome.error })
         return
       }
+      const downloadedOnlyOnMobile = outcome.detail === "downloaded_gguf_mobile"
       setTask({ taskId: outcome.taskId, phase: "configuring", modelTag: clean, percent: 100, updatedAt: Date.now() })
-      const synced = await syncProviderIntoLarpCode("ollama", ollamaUrl(), clean, makeDefault)
+      const synced = downloadedOnlyOnMobile
+        ? true
+        : await syncProviderIntoLarpCode("ollama", ollamaUrl(), clean, makeDefault)
       await scanSystem()
       setTask({ taskId: outcome.taskId, phase: "completed", modelTag: clean, percent: 100, updatedAt: Date.now() })
       if (!synced) {
@@ -939,17 +942,20 @@ export const SettingsLocalAi: Component<{
                               {language.t("settings.localAi.action.setDefault")}
                             </Button>
                           </Show>
-                          <Show when={item.source === "ollama" && item.modelID}>
-                            {(tag) => (
-                              <Button
-                                size="small"
-                                variant="ghost-muted"
-                                icon="trash"
-                                disabled={deletingTag() === tag() || taskBusy()}
-                                aria-label={language.t("common.delete")}
-                                onClick={() => void handleDeleteModel(tag())}
-                              />
-                            )}
+                          <Show
+                            when={
+                              (item.source === "ollama" && item.modelID) ||
+                              (item.source === "gguf" && item.filePath && platform.isMobileNative)
+                            }
+                          >
+                            <Button
+                              size="small"
+                              variant="ghost-muted"
+                              icon="trash"
+                              disabled={deletingTag() === (item.modelID ?? item.filePath) || taskBusy()}
+                              aria-label={language.t("common.delete")}
+                              onClick={() => void handleDeleteModel(item.modelID ?? item.filePath ?? "")}
+                            />
                           </Show>
                         </div>
                       </div>

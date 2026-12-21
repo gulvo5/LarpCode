@@ -2181,6 +2181,54 @@ class MobileAgentRuntime {
       return jsonResponse({ location: { directory }, data: null })
     }
 
+    if (method === "GET" && pathname === "/api/experimental/egress") {
+      return jsonResponse({
+        enabled: false,
+        activeProvider: "direct",
+        torBridges: false,
+        autoRotate429: false,
+        warpPoolSize: 1,
+        proxies: [],
+      })
+    }
+
+    if (method === "GET" && pathname === "/api/experimental/egress/ip") {
+      return jsonResponse({
+        ip: "127.0.0.1",
+        country: null,
+        via: "iPhone Direct",
+        tier: null,
+        quotaState: "ok",
+        ms: 1,
+      })
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/egress/refresh") {
+      return jsonResponse({
+        changed: false,
+        state: {
+          enabled: false,
+          activeProvider: "direct",
+          torBridges: false,
+          autoRotate429: false,
+          warpPoolSize: 1,
+          proxies: [],
+        },
+        exit: {
+          ip: "127.0.0.1",
+          country: null,
+          via: "iPhone Direct",
+          tier: null,
+          quotaState: "ok",
+          ms: 1,
+        },
+      })
+    }
+
+    if (method === "GET" && pathname === "/api/experimental/egress/support") {
+      return jsonResponse({ supported: true, direct: true, ipv6: false, providers: [] })
+    }
+
     if (method === "GET" && pathname === "/api/vcs") {
       return jsonResponse({ location: { directory }, data: { branch: {} } })
     }
@@ -3020,6 +3068,63 @@ class MobileAgentRuntime {
     return jsonResponse({ error: `Unsupported session route: ${input.method} /api/session/${session.id}/${input.subroute}` }, 404)
   }
 
+  /** Syncs discovered/downloaded local models for Ollama/LM Studio into the active iOS provider catalog. */
+  async syncLocalProvider(input: {
+    readonly providerID: string
+    readonly baseURL?: string
+    readonly models?: readonly string[]
+    readonly defaultModel?: string
+  }) {
+    await this.ensureReady()
+    const state = this.currentState()
+    const baseUrl = input.baseURL?.trim()
+
+    if (baseUrl) {
+      const normalized = `${baseUrl.replace(/\/+$/, "").replace(/\/v1$/i, "")}/v1`
+      const cleanModels = (input.models ?? []).map((item) => item.trim()).filter(Boolean)
+      const firstDefault =
+        input.defaultModel && input.defaultModel.startsWith(`${input.providerID}/`)
+          ? input.defaultModel.slice(input.providerID.length + 1)
+          : cleanModels[0]
+
+      const metadata: JsonObject = { baseUrl: normalized }
+
+      if (cleanModels.length > 0) metadata.models = cleanModels.join("\n")
+
+      if (firstDefault) metadata.modelId = firstDefault
+
+      const credId = `cred_local_${input.providerID}`
+      const nextEntry: CredentialEntry = {
+        id: credId,
+        integrationID: input.providerID,
+        label: input.providerID === "lmstudio" ? "LM Studio" : "Ollama / Local Server",
+        active: true,
+        value: {
+          type: "key",
+          key: "local",
+          metadata,
+        },
+      }
+
+      const nextList = state.credentials.filter((entry) => entry.id !== credId)
+      nextList.push(nextEntry)
+      state.credentials = nextList
+      this.emit("credential.updated", { integrationID: input.providerID, credentialID: credId })
+    }
+
+    if (input.defaultModel?.trim()) {
+      state.configPatch.model = input.defaultModel.trim()
+      this.emit("config.updated", {})
+    }
+
+    await this.flushState()
+    this.emit("integration.updated", {})
+    this.emit("provider.updated", {})
+    this.emit("model.updated", {})
+
+    return { path: `${this.currentPaths().root}/opencode.json` }
+  }
+
   /** Helper used by platform voice transcription to reuse a connected OpenAI/Google key cleanly. */
   async readConnectedVoiceKey(providerID: string) {
     await this.ensureReady()
@@ -3077,4 +3182,13 @@ export async function readMobileVoiceCredential(providerID: string) {
   if (!bridge) return undefined
 
   return getRuntime().readConnectedVoiceKey(providerID)
+}
+
+export async function syncMobileLocalProvider(input: {
+  readonly providerID: string
+  readonly baseURL?: string
+  readonly models?: readonly string[]
+  readonly defaultModel?: string
+}) {
+  return getRuntime().syncLocalProvider(input)
 }

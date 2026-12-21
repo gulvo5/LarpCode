@@ -1,11 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import {
-  MOBILE_LOCAL_SERVER_URL,
-  base64ToBytes,
-  bytesToBase64,
-  type MobileNativeBridge,
-} from "./bridge"
+import { MOBILE_LOCAL_SERVER_URL, base64ToBytes, bytesToBase64, type MobileNativeBridge } from "./bridge"
 import { applyTextEdit, buildFileDiffStats } from "./diff"
+import { buildMobileProvidersAndModels } from "./providers"
 import { createMobileServerHandler } from "./server"
 import { executeMobileTool, mobileToolDeclarations, type MobileToolMutationBackup } from "./tools"
 
@@ -392,5 +388,55 @@ describe("mobile standalone server", () => {
     )
 
     expect(deniedDelete.ok).toBe(false)
+  })
+
+  test("serves fast direct egress status and exposes synced LM Studio & Ollama models in catalog", async () => {
+    const bridge = createMemoryBridge()
+    const handle = createMobileServerHandler(bridge)
+
+    const egressRes = await handle(new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/egress`))
+    expect(egressRes.status).toBe(200)
+    expect((await egressRes.json()).activeProvider).toBe("direct")
+
+    const ipRes = await handle(new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/egress/ip`))
+    expect(ipRes.status).toBe(200)
+    expect((await ipRes.json()).via).toBe("iPhone Direct")
+
+    const catalog = buildMobileProvidersAndModels([
+      {
+        id: "cred_local_ollama",
+        integrationID: "ollama",
+        label: "Ollama",
+        active: true,
+        value: {
+          type: "key",
+          key: "local",
+          metadata: {
+            baseUrl: "http://192.168.1.10:11434/v1",
+            models: "qwen3.5:4b\nqwen3:8b",
+            modelId: "qwen3.5:4b",
+          },
+        },
+      },
+      {
+        id: "cred_local_lmstudio",
+        integrationID: "lmstudio",
+        label: "LM Studio",
+        active: true,
+        value: {
+          type: "key",
+          key: "local",
+          metadata: {
+            baseUrl: "http://192.168.1.10:1234/v1",
+            models: "qwen3.5-9b-mlx",
+          },
+        },
+      },
+    ])
+
+    expect(catalog.providers.some((item) => item.id === "ollama")).toBe(true)
+    expect(catalog.providers.some((item) => item.id === "lmstudio")).toBe(true)
+    expect(catalog.models.some((item) => item.providerID === "ollama" && item.id === "qwen3.5:4b")).toBe(true)
+    expect(catalog.models.some((item) => item.providerID === "lmstudio" && item.id === "qwen3.5-9b-mlx")).toBe(true)
   })
 })
