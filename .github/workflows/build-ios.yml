@@ -83,7 +83,7 @@ jobs:
 
           cd "$WRAPPER"
           npm init -y >/dev/null 2>&1
-          npm install --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/ios@7
+          npm install --no-audit --no-fund @capacitor/core@8 @capacitor/cli@8 @capacitor/ios@8
           npx cap add ios --packagemanager SPM
           npx cap sync ios
 
@@ -97,13 +97,16 @@ jobs:
             --icon "packages/desktop/icons/prod/ios/AppIcon-512@2x.png"
 
           ICON_PATH="$IOS_DIR/App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
-          swift -e '
+          export ICON_PATH
+          swift - <<'EOF'
             import Foundation
             import CoreGraphics
             import ImageIO
             import UniformTypeIdentifiers
 
-            let path = CommandLine.arguments[1]
+            guard let path = ProcessInfo.processInfo.environment["ICON_PATH"], !path.isEmpty else {
+              fatalError("Missing ICON_PATH environment variable")
+            }
             let url = URL(fileURLWithPath: path)
             guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
                   let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
@@ -133,7 +136,7 @@ jobs:
             if !CGImageDestinationFinalize(dst) {
               fatalError("Failed writing flattened AppIcon")
             }
-          ' "$ICON_PATH"
+          EOF
 
           plutil -lint "$IOS_DIR/App/Info.plist"
 
@@ -147,6 +150,7 @@ jobs:
             -scheme App \
             -configuration Release \
             -sdk iphoneos \
+            -destination "generic/platform=iOS" \
             -archivePath "$RUNNER_TEMP/LarpCode.xcarchive" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \

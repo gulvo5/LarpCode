@@ -111,6 +111,7 @@ export function patchProjectPbxproj(pbxproj: string, options: { version: string;
     .replaceAll(/MARKETING_VERSION = [^;]+;/g, `MARKETING_VERSION = ${marketing};`)
     .replaceAll(/CURRENT_PROJECT_VERSION = [^;]+;/g, `CURRENT_PROJECT_VERSION = ${build};`)
     .replaceAll(/CODE_SIGN_STYLE = Automatic;/g, "CODE_SIGN_STYLE = Manual;")
+    .replaceAll(/CODE_SIGN_IDENTITY = [^;]+;/g, 'CODE_SIGN_IDENTITY = "";')
     .replaceAll(/DEVELOPMENT_TEAM = [^;]+;/g, 'DEVELOPMENT_TEAM = "";')
 }
 

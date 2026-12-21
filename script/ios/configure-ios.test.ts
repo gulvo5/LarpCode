@@ -45,11 +45,13 @@ describe("patchInfoPlist", () => {
 
 describe("patchProjectPbxproj", () => {
   test("normalizes version and manual unsigned build settings", () => {
-    const src = "MARKETING_VERSION = 1.0;\nCURRENT_PROJECT_VERSION = 1;\nCODE_SIGN_STYLE = Automatic;\nDEVELOPMENT_TEAM = ABC;"
+    const src =
+      'MARKETING_VERSION = 1.0;\nCURRENT_PROJECT_VERSION = 1;\nCODE_SIGN_STYLE = Automatic;\nCODE_SIGN_IDENTITY = "iPhone Developer";\nDEVELOPMENT_TEAM = ABC;'
     const patched = patchProjectPbxproj(src, { version: "1.3.15", buildNumber: "5" })
     expect(patched).toContain("MARKETING_VERSION = 1.3.15;")
     expect(patched).toContain("CURRENT_PROJECT_VERSION = 1.3.15.5;")
     expect(patched).toContain("CODE_SIGN_STYLE = Manual;")
+    expect(patched).toContain('CODE_SIGN_IDENTITY = "";')
     expect(patched).toContain('DEVELOPMENT_TEAM = "";')
   })
 })
