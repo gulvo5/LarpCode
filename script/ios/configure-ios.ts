@@ -59,6 +59,8 @@ export function buildLarpCodePlistEntries(options: { version: string; buildNumbe
       value: "LarpCode connects to your LarpCode server over the local network.",
     },
     ITSAppUsesNonExemptEncryption: { kind: "boolean", value: false },
+    UIFileSharingEnabled: { kind: "boolean", value: true },
+    LSSupportsOpeningDocumentsInPlace: { kind: "boolean", value: true },
     NSBonjourServices: {
       kind: "raw",
       xml: ["\t<array>", "\t\t<string>_http._tcp</string>", "\t\t<string>_opencode._tcp</string>", "\t</array>"].join(
@@ -154,11 +156,13 @@ async function runCli() {
   const version = args.get("version") ?? "1.0.0"
   const buildNumber = args.get("build-number")
   const iconPath = args.get("icon")
+  const bridgeSwiftPath = args.get("bridge-swift")
 
   if (!iosDir) throw new Error("Missing required --ios-dir argument")
 
   const infoPlistPath = path.join(iosDir, "App", "Info.plist")
   const pbxprojPath = path.join(iosDir, "App.xcodeproj", "project.pbxproj")
+  const sceneDelegatePath = path.join(iosDir, "App", "SceneDelegate.swift")
   const iconDir = path.join(iosDir, "App", "Assets.xcassets", "AppIcon.appiconset")
 
   const infoPlist = await Bun.file(infoPlistPath).text()
@@ -169,6 +173,10 @@ async function runCli() {
 
   const pbxproj = await Bun.file(pbxprojPath).text()
   await Bun.write(pbxprojPath, patchProjectPbxproj(pbxproj, { version, buildNumber }))
+
+  if (bridgeSwiftPath) {
+    await copyFile(bridgeSwiftPath, sceneDelegatePath)
+  }
 
   if (iconPath) {
     await mkdir(iconDir, { recursive: true })

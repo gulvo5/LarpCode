@@ -18,6 +18,7 @@ import { Tooltip } from "@opencode/ui/tooltip"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from "solid-js"
 import { useServer } from "@/runtime/server/current"
+import { usePlatform } from "@/runtime/platform/platform"
 import { inferHomeDirectory } from "@/runtime/server/global-sync/bootstrap"
 import { useLanguage } from "@/runtime/i18n/language"
 import { ServerConnection, serverName, useServers } from "@/runtime/server/registry"
@@ -82,6 +83,7 @@ export function DirectoryPickerDialog(props: DirectoryPickerDialogProps) {
   const sdk = serverCtx.sdk
   const dialog = useDialog()
   const language = useLanguage()
+  const platform = usePlatform()
   const policy = pickerMode(props.mode ?? "directory", props.start)
 
   const action = {
@@ -851,6 +853,30 @@ export function DirectoryPickerDialog(props: DirectoryPickerDialogProps) {
         </div>
       </DialogBody>
       <DialogFooter>
+        <Show
+          when={
+            platform.isMobileNative &&
+            (policy.action === "file" ? platform.openFilePathPickerDialog : platform.openDirectoryPickerDialog)
+          }
+        >
+          <Button
+            variant="neutral"
+            onClick={() => {
+              const pick =
+                policy.action === "file"
+                  ? platform.openFilePathPickerDialog?.({ title: props.title, multiple: props.multiple })
+                  : platform.openDirectoryPickerDialog?.({ title: props.title, multiple: props.multiple })
+
+              void pick?.then((picked) => {
+                if (!picked) return
+                props.onSelect(picked)
+                dialog.close()
+              })
+            }}
+          >
+            {language.t("dialog.directory.action.browseDevice")}
+          </Button>
+        </Show>
         <Button variant="neutral" onClick={() => dialog.close()}>
           {language.t("common.cancel")}
         </Button>

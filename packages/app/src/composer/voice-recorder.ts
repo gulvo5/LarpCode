@@ -19,11 +19,15 @@ export async function startVoiceCapture(): Promise<ActiveVoiceCapture> {
   })
 
   const chunks: Blob[] = []
+
   const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
     ? "audio/webm;codecs=opus"
     : MediaRecorder.isTypeSupported("audio/webm")
       ? "audio/webm"
-      : undefined
+      : MediaRecorder.isTypeSupported("audio/mp4")
+        ? "audio/mp4"
+        : undefined
+
   const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
   const startedAt = Date.now()
   let settled = false
@@ -47,33 +51,47 @@ export async function startVoiceCapture(): Promise<ActiveVoiceCapture> {
     discard: () => {
       if (settled) return
       settled = true
+
       if (recorder.state !== "inactive") recorder.stop()
+
       releaseStream()
     },
     stop: async () => {
       if (settled) return "too-short"
       settled = true
+
       if (recorder.state !== "inactive") recorder.stop()
+
       await stopped
       releaseStream()
 
       const elapsed = Date.now() - startedAt
+
       if (elapsed < MIN_CAPTURE_MS || chunks.length === 0) return "too-short"
 
-      const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" })
+      const fallbackType = chunks[0]?.type || (MediaRecorder.isTypeSupported("audio/mp4") ? "audio/mp4" : "audio/webm")
+      const blob = new Blob(chunks, { type: recorder.mimeType || fallbackType })
+
       if (blob.size === 0) return "too-short"
 
       const audioCtx = new AudioContext()
+
       try {
         const buffer = await audioCtx.decodeAudioData(await blob.arrayBuffer())
         const channels: Float32Array[] = []
+
         for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
           channels.push(buffer.getChannelData(ch))
         }
+
         const mono = resampleToMono16k(channels, buffer.sampleRate)
+
         if (mono.length < 1600) return "too-short"
+
         const prepared = prepareVoicePcm16k(mono)
+
         if (prepared === "no-speech") return "no-speech"
+
         return encodeWav16kMono(prepared)
       } finally {
         await audioCtx.close().catch(() => undefined)

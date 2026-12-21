@@ -435,6 +435,7 @@ export type DesktopBackupState = {
 type PlatformBase = {
   requestMicrophone?(): Promise<boolean>
   setVoiceCallActive?(active: boolean): Promise<void>
+  readonly isMobileNative?: boolean
   /** App version */
   version?: string
 
@@ -721,7 +722,12 @@ type PlatformBase = {
 
 export type Platform = PlatformBase &
   (
-    | { platform: "web"; os?: never; windowID?: never }
+    | {
+        platform: "web"
+        os?: never
+        windowID?: never
+        openDirectoryPickerDialog?(opts?: OpenDirectoryPickerOptions): Promise<PickerPaths>
+      }
     | {
         platform: "desktop"
         os?: DesktopOS

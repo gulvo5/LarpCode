@@ -39,6 +39,8 @@ describe("patchInfoPlist", () => {
     expect(patched).toContain("<key>NSAllowsLocalNetworking</key>")
     expect(patched).toContain("<key>NSAllowsArbitraryLoads</key>")
     expect(patched).toContain("<key>ITSAppUsesNonExemptEncryption</key>\n\t<false/>")
+    expect(patched).toContain("<key>UIFileSharingEnabled</key>\n\t<true/>")
+    expect(patched).toContain("<key>LSSupportsOpeningDocumentsInPlace</key>\n\t<true/>")
     expect(patched).not.toContain("<string>App</string>")
   })
 })

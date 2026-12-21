@@ -1,0 +1,3080 @@
+import { Match, Option, Predicate, Schema } from "effect"
+import type {
+  AgentInfo,
+  CredentialEntry,
+  FileDiffInfo,
+  FileSystemEntry,
+  ModelRef,
+  PermissionRequest,
+  PermissionSavedInfo,
+  Project,
+  PromptFileAttachment,
+  SessionInboxCompaction,
+  SessionInboxInfo,
+  SessionInboxSynthetic,
+  SessionInboxUser,
+  SessionInfo,
+  SessionMessageAssistant,
+  SessionMessageAssistantTool,
+  SessionMessageIdle,
+  SessionMessageInfo,
+  SessionMessageShell,
+  SessionRevert,
+  SessionStructuredError,
+  ShellInfo,
+  TokenUsageInfo,
+} from "@opencode/client/promise"
+import { ascending, descending } from "@opencode/schema/identifier"
+import {
+  MOBILE_LOCAL_SERVER_URL,
+  base64ToBytes,
+  bytesToBase64,
+  getMobileNativeBridge,
+  isJsonObject,
+  parseJsonObject,
+  readJsonBoolean,
+  readJsonNumber,
+  readJsonObject,
+  readJsonString,
+  type JsonObject,
+  type MobileNativeBridge,
+  type MobileNativePaths,
+} from "./bridge"
+import { buildFileDiffStats } from "./diff"
+import {
+  MOBILE_PROVIDERS,
+  MobileProviderHttpError,
+  buildMobileIntegrations,
+  buildMobileProvidersAndModels,
+  findMobileProviderSpec,
+  streamMobileLlmStep,
+  type MobileToolCallOutput,
+  type MobileTurnMessage,
+} from "./providers"
+import {
+  executeMobileTool,
+  mobileToolDeclarations,
+  resolveWorkspacePath,
+  type MobileToolMutationBackup,
+} from "./tools"
+
+type MobilePersistedState = {
+  readonly version: 1
+  projects: Project[]
+  sessions: SessionInfo[]
+  messages: Record<string, SessionMessageInfo[] | undefined>
+  inbox: Record<string, SessionInboxInfo[] | undefined>
+  credentials: CredentialEntry[]
+  savedPermissions: PermissionSavedInfo[]
+  backups: Record<string, Record<string, MobileToolMutationBackup[] | undefined> | undefined>
+  configPatch: JsonObject
+  environment: Record<string, Record<string, string> | undefined>
+}
+
+type PendingPermissionWaiter = {
+  readonly request: PermissionRequest
+  readonly resolve: (allowed: boolean) => void
+}
+
+type ActiveRun = {
+  readonly controller: AbortController
+}
+
+type SseSubscriber = {
+  readonly enqueue: (chunk: string) => void
+  readonly close: () => void
+}
+
+const MAX_AGENT_STEPS = 24
+
+const HEARTBEAT_INTERVAL_MS = 15_000
+
+const SYSTEM_PROMPT_BUILD = [
+  "You are LarpCode running natively on iPhone / iOS as an autonomous coding and workspace agent.",
+  "You have real read/write access to the user's iOS workspace directory via read, list, glob, grep, write, edit, mkdir, delete, and webfetch tools.",
+  "Inspect relevant files before making edits, keep edits targeted, and concisely summarize actual file paths and changes made.",
+].join(" ")
+
+const SYSTEM_PROMPT_PLAN = [
+  "You are LarpCode running natively on iPhone / iOS in Plan mode (read-only).",
+  "Inspect files with read, list, glob, grep, and webfetch without modifying any files on disk, and present a concrete, actionable implementation plan.",
+].join(" ")
+
+const MIME_BY_EXT = new Map<string, string>([
+  ["png", "image/png"],
+  ["jpg", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
+  ["gif", "image/gif"],
+  ["webp", "image/webp"],
+  ["svg", "image/svg+xml"],
+  ["json", "application/json; charset=utf-8"],
+  ["txt", "text/plain; charset=utf-8"],
+  ["md", "text/markdown; charset=utf-8"],
+  ["ts", "text/typescript; charset=utf-8"],
+  ["tsx", "text/typescript; charset=utf-8"],
+  ["js", "application/javascript; charset=utf-8"],
+  ["jsx", "text/javascript; charset=utf-8"],
+  ["html", "text/html; charset=utf-8"],
+  ["css", "text/css; charset=utf-8"],
+  ["pdf", "application/pdf"],
+  ["mp4", "video/mp4"],
+  ["mp3", "audio/mpeg"],
+  ["m4a", "audio/mp4"],
+  ["wav", "audio/wav"],
+])
+
+function zeroTokens(): TokenUsageInfo {
+  return { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }
+}
+
+function addTokens(left: TokenUsageInfo, right: TokenUsageInfo): TokenUsageInfo {
+  return {
+    input: left.input + right.input,
+    output: left.output + right.output,
+    reasoning: left.reasoning + right.reasoning,
+    cache: {
+      read: left.cache.read + right.cache.read,
+      write: left.cache.write + right.cache.write,
+    },
+  }
+}
+
+function newSessionId() {
+  return `ses_${descending()}`
+}
+
+function newMessageId() {
+  return `msg_${ascending()}`
+}
+
+function newEventId() {
+  return `evt_${ascending()}`
+}
+
+function newProjectId() {
+  return `proj_${ascending()}`
+}
+
+function newCredentialId() {
+  return `cred_${ascending()}`
+}
+
+function newPermissionId() {
+  return `perm_${ascending()}`
+}
+
+function newShellId() {
+  return `sh_${ascending()}`
+}
+
+function folderBaseName(dir: string) {
+  const cleaned = dir.replaceAll("\\", "/").replace(/\/+$/, "")
+
+  if (!cleaned || cleaned === "/") return "iPhone"
+
+  const last = cleaned.lastIndexOf("/")
+
+  return last === -1 ? cleaned : cleaned.slice(last + 1)
+}
+
+function normalizePosixPath(input: string) {
+  const parts: string[] = []
+
+  for (const segment of input.replaceAll("\\", "/").split("/")) {
+    if (!segment || segment === ".") continue
+
+    if (segment === "..") {
+      parts.pop()
+      continue
+    }
+
+    parts.push(segment)
+  }
+
+  return `/${parts.join("/")}`
+}
+
+function toLocationRelativePath(baseDir: string, targetPath: string) {
+  const baseParts = normalizePosixPath(baseDir).split("/").filter(Boolean)
+  const targetParts = normalizePosixPath(targetPath).split("/").filter(Boolean)
+  let shared = 0
+
+  while (shared < baseParts.length && shared < targetParts.length && baseParts[shared] === targetParts[shared]) {
+    shared += 1
+  }
+
+  const ups: string[] = []
+
+  for (let index = shared; index < baseParts.length; index++) {
+    ups.push("..")
+  }
+
+  const downs = targetParts.slice(shared)
+  const combined = [...ups, ...downs].join("/")
+
+  return combined || "."
+}
+
+function jsonResponse<Body>(body: Body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  })
+}
+
+function emptyResponse(status = 204) {
+  return new Response(null, { status })
+}
+
+function apiError(status: number, tag: string, message: string, extra?: JsonObject) {
+  return jsonResponse({ _tag: tag, name: tag, message, data: { message }, ...extra }, status)
+}
+
+function builtInAgents(): AgentInfo[] {
+  return [
+    {
+      id: "build",
+      name: "Build",
+      mode: "primary",
+      hidden: false,
+      description: "Autonomous iPhone coding agent with full filesystem read/write/edit/grep/glob/webfetch tools.",
+      request: { settings: {}, headers: {}, body: {} },
+      permissions: [],
+      system: SYSTEM_PROMPT_BUILD,
+    },
+    {
+      id: "plan",
+      name: "Plan",
+      mode: "primary",
+      hidden: false,
+      description: "Read-only exploration and architecture planning agent.",
+      request: { settings: {}, headers: {}, body: {} },
+      permissions: [],
+      system: SYSTEM_PROMPT_PLAN,
+    },
+  ]
+}
+
+function mimeForPath(path: string) {
+  const dot = path.lastIndexOf(".")
+
+  if (dot === -1) return "application/octet-stream"
+
+  const ext = path.slice(dot + 1).toLowerCase()
+
+  return MIME_BY_EXT.get(ext) ?? "application/octet-stream"
+}
+
+function parseShellWords(command: string) {
+  const words: string[] = []
+  let current = ""
+  let quote: "'" | '"' | undefined
+  let escaped = false
+
+  for (const ch of command) {
+    if (escaped) {
+      current += ch
+      escaped = false
+      continue
+    }
+
+    if (ch === "\\" && quote !== "'") {
+      escaped = true
+      continue
+    }
+
+    if (quote) {
+      if (ch === quote) {
+        quote = undefined
+        continue
+      }
+
+      current += ch
+      continue
+    }
+
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      continue
+    }
+
+    if (/\s/.test(ch)) {
+      if (current) {
+        words.push(current)
+        current = ""
+      }
+
+      continue
+    }
+
+    current += ch
+  }
+
+  if (current) words.push(current)
+
+  return words
+}
+
+function truncateText(text: string, limit = 16_000) {
+  if (text.length <= limit) return { text, truncated: false }
+
+  return { text: `${text.slice(0, limit)}\n...(truncated)`, truncated: true }
+}
+
+type ModelSwitchEventData = {
+  readonly sessionID: string
+  readonly model: ModelRef
+  previous?: ModelRef
+}
+
+type AssistantTurnDraft = {
+  readonly role: "assistant"
+  readonly text: string
+  reasoning?: string
+  toolCalls?: MobileToolCallOutput[]
+}
+
+const PersistedStateEnvelopeSchema = Schema.fromJsonString(
+  Schema.Struct({
+    version: Schema.Literal(1),
+    projects: Schema.Array(Schema.Any),
+    sessions: Schema.Array(Schema.Any),
+    messages: Schema.Record(Schema.String, Schema.Array(Schema.Any)),
+    inbox: Schema.Record(Schema.String, Schema.Array(Schema.Any)),
+    credentials: Schema.Array(Schema.Any),
+    savedPermissions: Schema.optional(Schema.Array(Schema.Any)),
+    backups: Schema.optional(Schema.Record(Schema.String, Schema.Any)),
+    configPatch: Schema.optional(Schema.Record(Schema.String, Schema.Any)),
+    environment: Schema.optional(Schema.Record(Schema.String, Schema.Any)),
+  }),
+)
+
+const decodePersistedState = Schema.decodeUnknownOption(PersistedStateEnvelopeSchema)
+
+function makeDefaultState(paths: MobileNativePaths): MobilePersistedState {
+  const now = Date.now()
+
+  return {
+    version: 1,
+    projects: [
+      {
+        id: newProjectId(),
+        canonical: paths.defaultWorkspace,
+        name: "Workspace",
+        sandboxes: [],
+        time: { created: now, updated: now, active: now },
+      },
+    ],
+    sessions: [],
+    messages: {},
+    inbox: {},
+    credentials: [],
+    savedPermissions: [],
+    backups: {},
+    configPatch: {},
+    environment: {},
+  }
+}
+
+class MobileAgentRuntime {
+  private readonly bridge: MobileNativeBridge
+  private paths: MobileNativePaths | undefined
+  private state: MobilePersistedState | undefined
+  private initPromise: Promise<void> | undefined
+  private saveTimer: ReturnType<typeof setTimeout> | undefined
+  private readonly subscribers = new Set<SseSubscriber>()
+  private readonly activeRuns = new Map<string, ActiveRun>()
+  private readonly scheduledDrains = new Set<string>()
+  private readonly pendingPermissions = new Map<string, PendingPermissionWaiter>()
+
+  constructor(bridge: MobileNativeBridge) {
+    this.bridge = bridge
+  }
+
+  private async ensureReady() {
+    if (this.state && this.paths) return
+
+    if (!this.initPromise) {
+      this.initPromise = this.initialize().finally(() => {
+        this.initPromise = undefined
+      })
+    }
+
+    await this.initPromise
+  }
+
+  private async initialize() {
+    const paths = await this.bridge.getPaths()
+    this.paths = paths
+    await this.bridge.mkdir({ path: paths.defaultWorkspace }).catch(() => undefined)
+    const raw = await this.bridge.readState().catch(() => ({ exists: false, json: undefined }))
+
+    if (raw.exists && raw.json) {
+      const decoded = Option.getOrUndefined(decodePersistedState(raw.json))
+
+      if (decoded) {
+        const messages: MobilePersistedState["messages"] = {}
+
+        for (const [key, list] of Object.entries(decoded.messages)) {
+          messages[key] = [...list]
+        }
+
+        const inbox: MobilePersistedState["inbox"] = {}
+
+        for (const [key, list] of Object.entries(decoded.inbox)) {
+          inbox[key] = [...list]
+        }
+
+        const nextState: MobilePersistedState = {
+          version: 1,
+          projects: [...decoded.projects],
+          sessions: [...decoded.sessions],
+          messages,
+          inbox,
+          credentials: [...decoded.credentials],
+          savedPermissions: decoded.savedPermissions ? [...decoded.savedPermissions] : [],
+          backups: decoded.backups ? { ...decoded.backups } : {},
+          configPatch: decoded.configPatch ? { ...decoded.configPatch } : {},
+          environment: decoded.environment ? { ...decoded.environment } : {},
+        }
+
+        this.state = nextState
+
+        if (nextState.projects.length === 0) {
+          this.ensureProjectForDirectory(paths.defaultWorkspace, "Workspace")
+        }
+
+        return
+      }
+    }
+
+    this.state = makeDefaultState(paths)
+    await this.flushState()
+  }
+
+  private currentState() {
+    if (!this.state) throw new Error("Mobile runtime state is not initialized")
+
+    return this.state
+  }
+
+  private currentPaths() {
+    if (!this.paths) throw new Error("Mobile runtime paths are not initialized")
+
+    return this.paths
+  }
+
+  private schedulePersist() {
+    if (this.saveTimer) return
+
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = undefined
+      void this.flushState()
+    }, 250)
+  }
+
+  private async flushState() {
+    if (!this.state) return
+
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer)
+      this.saveTimer = undefined
+    }
+
+    await this.bridge.writeState({ json: JSON.stringify(this.state) }).catch(() => undefined)
+  }
+
+  private emit<Payload>(type: string, data: Payload, location?: { readonly directory: string }) {
+    const id = newEventId()
+    const created = Date.now()
+    const payload = location ? { id, created, type, location, data } : { id, created, type, data }
+    const serialized = `data: ${JSON.stringify(payload)}\n\n`
+
+    for (const subscriber of this.subscribers) {
+      subscriber.enqueue(serialized)
+    }
+
+    return { id, created }
+  }
+
+  private resolveDirectory(requested?: string) {
+    const trimmed = requested?.trim()
+
+    if (!trimmed) return this.currentPaths().defaultWorkspace
+
+    if (trimmed === "~" || trimmed.startsWith("~/")) {
+      const home = this.currentPaths().home
+
+      return trimmed === "~" ? home : normalizePosixPath(`${home}/${trimmed.slice(2)}`)
+    }
+
+    return normalizePosixPath(trimmed)
+  }
+
+  private findProjectForDirectory(directory: string) {
+    const state = this.currentState()
+    const normalized = normalizePosixPath(directory)
+
+    return state.projects.find((project) => {
+      const canonical = normalizePosixPath(project.canonical)
+
+      if (normalized === canonical || normalized.startsWith(`${canonical}/`)) return true
+
+      return project.sandboxes.some((sandbox) => {
+        const clean = normalizePosixPath(sandbox)
+
+        return normalized === clean || normalized.startsWith(`${clean}/`)
+      })
+    })
+  }
+
+  private ensureProjectForDirectory(directory: string, customName?: string): Project {
+    const normalized = normalizePosixPath(directory)
+    const existing = this.findProjectForDirectory(normalized)
+
+    if (existing) return existing
+
+    const now = Date.now()
+
+    const project: Project = {
+      id: newProjectId(),
+      canonical: normalized,
+      name: customName ?? folderBaseName(normalized),
+      sandboxes: [],
+      time: { created: now, updated: now, active: now },
+    }
+
+    this.currentState().projects.unshift(project)
+    this.schedulePersist()
+    this.emit("project.updated", project)
+
+    return project
+  }
+
+  private findSession(sessionID: string) {
+    return this.currentState().sessions.find((session) => session.id === sessionID || session.publicID === sessionID)
+  }
+
+  private getSessionMessages(sessionID: string) {
+    const state = this.currentState()
+    const list = state.messages[sessionID]
+
+    if (list) return list
+
+    const next: SessionMessageInfo[] = []
+    state.messages[sessionID] = next
+
+    return next
+  }
+
+  private getSessionInbox(sessionID: string) {
+    const state = this.currentState()
+    const list = state.inbox[sessionID]
+
+    if (list) return list
+
+    const next: SessionInboxInfo[] = []
+    state.inbox[sessionID] = next
+
+    return next
+  }
+
+  private locationForUrl(url: URL) {
+    const requested = url.searchParams.get("location[directory]") ?? url.searchParams.get("directory") ?? undefined
+
+    return this.resolveDirectory(requested)
+  }
+
+  private resolveDefaultModel(session: SessionInfo) {
+    const state = this.currentState()
+    const catalog = buildMobileProvidersAndModels(state.credentials)
+    const enabled = catalog.models.filter((item) => item.enabled)
+
+    if (session.model) {
+      const configured = enabled.find(
+        (item) => item.providerID === session.model?.providerID && item.id === session.model.id,
+      )
+
+      if (configured) return session.model
+    }
+
+    const preferredOrder = [
+      "claude-sonnet-4-5",
+      "gemini-2.5-pro",
+      "gemini-2.5-flash",
+      "gpt-4.1",
+      "gpt-4o",
+      "deepseek-chat",
+    ]
+
+    for (const modelID of preferredOrder) {
+      const found = enabled.find((item) => item.id === modelID)
+
+      if (found) return { providerID: found.providerID, id: found.id }
+    }
+
+    const fallback = enabled[0]
+
+    if (!fallback) return undefined
+
+    return { providerID: fallback.providerID, id: fallback.id }
+  }
+
+  private buildProviderCatalogPayload() {
+    return buildMobileProvidersAndModels(this.currentState().credentials)
+  }
+
+  private buildLlmConversation(session: SessionInfo): MobileTurnMessage[] {
+    const agentMode = session.agent === "plan" ? "plan" : "build"
+    const history = this.getSessionMessages(session.id)
+    const revertBoundary = session.revert?.messageID
+    const effective: SessionMessageInfo[] = []
+
+    for (const msg of history) {
+      if (revertBoundary && msg.id >= revertBoundary) break
+
+      if (msg.type === "compaction" && msg.status === "completed") {
+        effective.length = 0
+        effective.push(msg)
+        continue
+      }
+
+      effective.push(msg)
+    }
+
+    const out: MobileTurnMessage[] = [
+      {
+        role: "system",
+        text: `${agentMode === "plan" ? SYSTEM_PROMPT_PLAN : SYSTEM_PROMPT_BUILD}\nCurrent iPhone workspace directory: ${session.location.directory}`,
+      },
+    ]
+
+    for (const msg of effective) {
+      if (msg.type === "compaction" && msg.status === "completed") {
+        out.push({ role: "user", text: `[Previous conversation summary]\n${msg.summary}` })
+        continue
+      }
+
+      if (msg.type === "user" || msg.type === "synthetic") {
+        let userText = msg.text
+
+        if (msg.type === "user" && msg.files && msg.files.length > 0) {
+          const decodedFiles = msg.files
+            .map((attachment) => {
+              const title = attachment.name || attachment.description || "attachment"
+
+              if (!attachment.mime.startsWith("text/") && !attachment.mime.includes("json")) {
+                return `[Attached file: ${title} (${attachment.mime})]`
+              }
+
+              const text = new TextDecoder().decode(base64ToBytes(attachment.data)).slice(0, 12_000)
+
+              return `[Attached file: ${title}]\n\`\`\`\n${text}\n\`\`\``
+            })
+            .join("\n\n")
+
+          userText = userText ? `${userText}\n\n${decodedFiles}` : decodedFiles
+        }
+
+        if (userText.trim()) out.push({ role: "user", text: userText })
+        continue
+      }
+
+      if (msg.type === "shell" && msg.status === "exited") {
+        const output = msg.output?.output ? `\n${msg.output.output}` : ""
+        out.push({ role: "user", text: `[Shell command ran in workspace]: $ ${msg.command}${output}` })
+        continue
+      }
+
+      if (msg.type !== "assistant") continue
+
+      let text = ""
+      let reasoning = ""
+      const toolCalls: MobileToolCallOutput[] = []
+      const toolResults: Array<{ readonly callId: string; readonly name: string; readonly output: string; readonly isError: boolean }> = []
+
+      for (const part of msg.content) {
+        if (part.type === "text") {
+          text += part.text
+          continue
+        }
+
+        if (part.type === "reasoning") {
+          reasoning += part.text
+          continue
+        }
+
+        if (part.type === "tool") {
+          const inputText = Predicate.isString(part.state.input)
+            ? part.state.input
+            : JSON.stringify(part.state.input)
+
+          toolCalls.push({ id: part.id, name: part.name, inputText })
+
+          if (part.state.status === "completed") {
+            const output = part.state.content
+              .map((item) => (item.type === "text" ? item.text : `[file: ${item.mime}]`))
+              .join("\n")
+
+            toolResults.push({ callId: part.id, name: part.name, output, isError: false })
+          } else if (part.state.status === "error") {
+            toolResults.push({
+              callId: part.id,
+              name: part.name,
+              output: part.state.error.message,
+              isError: true,
+            })
+          } else {
+            toolResults.push({
+              callId: part.id,
+              name: part.name,
+              output: "Tool execution interrupted before completion.",
+              isError: true,
+            })
+          }
+        }
+      }
+
+      if (text || reasoning || toolCalls.length > 0) {
+        const turnMsg: AssistantTurnDraft = { role: "assistant", text }
+
+        if (reasoning) turnMsg.reasoning = reasoning
+
+        if (toolCalls.length > 0) turnMsg.toolCalls = toolCalls
+
+        out.push(turnMsg)
+      }
+
+      for (const result of toolResults) {
+        out.push({
+          role: "tool",
+          callId: result.callId,
+          name: result.name,
+          output: result.output,
+          isError: result.isError,
+        })
+      }
+    }
+
+    return out
+  }
+
+  private isPermissionSaved(projectID: string, action: string, resources: readonly string[]) {
+    const saved = this.currentState().savedPermissions
+
+    return resources.every((resource) =>
+      saved.some((entry) => entry.projectID === projectID && entry.action === action && entry.resource === resource),
+    )
+  }
+
+  private async askSessionPermission(input: {
+    readonly session: SessionInfo
+    readonly action: string
+    readonly resources: readonly string[]
+    readonly message: string
+    readonly signal: AbortSignal
+  }) {
+    if (this.isPermissionSaved(input.session.projectID, input.action, input.resources)) {
+      return true
+    }
+
+    if (input.signal.aborted) return false
+
+    const id = newPermissionId()
+
+    const request: PermissionRequest = {
+      id,
+      sessionID: input.session.id,
+      action: input.action,
+      resources: [...input.resources],
+      save: [...input.resources],
+      message: input.message,
+    }
+
+    this.emit("permission.asked", request, input.session.location)
+
+    return new Promise<boolean>((resolve) => {
+      const cleanup = () => {
+        input.signal.removeEventListener("abort", onAbort)
+        this.pendingPermissions.delete(id)
+      }
+
+      const onAbort = () => {
+        cleanup()
+        this.emit(
+          "permission.replied",
+          { sessionID: input.session.id, requestID: id, decision: "reject" },
+          input.session.location,
+        )
+        resolve(false)
+      }
+
+      this.pendingPermissions.set(id, {
+        request,
+        resolve(allowed) {
+          cleanup()
+          resolve(allowed)
+        },
+      })
+
+      input.signal.addEventListener("abort", onAbort, { once: true })
+    })
+  }
+
+  private scheduleDrain(sessionID: string) {
+    if (this.scheduledDrains.has(sessionID) || this.activeRuns.has(sessionID)) return
+
+    this.scheduledDrains.add(sessionID)
+    queueMicrotask(() => {
+      this.scheduledDrains.delete(sessionID)
+      void this.runDrain(sessionID)
+    })
+  }
+
+  private nextInboxItem(sessionID: string) {
+    const queue = this.getSessionInbox(sessionID)
+
+    if (queue.length === 0) return undefined
+
+    const steerIndex = queue.findIndex((item) => item.delivery === "steer")
+
+    if (steerIndex !== -1) {
+      return queue.splice(steerIndex, 1)[0]
+    }
+
+    return queue.shift()
+  }
+
+  private async runDrain(sessionID: string) {
+    if (this.activeRuns.has(sessionID)) return
+
+    const session = this.findSession(sessionID)
+
+    if (!session || session.revert) return
+
+    if (this.getSessionInbox(sessionID).length === 0) return
+
+    const controller = new AbortController()
+    this.activeRuns.set(sessionID, { controller })
+    session.time.busy = Date.now()
+    session.time.updated = Date.now()
+    this.emit("session.execution.started", { sessionID: session.id }, session.location)
+
+    let outcome: "succeeded" | "failed" | "interrupted" = "succeeded"
+    let executionError: { readonly type: string; readonly message: string } | undefined
+
+    try {
+      while (!controller.signal.aborted) {
+        const nextItem = this.nextInboxItem(sessionID)
+
+        if (!nextItem) break
+
+        this.emit("session.inbox.delivered", { sessionID: session.id, inboxID: nextItem.id }, session.location)
+
+        if (nextItem.type === "move") {
+          const prevLocation = { ...session.location }
+          const nextProj = this.ensureProjectForDirectory(nextItem.payload.location.directory)
+          session.location = { directory: nextProj.canonical }
+          session.projectID = nextProj.id
+          this.emit(
+            "session.moved",
+            {
+              sessionID: session.id,
+              location: session.location,
+              previous: prevLocation,
+              projectID: nextProj.id,
+            },
+            session.location,
+          )
+          continue
+        }
+
+        if (nextItem.type === "compaction") {
+          await this.runCompactionStep(session, nextItem, controller.signal)
+          continue
+        }
+
+        const deliveredMsg: SessionMessageInfo =
+          nextItem.type === "user"
+            ? {
+                id: nextItem.id,
+                type: "user",
+                text: nextItem.payload.text,
+                system: nextItem.payload.system,
+                files: nextItem.payload.files,
+                agents: nextItem.payload.agents,
+                skills: nextItem.payload.skills,
+                metadata: nextItem.payload.metadata,
+                time: { created: Date.now() },
+              }
+            : {
+                id: nextItem.id,
+                type: "synthetic",
+                text: nextItem.payload.text,
+                description: nextItem.payload.description,
+                metadata: nextItem.payload.metadata,
+                time: { created: Date.now() },
+              }
+
+        this.getSessionMessages(session.id).push(deliveredMsg)
+
+        if (!session.title && nextItem.type === "user" && nextItem.payload.text.trim()) {
+          const firstLine = nextItem.payload.text.trim().split(/\r?\n/)[0] ?? ""
+          const clean = firstLine.length > 52 ? `${firstLine.slice(0, 49).trimEnd()}…` : firstLine
+
+          if (clean) {
+            session.title = clean
+            this.emit("session.renamed", { sessionID: session.id, title: clean }, session.location)
+          }
+        }
+
+        this.schedulePersist()
+
+        const stepOutcome = await this.runAgentStepsForTurn(session, nextItem.id, controller.signal)
+
+        if (stepOutcome.status === "interrupted") {
+          outcome = "interrupted"
+          break
+        }
+
+        if (stepOutcome.status === "failed") {
+          outcome = "failed"
+          executionError = stepOutcome.error
+          break
+        }
+      }
+
+      if (controller.signal.aborted) outcome = "interrupted"
+    } catch (error) {
+      if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
+        outcome = "interrupted"
+      } else {
+        outcome = "failed"
+        executionError = {
+          type: "session.error",
+          message: error instanceof Error ? error.message : String(error),
+        }
+      }
+    } finally {
+      this.activeRuns.delete(sessionID)
+      const now = Date.now()
+      session.time.busy = undefined
+      session.time.idle = now
+      session.time.updated = now
+      session.outcome = outcome
+
+      const endEventType = Match.value(outcome).pipe(
+        Match.when("succeeded", () => "session.execution.succeeded"),
+        Match.when("interrupted", () => "session.execution.interrupted"),
+        Match.when("failed", () => "session.execution.failed"),
+        Match.exhaustive,
+      )
+
+      const endEventData = Match.value(outcome).pipe(
+        Match.when("failed", () => ({
+          sessionID: session.id,
+          error: executionError ?? { type: "session.error", message: "Execution failed" },
+        })),
+        Match.when("interrupted", () => ({ sessionID: session.id, reason: "user" })),
+        Match.when("succeeded", () => ({ sessionID: session.id })),
+        Match.exhaustive,
+      )
+
+      const emitted = this.emit(endEventType, endEventData, session.location)
+
+      const idleMessage: SessionMessageIdle = {
+        id: emitted.id.replace(/^evt_/, "msg_"),
+        type: "idle",
+        outcome,
+        time: { created: emitted.created },
+      }
+
+      if (executionError) idleMessage.error = executionError
+
+      this.getSessionMessages(session.id).push(idleMessage)
+      await this.flushState()
+    }
+  }
+
+  private async runCompactionStep(
+    session: SessionInfo,
+    item: SessionInboxCompaction,
+    signal: AbortSignal,
+  ) {
+    this.emit(
+      "session.compaction.started",
+      { sessionID: session.id, reason: "manual", inputID: item.id },
+      session.location,
+    )
+    const modelRef = this.resolveDefaultModel(session)
+    const spec = modelRef ? findMobileProviderSpec(modelRef.providerID) : undefined
+
+    if (!modelRef || !spec) {
+      this.emit(
+        "session.compaction.failed",
+        {
+          sessionID: session.id,
+          reason: "manual",
+          inputID: item.id,
+          error: { type: "provider.missing", message: "Connect a provider API key before compacting." },
+        },
+        session.location,
+      )
+
+      return
+    }
+
+    const conversation = this.buildLlmConversation(session)
+    conversation.push({
+      role: "user",
+      text: "Summarize our work in this iPhone workspace concisely so another agent step can continue seamlessly with full context of changed files, decisions, and pending items.",
+    })
+
+    try {
+      const result = await streamMobileLlmStep({
+        spec,
+        credentials: this.currentState().credentials,
+        modelID: modelRef.id,
+        messages: conversation,
+        tools: [],
+        signal,
+        callbacks: {
+          onFirstToken: () => undefined,
+          onTextStart: () => undefined,
+          onTextDelta: (delta) => {
+            this.emit("session.compaction.delta", { sessionID: session.id, text: delta }, session.location)
+          },
+          onTextEnd: () => undefined,
+          onReasoningStart: () => undefined,
+          onReasoningDelta: () => undefined,
+          onReasoningEnd: () => undefined,
+          onToolInputStart: () => undefined,
+          onToolInputDelta: () => undefined,
+          onToolInputEnd: () => undefined,
+        },
+      })
+
+      const emitted = this.emit(
+        "session.compaction.ended",
+        {
+          sessionID: session.id,
+          reason: "manual",
+          model: modelRef,
+          text: result.text || "Session compacted.",
+          cost: 0,
+          tokens: result.tokens,
+        },
+        session.location,
+      )
+
+      this.getSessionMessages(session.id).push({
+        id: emitted.id.replace(/^evt_/, "msg_"),
+        type: "compaction",
+        status: "completed",
+        reason: "manual",
+        model: modelRef,
+        summary: result.text || "Session compacted.",
+        cost: 0,
+        tokens: result.tokens,
+        time: { created: emitted.created },
+      })
+      session.tokens = addTokens(session.tokens, result.tokens)
+      this.emit("session.usage.updated", { sessionID: session.id, cost: session.cost, tokens: session.tokens }, session.location)
+    } catch (error) {
+      this.emit(
+        "session.compaction.failed",
+        {
+          sessionID: session.id,
+          reason: "manual",
+          inputID: item.id,
+          error: {
+            type: "provider.error",
+            message: error instanceof Error ? error.message : String(error),
+          },
+        },
+        session.location,
+      )
+    }
+  }
+
+  private async runAgentStepsForTurn(session: SessionInfo, turnAnchorMessageID: string, signal: AbortSignal) {
+    const agentMode = session.agent === "plan" ? "plan" : "build"
+    const modelRef = this.resolveDefaultModel(session)
+    const spec = modelRef ? findMobileProviderSpec(modelRef.providerID) : undefined
+
+    if (!modelRef || !spec) {
+      const assistantMessageID = newMessageId()
+
+      const missingError = {
+        type: "provider.missing",
+        message: "Подключите API-ключ провайдера (OpenAI, Anthropic, Google Gemini и др.) в разделе Провайдеры.",
+      }
+
+      this.emit(
+        "session.step.started",
+        {
+          sessionID: session.id,
+          assistantMessageID,
+          agent: agentMode,
+          model: { providerID: "google", id: "gemini-2.5-flash" },
+          started: Date.now(),
+        },
+        session.location,
+      )
+      this.emit(
+        "session.step.failed",
+        {
+          sessionID: session.id,
+          assistantMessageID,
+          error: missingError,
+        },
+        session.location,
+      )
+      this.getSessionMessages(session.id).push({
+        id: assistantMessageID,
+        type: "assistant",
+        agent: agentMode,
+        model: { providerID: "google", id: "gemini-2.5-flash" },
+        content: [],
+        finish: "error",
+        error: missingError,
+        time: { created: Date.now(), completed: Date.now() },
+      })
+
+      return { status: "failed" as const, error: missingError }
+    }
+
+    const tools = mobileToolDeclarations(agentMode)
+
+    for (let step = 0; step < MAX_AGENT_STEPS; step++) {
+      if (signal.aborted) return { status: "interrupted" as const }
+
+      // Stop tool loop immediately when user steered new priority input.
+      if (step > 0 && this.getSessionInbox(session.id).some((item) => item.delivery === "steer")) {
+        return { status: "done" as const }
+      }
+
+      const assistantMessageID = newMessageId()
+      const stepStarted = Date.now()
+
+      const assistantRecord: SessionMessageAssistant = {
+        id: assistantMessageID,
+        type: "assistant",
+        agent: agentMode,
+        model: modelRef,
+        content: [],
+        time: { created: stepStarted },
+      }
+
+      this.getSessionMessages(session.id).push(assistantRecord)
+
+      this.emit(
+        "session.step.started",
+        {
+          sessionID: session.id,
+          assistantMessageID,
+          agent: agentMode,
+          model: modelRef,
+          started: stepStarted,
+        },
+        session.location,
+      )
+
+      let textOrdinal = 0
+      let reasoningOrdinal = 0
+
+      try {
+        const result = await streamMobileLlmStep({
+          spec,
+          credentials: this.currentState().credentials,
+          modelID: modelRef.id,
+          messages: this.buildLlmConversation(session),
+          tools,
+          signal,
+          callbacks: {
+            onFirstToken: () => {
+              assistantRecord.time.firstToken = Date.now()
+              this.emit("session.step.first-token", { sessionID: session.id, assistantMessageID }, session.location)
+            },
+            onTextStart: () => {
+              assistantRecord.content.push({ type: "text", text: "" })
+              this.emit(
+                "session.text.started",
+                { sessionID: session.id, assistantMessageID, ordinal: textOrdinal },
+                session.location,
+              )
+            },
+            onTextDelta: (delta) => {
+              const last = assistantRecord.content.findLast((part) => part.type === "text")
+
+              if (last) last.text += delta
+
+              this.emit(
+                "session.text.delta",
+                { sessionID: session.id, assistantMessageID, ordinal: textOrdinal, delta },
+                session.location,
+              )
+            },
+            onTextEnd: (fullText) => {
+              const last = assistantRecord.content.findLast((part) => part.type === "text")
+
+              if (last) last.text = fullText
+
+              this.emit(
+                "session.text.ended",
+                { sessionID: session.id, assistantMessageID, ordinal: textOrdinal, text: fullText },
+                session.location,
+              )
+              textOrdinal += 1
+            },
+            onReasoningStart: () => {
+              assistantRecord.content.push({ type: "reasoning", text: "", time: { created: Date.now() } })
+              this.emit(
+                "session.reasoning.started",
+                { sessionID: session.id, assistantMessageID, ordinal: reasoningOrdinal },
+                session.location,
+              )
+            },
+            onReasoningDelta: (delta) => {
+              const last = assistantRecord.content.findLast((part) => part.type === "reasoning")
+
+              if (last) last.text += delta
+
+              this.emit(
+                "session.reasoning.delta",
+                { sessionID: session.id, assistantMessageID, ordinal: reasoningOrdinal, delta },
+                session.location,
+              )
+            },
+            onReasoningEnd: (fullText) => {
+              const last = assistantRecord.content.findLast((part) => part.type === "reasoning")
+
+              if (last) {
+                last.text = fullText
+                last.time = { created: last.time?.created ?? Date.now(), completed: Date.now() }
+              }
+
+              this.emit(
+                "session.reasoning.ended",
+                { sessionID: session.id, assistantMessageID, ordinal: reasoningOrdinal, text: fullText },
+                session.location,
+              )
+              reasoningOrdinal += 1
+            },
+            onToolInputStart: (id, name) => {
+              const toolPart: SessionMessageAssistantTool = {
+                type: "tool",
+                id,
+                name,
+                state: { status: "streaming", input: "" },
+                time: { created: Date.now() },
+              }
+
+              assistantRecord.content.push(toolPart)
+              this.emit(
+                "session.tool.input.started",
+                { sessionID: session.id, assistantMessageID, id, name },
+                session.location,
+              )
+            },
+            onToolInputDelta: (id, delta) => {
+              const found = assistantRecord.content.find(
+                (part): part is SessionMessageAssistantTool => part.type === "tool" && part.id === id,
+              )
+
+              if (found && found.state.status === "streaming") found.state.input += delta
+
+              this.emit(
+                "session.tool.input.delta",
+                { sessionID: session.id, assistantMessageID, id, delta },
+                session.location,
+              )
+            },
+            onToolInputEnd: (id, fullArgsText) => {
+              const found = assistantRecord.content.find(
+                (part): part is SessionMessageAssistantTool => part.type === "tool" && part.id === id,
+              )
+
+              if (found && found.state.status === "streaming") found.state.input = fullArgsText
+
+              this.emit(
+                "session.tool.input.ended",
+                { sessionID: session.id, assistantMessageID, id, text: fullArgsText },
+                session.location,
+              )
+            },
+          },
+        })
+
+        assistantRecord.time.streamed = Date.now()
+        this.emit("session.step.streamed", { sessionID: session.id, assistantMessageID }, session.location)
+        assistantRecord.time.completed = Date.now()
+        assistantRecord.finish = result.finishReason
+        assistantRecord.cost = 0
+        assistantRecord.tokens = result.tokens
+        this.emit(
+          "session.step.ended",
+          {
+            sessionID: session.id,
+            assistantMessageID,
+            finish: result.finishReason,
+            cost: 0,
+            tokens: result.tokens,
+          },
+          session.location,
+        )
+        session.tokens = addTokens(session.tokens, result.tokens)
+        this.emit(
+          "session.usage.updated",
+          { sessionID: session.id, cost: session.cost, tokens: session.tokens },
+          session.location,
+        )
+
+        if (result.toolCalls.length === 0 || result.finishReason !== "tool-calls") {
+          return { status: "done" as const }
+        }
+
+        for (const call of result.toolCalls) {
+          if (signal.aborted) return { status: "interrupted" as const }
+
+          const parsedArgs = parseJsonObject(call.inputText) ?? {}
+
+          const toolPart = assistantRecord.content.find(
+            (part): part is SessionMessageAssistantTool => part.type === "tool" && part.id === call.id,
+          )
+
+          if (toolPart) {
+            toolPart.time.ran = Date.now()
+            toolPart.executed = true
+            toolPart.state = { status: "running", input: parsedArgs, metadata: {} }
+          }
+
+          this.emit(
+            "session.tool.called",
+            {
+              sessionID: session.id,
+              assistantMessageID,
+              id: call.id,
+              input: parsedArgs,
+              executed: true,
+            },
+            session.location,
+          )
+
+          const toolResult = await executeMobileTool(call.name, call.inputText, {
+            directory: session.location.directory,
+            agent: agentMode,
+            bridge: this.bridge,
+            requestPermission: (permission) =>
+              this.askSessionPermission({
+                session,
+                action: permission.action,
+                resources: permission.resources,
+                message: permission.message,
+                signal,
+              }),
+            recordBackup: (backup) => {
+              const state = this.currentState()
+              const sessionMap = state.backups[session.id] ?? {}
+              const list = sessionMap[turnAnchorMessageID] ?? []
+              list.push(backup)
+              sessionMap[turnAnchorMessageID] = list
+              state.backups[session.id] = sessionMap
+            },
+          })
+
+          if (toolResult.ok) {
+            const safeContent: [typeof toolResult.content[number], ...typeof toolResult.content] =
+              toolResult.content.length > 0
+                ? [toolResult.content[0]!, ...toolResult.content.slice(1)]
+                : [{ type: "text", text: toolResult.outputText || "ok" }]
+
+            if (toolPart) {
+              toolPart.time.completed = Date.now()
+              toolPart.state = {
+                status: "completed",
+                input: parsedArgs,
+                metadata: toolResult.metadata,
+                content: safeContent,
+              }
+            }
+
+            this.emit(
+              "session.tool.success",
+              {
+                sessionID: session.id,
+                assistantMessageID,
+                id: call.id,
+                content: safeContent,
+                metadata: toolResult.metadata,
+                executed: true,
+              },
+              session.location,
+            )
+          } else {
+            const err = toolResult.error ?? { type: "tool.error", message: toolResult.outputText }
+
+            if (toolPart) {
+              toolPart.time.completed = Date.now()
+              toolPart.state = {
+                status: "error",
+                input: parsedArgs,
+                error: err,
+                metadata: toolResult.metadata,
+              }
+            }
+
+            this.emit(
+              "session.tool.failed",
+              {
+                sessionID: session.id,
+                assistantMessageID,
+                id: call.id,
+                error: err,
+                metadata: toolResult.metadata,
+                executed: true,
+              },
+              session.location,
+            )
+          }
+
+          this.schedulePersist()
+        }
+      } catch (error) {
+        if (signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
+          assistantRecord.time.completed = Date.now()
+          assistantRecord.finish = "unknown"
+
+          return { status: "interrupted" as const }
+        }
+
+        const err: SessionStructuredError = {
+          type: error instanceof MobileProviderHttpError ? `provider.http_${error.status}` : "provider.error",
+          message: error instanceof Error ? error.message : String(error),
+        }
+
+        if (error instanceof MobileProviderHttpError) err.status = error.status
+
+        assistantRecord.time.completed = Date.now()
+        assistantRecord.finish = "error"
+        assistantRecord.error = err
+        this.emit(
+          "session.step.failed",
+          {
+            sessionID: session.id,
+            assistantMessageID,
+            error: err,
+          },
+          session.location,
+        )
+
+        return { status: "failed" as const, error: err }
+      }
+    }
+
+    return { status: "done" as const }
+  }
+
+  private async runShellCommand(session: SessionInfo, command: string) {
+    const shellID = newShellId()
+    const startedAt = Date.now()
+
+    const shellInfo: ShellInfo = {
+      id: shellID,
+      status: "running",
+      command,
+      cwd: session.location.directory,
+      shell: "mobile-sh",
+      file: "",
+      metadata: {},
+      time: { started: startedAt },
+    }
+
+    const startEmitted = this.emit(
+      "session.shell.started",
+      { sessionID: session.id, shell: shellInfo },
+      session.location,
+    )
+
+    const messageRecord: SessionMessageShell = {
+      id: startEmitted.id.replace(/^evt_/, "msg_"),
+      type: "shell",
+      shellID,
+      command,
+      status: "running",
+      time: { created: startEmitted.created },
+    }
+
+    this.getSessionMessages(session.id).push(messageRecord)
+
+    const result = await this.executeBuiltinShell(session.location.directory, command, session.id)
+
+    const endedInfo: ShellInfo = {
+      ...shellInfo,
+      status: "exited",
+      exit: result.exitCode,
+      time: { started: startedAt, completed: Date.now() },
+    }
+
+    const bounded = truncateText(result.output)
+
+    const shellOutput = {
+      output: bounded.text,
+      cursor: bounded.text.length,
+      size: result.output.length,
+      truncated: bounded.truncated,
+    }
+
+    messageRecord.status = "exited"
+    messageRecord.exit = result.exitCode
+    messageRecord.output = shellOutput
+    messageRecord.time.completed = Date.now()
+    this.emit(
+      "session.shell.ended",
+      {
+        sessionID: session.id,
+        shell: endedInfo,
+        output: shellOutput,
+      },
+      session.location,
+    )
+    this.schedulePersist()
+  }
+
+  private async executeBuiltinShell(directory: string, rawCommand: string, sessionID: string) {
+    const words = parseShellWords(rawCommand.trim())
+    const cmd = words[0]?.toLowerCase() ?? ""
+    const args = words.slice(1)
+
+    if (!cmd) return { exitCode: 0, output: "" }
+
+    if (cmd === "help") {
+      return {
+        exitCode: 0,
+        output:
+          "iPhone built-in shell commands:\npwd, ls [dir], cat <file>, head <file>, tail <file>, find [query], grep <pattern> [dir], mkdir <dir>, touch <file>, rm <path>, wc <file>, tree [dir], env, echo ...",
+      }
+    }
+
+    if (cmd === "pwd") return { exitCode: 0, output: directory }
+
+    if (cmd === "echo") return { exitCode: 0, output: args.join(" ") }
+
+    if (cmd === "env") {
+      const envMap = this.currentState().environment[sessionID] ?? {}
+      const lines = Object.entries(envMap).map(([key, val]) => `${key}=${val}`)
+
+      return { exitCode: 0, output: lines.join("\n") }
+    }
+
+    try {
+      if (cmd === "ls") {
+        const target = resolveWorkspacePath(directory, args.find((item) => !item.startsWith("-")) ?? ".")
+        const listed = await this.bridge.listDir({ path: target })
+
+        return {
+          exitCode: 0,
+          output: listed.entries.map((entry) => (entry.type === "directory" ? `${entry.name}/` : entry.name)).join("\n"),
+        }
+      }
+
+      if (cmd === "cat") {
+        const targetPath = args[0]
+
+        if (!targetPath) return { exitCode: 1, output: "cat: missing file operand" }
+
+        const file = await this.bridge.readFile({ path: resolveWorkspacePath(directory, targetPath), encoding: "utf8" })
+
+        return { exitCode: 0, output: file.content ?? "(binary file)" }
+      }
+
+      if (cmd === "head" || cmd === "tail") {
+        let count = 20
+        const fileArgs: string[] = []
+
+        for (let idx = 0; idx < args.length; idx++) {
+          const item = args[idx]!
+
+          if (item === "-n" && args[idx + 1]) {
+            count = Math.max(1, Number.parseInt(args[idx + 1]!, 10) || 20)
+            idx += 1
+            continue
+          }
+
+          if (!item.startsWith("-")) fileArgs.push(item)
+        }
+
+        const fileArg = fileArgs[0]
+
+        if (!fileArg) return { exitCode: 1, output: `${cmd}: missing file operand` }
+
+        const file = await this.bridge.readFile({ path: resolveWorkspacePath(directory, fileArg), encoding: "utf8" })
+        const lines = (file.content ?? "").replaceAll("\r\n", "\n").split("\n")
+
+        return {
+          exitCode: 0,
+          output: (cmd === "head" ? lines.slice(0, count) : lines.slice(-count)).join("\n"),
+        }
+      }
+
+      if (cmd === "wc") {
+        const fileArg = args.find((item) => !item.startsWith("-"))
+
+        if (!fileArg) return { exitCode: 1, output: "wc: missing file operand" }
+
+        const file = await this.bridge.readFile({ path: resolveWorkspacePath(directory, fileArg), encoding: "utf8" })
+        const content = file.content ?? ""
+        const lineCount = content === "" ? 0 : content.split("\n").length
+        const wordCount = content.trim() ? content.trim().split(/\s+/).length : 0
+
+        return { exitCode: 0, output: `${lineCount} lines, ${wordCount} words, ${file.size} bytes` }
+      }
+
+      if (cmd === "find" || cmd === "tree") {
+        const target = resolveWorkspacePath(directory, cmd === "tree" ? (args[0] ?? ".") : ".")
+        const filter = cmd === "find" ? args[0]?.toLowerCase() : undefined
+        const listed = await this.bridge.findFiles({ root: target, type: "all", limit: 300 })
+
+        const lines = listed.entries.flatMap((entry) => {
+          const label = entry.type === "directory" ? `${entry.path}/` : entry.path
+
+          if (filter && !label.toLowerCase().includes(filter)) return []
+
+          return [label]
+        })
+
+        return { exitCode: 0, output: lines.join("\n") }
+      }
+
+      if (cmd === "grep") {
+        const pattern = args[0]
+
+        if (!pattern) return { exitCode: 1, output: "grep: missing pattern" }
+
+        const root = resolveWorkspacePath(directory, args[1] ?? ".")
+        const found = await this.bridge.grepFiles({ root, pattern, limit: 150 })
+
+        return {
+          exitCode: 0,
+          output: found.matches.map((item) => `${toLocationRelativePath(directory, item.path)}:${item.line}: ${item.text}`).join("\n"),
+        }
+      }
+
+      if (cmd === "mkdir") {
+        const dirArg = args.find((item) => !item.startsWith("-"))
+
+        if (!dirArg) return { exitCode: 1, output: "mkdir: missing directory operand" }
+
+        await this.bridge.mkdir({ path: resolveWorkspacePath(directory, dirArg) })
+
+        return { exitCode: 0, output: "" }
+      }
+
+      if (cmd === "touch") {
+        const fileArg = args[0]
+
+        if (!fileArg) return { exitCode: 1, output: "touch: missing file operand" }
+
+        const target = resolveWorkspacePath(directory, fileArg)
+        const existing = await this.bridge.stat({ path: target })
+
+        if (!existing.exists) await this.bridge.writeFile({ path: target, content: "" })
+
+        return { exitCode: 0, output: "" }
+      }
+
+      if (cmd === "rm") {
+        const targetArg = args.find((item) => !item.startsWith("-"))
+
+        if (!targetArg) return { exitCode: 1, output: "rm: missing path operand" }
+
+        await this.bridge.deletePath({ path: resolveWorkspacePath(directory, targetArg) })
+
+        return { exitCode: 0, output: "" }
+      }
+
+      return {
+        exitCode: 127,
+        output: `iOS sandbox does not provide POSIX process execution for "${cmd}". Type "help" for built-in filesystem commands.`,
+      }
+    } catch (error) {
+      return { exitCode: 1, output: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  private computeSessionDiffs(session: SessionInfo, from?: string, to?: string): FileDiffInfo[] {
+    const state = this.currentState()
+    const sessionBackups = state.backups[session.id]
+
+    if (!sessionBackups) return []
+
+    const entries = Object.entries(sessionBackups).sort(([a], [b]) => a.localeCompare(b))
+    const selected: MobileToolMutationBackup[] = []
+
+    for (const [anchorID, items] of entries) {
+      if (!items) continue
+
+      if (from && anchorID < from) continue
+
+      if (to && anchorID > to) continue
+
+      selected.push(...items)
+    }
+
+    if (selected.length === 0 && !from && !to && entries.length > 0) {
+      const latest = entries[entries.length - 1]?.[1] ?? []
+      selected.push(...latest)
+    }
+
+    const byFile = new Map<string, { before: string; after: string }>()
+
+    for (const item of selected) {
+      const existing = byFile.get(item.relativePath)
+
+      if (!existing) {
+        byFile.set(item.relativePath, { before: item.content, after: item.after })
+        continue
+      }
+
+      existing.after = item.after
+    }
+
+    return Array.from(byFile.entries()).map(([file, pair]) => {
+      const stats = buildFileDiffStats(file, pair.before, pair.after)
+
+      return {
+        file: stats.file,
+        patch: stats.patch,
+        additions: stats.additions,
+        deletions: stats.deletions,
+        status: stats.status,
+      }
+    })
+  }
+
+  async handle(request: Request): Promise<Response> {
+    await this.ensureReady()
+
+    const url = new URL(request.url)
+    const method = request.method.toUpperCase()
+    const pathname = url.pathname.replace(/\/+$/, "") || "/"
+    const directory = this.locationForUrl(url)
+
+    if (method === "GET" && pathname === "/api/info") {
+      const version = import.meta.env.VITE_OPENCODE_VERSION ?? "1.3.18"
+
+      return jsonResponse({
+        version,
+        pid: 1,
+        hostname: "iPhone",
+        urls: [MOBILE_LOCAL_SERVER_URL],
+        paths: { tmp: `${this.currentPaths().root}/tmp` },
+        capabilities: { persistentPty: false },
+      })
+    }
+
+    if (method === "GET" && pathname === "/api/event") {
+      let subscriber: SseSubscriber | undefined
+      let heartbeat: ReturnType<typeof setInterval> | undefined
+
+      const cleanup = () => {
+        if (heartbeat) {
+          clearInterval(heartbeat)
+          heartbeat = undefined
+        }
+
+        if (subscriber) {
+          this.subscribers.delete(subscriber)
+          subscriber = undefined
+        }
+      }
+
+      const stream = new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          const encoder = new TextEncoder()
+
+          const write = (chunk: string) => {
+            controller.enqueue(encoder.encode(chunk))
+          }
+
+          subscriber = {
+            enqueue: write,
+            close: () => {
+              cleanup()
+              controller.close()
+            },
+          }
+          this.subscribers.add(subscriber)
+
+          const initial = {
+            id: newEventId(),
+            created: Date.now(),
+            type: "server.connected",
+            data: {},
+          }
+
+          write(`data: ${JSON.stringify(initial)}\n\n`)
+          heartbeat = setInterval(() => {
+            write(": heartbeat\n\n")
+          }, HEARTBEAT_INTERVAL_MS)
+
+          request.signal.addEventListener("abort", cleanup, { once: true })
+        },
+        cancel: () => {
+          cleanup()
+        },
+      })
+
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache",
+          connection: "keep-alive",
+        },
+      })
+    }
+
+    if (method === "GET" && pathname === "/api/location") {
+      const project = this.ensureProjectForDirectory(directory)
+
+      return jsonResponse({
+        directory,
+        project: { id: project.id, directory: project.canonical, canonical: project.canonical },
+      })
+    }
+
+    if (method === "POST" && pathname === "/api/location/reload") {
+      return emptyResponse()
+    }
+
+    if (method === "GET" && pathname === "/api/project") {
+      const archived = url.searchParams.get("archived") === "true"
+
+      const projects = archived
+        ? this.currentState().projects
+        : this.currentState().projects.filter((project) => !project.time.archived)
+
+      return jsonResponse(projects)
+    }
+
+    const projectPatchMatch = /^\/api\/project\/([^/]+)$/.exec(pathname)
+
+    if (method === "PATCH" && projectPatchMatch) {
+      const projectID = decodeURIComponent(projectPatchMatch[1]!)
+      const project = this.currentState().projects.find((item) => item.id === projectID)
+
+      if (!project) return apiError(404, "ProjectNotFoundError", `Project not found: ${projectID}`)
+
+      const body = parseJsonObject(await request.text()) ?? {}
+      const name = readJsonString(body, "name")
+      const canonical = readJsonString(body, "canonical")
+
+      if (name !== undefined) project.name = name
+
+      if (canonical !== undefined) project.canonical = normalizePosixPath(canonical)
+
+      project.time.updated = Date.now()
+      this.schedulePersist()
+      this.emit("project.updated", project)
+
+      return jsonResponse(project)
+    }
+
+    if (method === "GET" && pathname === "/api/config") {
+      return jsonResponse([
+        {
+          type: "document",
+          path: `${this.currentPaths().root}/opencode.json`,
+          info: this.currentState().configPatch,
+        },
+      ])
+    }
+
+    if (method === "PATCH" && pathname === "/api/experimental/config") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      Object.assign(this.currentState().configPatch, body)
+      this.schedulePersist()
+      this.emit("config.updated", {}, { directory })
+
+      return emptyResponse()
+    }
+
+    if (method === "GET" && pathname === "/api/config/shell") {
+      return jsonResponse([{ id: "mobile-sh", name: "iPhone Built-in Shell" }])
+    }
+
+    if (method === "GET" && pathname === "/api/agent") {
+      return jsonResponse({ location: { directory }, data: builtInAgents() })
+    }
+
+    const agentGetMatch = /^\/api\/agent\/([^/]+)$/.exec(pathname)
+
+    if (method === "GET" && agentGetMatch) {
+      const id = decodeURIComponent(agentGetMatch[1]!)
+      const agent = builtInAgents().find((item) => item.id === id)
+
+      if (!agent) return apiError(404, "AgentNotFoundError", `Agent not found: ${id}`)
+
+      return jsonResponse({ location: { directory }, data: agent })
+    }
+
+    if (method === "GET" && pathname === "/api/integration") {
+      return jsonResponse({
+        location: { directory },
+        data: buildMobileIntegrations(this.currentState().credentials),
+      })
+    }
+
+    const integrationGetMatch = /^\/api\/integration\/([^/]+)$/.exec(pathname)
+
+    if (method === "GET" && integrationGetMatch) {
+      const id = decodeURIComponent(integrationGetMatch[1]!)
+      const found = buildMobileIntegrations(this.currentState().credentials).find((item) => item.id === id)
+
+      if (!found) return apiError(404, "IntegrationNotFoundError", `Integration not found: ${id}`)
+
+      return jsonResponse({ location: { directory }, data: found })
+    }
+
+    const integrationKeyMatch = /^\/api\/integration\/([^/]+)\/connect\/key$/.exec(pathname)
+
+    if (method === "POST" && integrationKeyMatch) {
+      const integrationID = decodeURIComponent(integrationKeyMatch[1]!)
+
+      if (!findMobileProviderSpec(integrationID)) {
+        return apiError(404, "IntegrationNotFoundError", `Integration not found: ${integrationID}`)
+      }
+
+      const body = parseJsonObject(await request.text()) ?? {}
+      const key = readJsonString(body, "key")?.trim() ?? ""
+      const label = readJsonString(body, "label")?.trim()
+      const answer = readJsonObject(body, "answer")
+
+      const keyValue: CredentialEntry["value"] = { type: "key", key }
+
+      if (answer) keyValue.metadata = answer
+
+      const entry: CredentialEntry = {
+        id: newCredentialId(),
+        integrationID,
+        label: label || (key ? `Key (${key.slice(-4)})` : "Endpoint"),
+        active: true,
+        value: keyValue,
+      }
+
+      this.currentState().credentials.push(entry)
+      await this.flushState()
+      this.emit("credential.updated", { integrationID, credentialID: entry.id })
+      this.emit("integration.updated", {}, { directory })
+      this.emit("provider.updated", {}, { directory })
+      this.emit("model.updated", {}, { directory })
+
+      return emptyResponse()
+    }
+
+    if (method === "GET" && pathname === "/api/credential") {
+      return jsonResponse({ data: this.currentState().credentials })
+    }
+
+    if (method === "POST" && pathname === "/api/credential") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const integrationID = readJsonString(body, "integrationID") ?? ""
+      const rawValue = readJsonObject(body, "value")
+      const keyValue = rawValue ? (readJsonString(rawValue, "key") ?? "") : ""
+      const credValue: CredentialEntry["value"] = { type: "key", key: keyValue }
+
+      if (rawValue) {
+        const meta = readJsonObject(rawValue, "metadata")
+
+        if (meta) credValue.metadata = meta
+      }
+
+      const entry: CredentialEntry = {
+        id: readJsonString(body, "id") ?? newCredentialId(),
+        integrationID,
+        label: readJsonString(body, "label") ?? "API Key",
+        active: readJsonBoolean(body, "activate") ?? true,
+        value: credValue,
+      }
+
+      this.currentState().credentials.push(entry)
+      await this.flushState()
+      this.emit("credential.updated", { integrationID, credentialID: entry.id })
+      this.emit("integration.updated", {}, { directory })
+      this.emit("provider.updated", {}, { directory })
+      this.emit("model.updated", {}, { directory })
+
+      return jsonResponse({ data: entry })
+    }
+
+    const credentialActivateMatch = /^\/api\/credential\/([^/]+)\/activate$/.exec(pathname)
+
+    if (method === "POST" && credentialActivateMatch) {
+      const credentialID = decodeURIComponent(credentialActivateMatch[1]!)
+      const creds = this.currentState().credentials
+      const target = creds.find((item) => item.id === credentialID)
+
+      if (target) {
+        for (const item of creds) {
+          if (item.integrationID === target.integrationID) {
+            item.active = item.id === target.id
+          }
+        }
+
+        await this.flushState()
+        this.emit("credential.switched", { integrationID: target.integrationID, credentialID: target.id })
+        this.emit("integration.updated", {}, { directory })
+      }
+
+      return emptyResponse()
+    }
+
+    const credentialItemMatch = /^\/api\/credential\/([^/]+)$/.exec(pathname)
+
+    if (method === "PATCH" && credentialItemMatch) {
+      const credentialID = decodeURIComponent(credentialItemMatch[1]!)
+      const body = parseJsonObject(await request.text()) ?? {}
+      const target = this.currentState().credentials.find((item) => item.id === credentialID)
+
+      if (target) {
+        target.label = readJsonString(body, "label") ?? target.label
+        await this.flushState()
+        this.emit("credential.updated", { integrationID: target.integrationID, credentialID: target.id })
+      }
+
+      return emptyResponse()
+    }
+
+    if (method === "DELETE" && credentialItemMatch) {
+      const credentialID = decodeURIComponent(credentialItemMatch[1]!)
+      const creds = this.currentState().credentials
+      const index = creds.findIndex((item) => item.id === credentialID)
+
+      if (index !== -1) {
+        const removed = creds.splice(index, 1)[0]!
+        await this.flushState()
+        this.emit("credential.updated", { integrationID: removed.integrationID, credentialID: removed.id })
+        this.emit("integration.updated", {}, { directory })
+        this.emit("provider.updated", {}, { directory })
+        this.emit("model.updated", {}, { directory })
+      }
+
+      return emptyResponse()
+    }
+
+    if (method === "GET" && pathname === "/api/provider") {
+      const catalog = this.buildProviderCatalogPayload()
+
+      return jsonResponse({ location: { directory }, data: catalog.providers })
+    }
+
+    if (method === "GET" && pathname === "/api/model") {
+      const catalog = this.buildProviderCatalogPayload()
+
+      return jsonResponse({ location: { directory }, data: catalog.models })
+    }
+
+    if (method === "GET" && pathname === "/api/fs/list") {
+      const requestedPath = url.searchParams.get("path") ?? "."
+      const absTarget = resolveWorkspacePath(directory, requestedPath)
+
+      try {
+        const listed = await this.bridge.listDir({ path: absTarget })
+
+        const data: FileSystemEntry[] = listed.entries.map((entry) => ({
+          path: toLocationRelativePath(directory, entry.path),
+          type: entry.type,
+        }))
+
+        return jsonResponse({ location: { directory }, data })
+      } catch (error) {
+        return apiError(404, "FileNotFoundError", error instanceof Error ? error.message : `Not found: ${absTarget}`, {
+          path: absTarget,
+        })
+      }
+    }
+
+    if (method === "GET" && pathname === "/api/fs/find") {
+      const query = (url.searchParams.get("query") ?? "").toLowerCase()
+      const type = url.searchParams.get("type")
+      const limitRaw = Number.parseInt(url.searchParams.get("limit") ?? "100", 10)
+      const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : 100
+
+      try {
+        const found = await this.bridge.findFiles({
+          root: directory,
+          type: type === "file" || type === "directory" ? type : "all",
+          limit: 400,
+        })
+
+        const data: FileSystemEntry[] = []
+
+        for (const entry of found.entries) {
+          if (query && !entry.path.toLowerCase().includes(query)) continue
+
+          data.push({ path: entry.path, type: entry.type })
+
+          if (data.length >= limit) break
+        }
+
+        return jsonResponse({ location: { directory }, data })
+      } catch {
+        return jsonResponse({ location: { directory }, data: [] })
+      }
+    }
+
+    if (method === "GET" && pathname.startsWith("/api/fs/read/")) {
+      const encodedRel = pathname.slice("/api/fs/read/".length)
+
+      const decodedRel = encodedRel
+        .split("/")
+        .map((segment) => decodeURIComponent(segment))
+        .join("/")
+
+      const absTarget = resolveWorkspacePath(directory, decodedRel)
+
+      try {
+        const file = await this.bridge.readFile({ path: absTarget, encoding: "base64" })
+        const bytes = base64ToBytes(file.dataBase64 ?? "")
+
+        return new Response(bytes, {
+          status: 200,
+          headers: { "content-type": mimeForPath(absTarget) },
+        })
+      } catch {
+        return apiError(404, "FileNotFoundError", `File not found: ${decodedRel}`, { path: decodedRel })
+      }
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/fs/write") {
+      const targetPath = url.searchParams.get("path") ?? ""
+
+      if (!targetPath) return apiError(400, "InvalidRequestError", "Missing query param path")
+
+      const absTarget = resolveWorkspacePath(directory, targetPath)
+      const bytes = new Uint8Array(await request.arrayBuffer())
+      const written = await this.bridge.writeFile({ path: absTarget, dataBase64: bytesToBase64(bytes) })
+
+      return jsonResponse({ location: { directory }, data: { path: written.path } })
+    }
+
+    if ((method === "POST" || method === "DELETE") && pathname === "/api/experimental/fs/watch") {
+      return emptyResponse()
+    }
+
+    if (method === "GET" && pathname === "/api/command") return jsonResponse({ location: { directory }, data: [] })
+
+    if (method === "GET" && pathname === "/api/skill") return jsonResponse({ location: { directory }, data: [] })
+
+    if (method === "GET" && pathname === "/api/mcp") return jsonResponse({ location: { directory }, data: [] })
+
+    if (method === "GET" && pathname === "/api/reference") return jsonResponse({ location: { directory }, data: [] })
+
+    if (method === "GET" && pathname === "/api/plugin") return jsonResponse({ location: { directory }, data: [] })
+
+    if (method === "GET" && pathname === "/api/websearch/provider") {
+      return jsonResponse({ location: { directory }, data: [] })
+    }
+
+    if (method === "GET" && pathname === "/api/experimental/usage/limits") {
+      return jsonResponse({ location: { directory }, data: null })
+    }
+
+    if (method === "GET" && pathname === "/api/vcs") {
+      return jsonResponse({ location: { directory }, data: { branch: {} } })
+    }
+
+    if (method === "GET" && pathname === "/api/vcs/base") {
+      return jsonResponse({ location: { directory }, data: null })
+    }
+
+    if (method === "GET" && (pathname === "/api/vcs/status" || pathname === "/api/vcs/branch" || pathname === "/api/vcs/diff")) {
+      return jsonResponse({ location: { directory }, data: [] })
+    }
+
+    if (method === "POST" && pathname === "/api/vcs/init") {
+      return emptyResponse()
+    }
+
+    if (method === "GET" && pathname === "/api/worktree") {
+      return jsonResponse([])
+    }
+
+    if (method === "GET" && pathname === "/api/form") {
+      return jsonResponse({ location: { directory }, data: [] })
+    }
+
+    if (method === "GET" && pathname === "/api/permission/request") {
+      const pending: PermissionRequest[] = []
+
+      for (const waiter of this.pendingPermissions.values()) {
+        const session = this.findSession(waiter.request.sessionID)
+
+        if (!session || session.location.directory === directory) pending.push(waiter.request)
+      }
+
+      return jsonResponse({ location: { directory }, data: pending })
+    }
+
+    if (method === "GET" && pathname === "/api/permission/saved") {
+      const projectID = url.searchParams.get("projectID") ?? this.findProjectForDirectory(directory)?.id
+
+      const filtered = projectID
+        ? this.currentState().savedPermissions.filter((item) => item.projectID === projectID)
+        : this.currentState().savedPermissions
+
+      return jsonResponse({ data: filtered })
+    }
+
+    const savedPermMatch = /^\/api\/permission\/saved\/([^/]+)$/.exec(pathname)
+
+    if (method === "PATCH" && savedPermMatch) {
+      const id = decodeURIComponent(savedPermMatch[1]!)
+      const found = this.currentState().savedPermissions.find((item) => item.id === id)
+
+      if (!found) return apiError(404, "PermissionSavedNotFoundError", `Saved permission not found: ${id}`)
+
+      const body = parseJsonObject(await request.text()) ?? {}
+      const action = readJsonString(body, "action")
+      const resource = readJsonString(body, "resource")
+
+      if (action) found.action = action
+
+      if (resource) found.resource = resource
+
+      found.time.updated = Date.now()
+      this.schedulePersist()
+
+      return jsonResponse({ data: found })
+    }
+
+    if (method === "DELETE" && savedPermMatch) {
+      const id = decodeURIComponent(savedPermMatch[1]!)
+      const list = this.currentState().savedPermissions
+      const index = list.findIndex((item) => item.id === id)
+
+      if (index !== -1) {
+        list.splice(index, 1)
+        this.schedulePersist()
+      }
+
+      return emptyResponse()
+    }
+
+    if (method === "GET" && pathname === "/api/session/active") {
+      const data: Record<string, { readonly type: "running" }> = {}
+
+      for (const id of this.activeRuns.keys()) {
+        data[id] = { type: "running" }
+      }
+
+      return jsonResponse({ data })
+    }
+
+    if (method === "GET" && pathname === "/api/session") {
+      const filterDir = url.searchParams.get("directory")
+      const filterProject = url.searchParams.get("project")
+      const archivedParam = url.searchParams.get("archived")
+      const rootsOnly = url.searchParams.get("roots") === "true"
+      const search = url.searchParams.get("search")?.toLowerCase()
+      const limitRaw = Number.parseInt(url.searchParams.get("limit") ?? "100", 10)
+      const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : 100
+
+      const list = this.currentState()
+        .sessions.filter((session) => {
+          if (filterDir && normalizePosixPath(session.location.directory) !== normalizePosixPath(filterDir)) return false
+
+          if (filterProject && session.projectID !== filterProject) return false
+
+          if (archivedParam === "true" && !session.time.archived) return false
+
+          if (archivedParam === "false" && session.time.archived) return false
+
+          if (rootsOnly && session.parentID) return false
+
+          if (search && !(session.title ?? "").toLowerCase().includes(search)) return false
+
+          return true
+        })
+        .sort((left, right) => right.time.updated - left.time.updated)
+        .slice(0, limit)
+
+      return jsonResponse({ data: list, cursor: {} })
+    }
+
+    if (method === "POST" && pathname === "/api/session") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const reqLoc = readJsonObject(body, "location")
+      const dir = this.resolveDirectory((reqLoc ? readJsonString(reqLoc, "directory") : undefined) ?? directory)
+      const project = this.ensureProjectForDirectory(dir)
+      const reqModel = readJsonObject(body, "model")
+      const modelProvider = reqModel ? readJsonString(reqModel, "providerID") : undefined
+      const modelID = reqModel ? readJsonString(reqModel, "id") : undefined
+      const modelVariant = reqModel ? readJsonString(reqModel, "variant") : undefined
+      const now = Date.now()
+      const id = readJsonString(body, "id") ?? newSessionId()
+      const existing = this.findSession(id)
+
+      if (existing) return jsonResponse({ data: existing })
+
+      const session: SessionInfo = {
+        id,
+        projectID: project.id,
+        parentID: readJsonString(body, "parentID"),
+        agent: readJsonString(body, "agent") ?? "build",
+        title: readJsonString(body, "title"),
+        cost: 0,
+        tokens: zeroTokens(),
+        time: { created: now, updated: now },
+        location: { directory: dir },
+      }
+
+      if (modelProvider && modelID) {
+        const modelRef: NonNullable<SessionInfo["model"]> = { providerID: modelProvider, id: modelID }
+
+        if (modelVariant) modelRef.variant = modelVariant
+
+        session.model = modelRef
+      }
+
+      this.currentState().sessions.unshift(session)
+      await this.flushState()
+      this.emit(
+        "session.created",
+        {
+          sessionID: session.id,
+          projectID: session.projectID,
+          location: session.location,
+          slug: session.id,
+          title: session.title,
+          agent: session.agent,
+          model: session.model,
+          version: import.meta.env.VITE_OPENCODE_VERSION ?? "1.3.18",
+        },
+        session.location,
+      )
+
+      return jsonResponse({ data: session })
+    }
+
+    const sessionRouteMatch = /^\/api\/session\/([^/]+)(?:\/(.*))?$/.exec(pathname)
+
+    if (sessionRouteMatch) {
+      const sessionID = decodeURIComponent(sessionRouteMatch[1]!)
+      const subroute = sessionRouteMatch[2] ?? ""
+
+      return this.handleSessionRoute({ method, request, url, sessionID, subroute })
+    }
+
+    return jsonResponse({ error: `Unsupported route: ${method} ${pathname}` }, 404)
+  }
+
+  private async handleSessionRoute(input: {
+    readonly method: string
+    readonly request: Request
+    readonly url: URL
+    readonly sessionID: string
+    readonly subroute: string
+  }): Promise<Response> {
+    const session = this.findSession(input.sessionID)
+
+    if (!session) {
+      return apiError(404, "SessionNotFoundError", `Session not found: ${input.sessionID}`)
+    }
+
+    if (input.method === "GET" && !input.subroute) {
+      return jsonResponse({ data: session })
+    }
+
+    if (input.method === "DELETE" && !input.subroute) {
+      this.activeRuns.get(session.id)?.controller.abort()
+      const state = this.currentState()
+      state.sessions = state.sessions.filter((item) => item.id !== session.id)
+      delete state.messages[session.id]
+      delete state.inbox[session.id]
+      delete state.backups[session.id]
+      delete state.environment[session.id]
+      await this.flushState()
+      this.emit("session.deleted", { sessionID: session.id }, session.location)
+
+      return emptyResponse()
+    }
+
+    if (input.method === "PATCH" && !input.subroute) {
+      const body = parseJsonObject(await input.request.text()) ?? {}
+      const title = readJsonString(body, "title")
+      const archived = readJsonBoolean(body, "archived")
+      const metadata = readJsonObject(body, "metadata")
+
+      if (title !== undefined) {
+        session.title = title
+        this.emit("session.renamed", { sessionID: session.id, title }, session.location)
+      }
+
+      if (metadata !== undefined) {
+        session.metadata = metadata
+        this.emit("session.metadata.updated", { sessionID: session.id, metadata }, session.location)
+      }
+
+      if (archived === true && !session.time.archived) {
+        session.time.archived = Date.now()
+        this.emit("session.archived", { sessionID: session.id }, session.location)
+      } else if (archived === false && session.time.archived) {
+        session.time.archived = undefined
+        this.emit("session.unarchived", { sessionID: session.id }, session.location)
+      }
+
+      session.time.updated = Date.now()
+      this.schedulePersist()
+
+      return emptyResponse()
+    }
+
+    if (input.method === "POST" && input.subroute === "agent") {
+      const body = parseJsonObject(await input.request.text()) ?? {}
+      const agent = readJsonString(body, "agent") ?? "build"
+      session.agent = agent
+      session.time.updated = Date.now()
+      const emitted = this.emit("session.agent.selected", { sessionID: session.id, agent }, session.location)
+      this.getSessionMessages(session.id).push({
+        id: emitted.id.replace(/^evt_/, "msg_"),
+        type: "agent-switched",
+        agent,
+        time: { created: emitted.created },
+      })
+      this.schedulePersist()
+
+      return emptyResponse()
+    }
+
+    if (input.method === "POST" && input.subroute === "model") {
+      const body = parseJsonObject(await input.request.text()) ?? {}
+      const model = readJsonObject(body, "model")
+      const providerID = model ? readJsonString(model, "providerID") : undefined
+      const id = model ? readJsonString(model, "id") : undefined
+      const variant = model ? readJsonString(model, "variant") : undefined
+
+      if (providerID && id) {
+        const previous = session.model
+        const nextModel: NonNullable<SessionInfo["model"]> = { providerID, id }
+
+        if (variant) nextModel.variant = variant
+
+        session.model = nextModel
+        session.time.updated = Date.now()
+
+        const eventData: ModelSwitchEventData = { sessionID: session.id, model: session.model }
+
+        if (previous) eventData.previous = previous
+
+        const emitted = this.emit("session.model.selected", eventData, session.location)
+
+        const switchedMsg: SessionMessageInfo = {
+          id: emitted.id.replace(/^evt_/, "msg_"),
+          type: "model-switched",
+          model: session.model,
+          time: { created: emitted.created },
+        }
+
+        if (previous) switchedMsg.previous = previous
+
+        this.getSessionMessages(session.id).push(switchedMsg)
+        this.schedulePersist()
+      }
+
+      return emptyResponse()
+    }
+
+    if (input.method === "POST" && input.subroute === "view") {
+      const body = parseJsonObject(await input.request.text()) ?? {}
+      const idle = readJsonNumber(body, "idle")
+      session.time.viewed = idle ?? Date.now()
+      this.emit("session.viewed", { sessionID: session.id, idle: session.time.viewed }, session.location)
+      this.schedulePersist()
+
+      return emptyResponse()
+    }
+
+    if (input.method === "POST" && input.subroute === "move") {
+      const body = parseJsonObject(await input.request.text()) ?? {}
+      const loc = readJsonObject(body, "location")
+      const nextDir = this.resolveDirectory(loc ? readJsonString(loc, "directory") : undefined)
+      const prev = { ...session.location }
+      const nextProj = this.ensureProjectForDirectory(nextDir)
+      session.location = { directory: nextProj.canonical }
+      session.projectID = nextProj.id
+      session.time.updated = Date.now()
+      this.emit(
+        "session.moved",
+        { sessionID: session.id, location: session.location, previous: prev, projectID: nextProj.id },
+        session.location,
+      )
+      this.schedulePersist()
+
+      return emptyResponse()
+    }
+
+    if (input.method === "POST" && input.subroute === "fork") {
+      const body = parseJsonObject(await input.request.text()) ?? {}
+      const beforeID = readJsonString(body, "before")
+      const originalMessages = this.getSessionMessages(session.id)
+      const cutIndex = beforeID ? originalMessages.findIndex((msg) => msg.id >= beforeID) : -1
+      const copied = (cutIndex === -1 ? originalMessages : originalMessages.slice(0, cutIndex)).map((msg) => ({ ...msg }))
+      const now = Date.now()
+
+      const forked: SessionInfo = {
+        ...session,
+        id: newSessionId(),
+        parentID: undefined,
+        title: session.title ? `${session.title} (fork)` : undefined,
+        revert: undefined,
+        time: { created: now, updated: now },
+      }
+
+      if (beforeID) {
+        forked.fork = { sessionID: session.id, boundary: { type: "before", messageID: beforeID } }
+      }
+
+      this.currentState().sessions.unshift(forked)
+      this.currentState().messages[forked.id] = copied
+      await this.flushState()
+      this.emit(
+        "session.created",
+        {
+          sessionID: forked.id,
+          projectID: forked.projectID,
+          location: forked.location,
+          slug: forked.id,
+          title: forked.title,
+          agent: forked.agent,
+          model: forked.model,
+          version: import.meta.env.VITE_OPENCODE_VERSION ?? "1.3.18",
+        },
+        forked.location,
+      )
+
+      return jsonResponse({ data: forked })
+    }
+
+    if (input.method === "GET" && input.subroute === "message") {
+      const limitRaw = Number.parseInt(input.url.searchParams.get("limit") ?? "200", 10)
+      const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : 200
+      const messages = this.getSessionMessages(session.id)
+      const slice = messages.length > limit ? messages.slice(messages.length - limit) : messages
+
+      return jsonResponse({ data: slice, cursor: {} })
+    }
+
+    const singleMsgMatch = /^message\/([^/]+)$/.exec(input.subroute)
+
+    if (input.method === "GET" && singleMsgMatch) {
+      const messageID = decodeURIComponent(singleMsgMatch[1]!)
+      const found = this.getSessionMessages(session.id).find((item) => item.id === messageID)
+
+      if (!found) return apiError(404, "MessageNotFoundError", `Message not found: ${messageID}`)
+
+      return jsonResponse({ data: found })
+    }
+
+    if (input.method === "GET" && input.subroute === "context") {
+      const messages = this.getSessionMessages(session.id)
+      const lastCompact = messages.findLastIndex((msg) => msg.type === "compaction" && msg.status === "completed")
+
+      return jsonResponse({ data: lastCompact === -1 ? messages : messages.slice(lastCompact) })
+    }
+
+    if (input.method === "GET" && input.subroute === "diff") {
+      const from = input.url.searchParams.get("from") ?? undefined
+      const to = input.url.searchParams.get("to") ?? undefined
+
+      return jsonResponse({ data: this.computeSessionDiffs(session, from, to) })
+    }
+
+    if (input.method === "GET" && input.subroute === "inbox") {
+      return jsonResponse({ data: this.getSessionInbox(session.id) })
+    }
+
+    const inboxItemMatch = /^inbox\/([^/]+)$/.exec(input.subroute)
+
+    if (input.method === "DELETE" && inboxItemMatch) {
+      const inboxID = decodeURIComponent(inboxItemMatch[1]!)
+      const list = this.getSessionInbox(session.id)
+      const idx = list.findIndex((item) => item.id === inboxID)
+
+      if (idx !== -1) {
+        list.splice(idx, 1)
+        this.emit("session.inbox.cancelled", { sessionID: session.id, inboxID }, session.location)
+        this.schedulePersist()
+      }
+
+      return emptyResponse()
+    }
+
+    if (input.method === "PATCH" && inboxItemMatch) {
+      const inboxID = decodeURIComponent(inboxItemMatch[1]!)
+      const body = parseJsonObject(await input.request.text()) ?? {}
+      const delivery = readJsonString(body, "delivery") === "queue" ? "queue" : "steer"
+      const found = this.getSessionInbox(session.id).find((item) => item.id === inboxID)
+
+      if (found) {
+        found.delivery = delivery
+        this.emit("session.inbox.delivery.changed", { sessionID: session.id, inboxID, delivery }, session.location)
+
+        if (delivery === "steer") this.scheduleDrain(session.id)
+      }
+
+      return emptyResponse()
+    }
+
+    if (input.method === "POST" && input.subroute === "prompt") {
+      const body = parseJsonObject(await input.request.text()) ?? {}
+      const id = readJsonString(body, "id") ?? newMessageId()
+      const existingInbox = this.getSessionInbox(session.id).find((item) => item.id === id)
+
+      if (existingInbox && existingInbox.type === "user") {
+        return jsonResponse({ data: existingInbox })
+      }
+
+      const rawFiles = Array.isArray(body.files) ? body.files : []
+
+      const parsedFiles: PromptFileAttachment[] = rawFiles.flatMap((entry) => {
+        if (!isJsonObject(entry)) return []
+
+        const data = readJsonString(entry, "data")
+        const mime = readJsonString(entry, "mime")
+
+        if (!data || !mime) return []
+
+        const attachment: PromptFileAttachment = {
+          data,
+          mime,
+          source: { type: "inline" },
+        }
+
+        const fileName = readJsonString(entry, "name")
+        const fileDescription = readJsonString(entry, "description")
+
+        if (fileName) attachment.name = fileName
+
+        if (fileDescription) attachment.description = fileDescription
+
+        return [attachment]
+      })
+
+      const delivery = readJsonString(body, "delivery") === "queue" ? "queue" : "steer"
+      const resume = readJsonBoolean(body, "resume")
+
+      const payload: SessionInboxUser["payload"] = {
+        text: readJsonString(body, "text") ?? "",
+      }
+
+      const systemText = readJsonString(body, "system")
+      const metaRecord = readJsonObject(body, "metadata")
+
+      if (systemText) payload.system = systemText
+
+      if (parsedFiles.length > 0) payload.files = parsedFiles
+
+      if (metaRecord) payload.metadata = metaRecord
+
+      const item: SessionInboxUser = {
+        id,
+        sessionID: session.id,
+        time: { created: Date.now() },
+        type: "user",
+        payload,
+        delivery,
+      }
+
+      this.getSessionInbox(session.id).push(item)
+      this.emit(
+        "session.inbox.enqueued",
+        {
+          sessionID: session.id,
+          inboxID: item.id,
+          item: { type: "user", payload: item.payload, delivery: item.delivery },
+        },
+        session.location,
+      )
+      this.schedulePersist()
+
+      if (resume !== false && !session.revert) this.scheduleDrain(session.id)
+
+      return jsonResponse({ data: item })
+    }
+
+    if (input.method === "POST" && input.subroute === "synthetic") {
+      const body = parseJsonObject(await input.request.text()) ?? {}
+      const id = readJsonString(body, "id") ?? newMessageId()
+      const delivery = readJsonString(body, "delivery") === "queue" ? "queue" : "steer"
+      const resume = readJsonBoolean(body, "resume")
+
+      const payload: SessionInboxSynthetic["payload"] = {
+        text: readJsonString(body, "text") ?? "",
+      }
+
+      const description = readJsonString(body, "description")
+      const metaRecord = readJsonObject(body, "metadata")
+
+      if (description) payload.description = description
+
+      if (metaRecord) payload.metadata = metaRecord
+
+      const item: SessionInboxSynthetic = {
+        id,
+        sessionID: session.id,
+        time: { created: Date.now() },
+        type: "synthetic",
+        payload,
+        delivery,
+      }
+
+      this.getSessionInbox(session.id).push(item)
+      this.emit(
+        "session.inbox.enqueued",
+        {
+          sessionID: session.id,
+          inboxID: item.id,
+          item: { type: "synthetic", payload: item.payload, delivery: item.delivery },
+        },
+        session.location,
+      )
+
+      if (resume !== false && !session.revert) this.scheduleDrain(session.id)
+
+      return jsonResponse({ data: item })
+    }
+
+    if (input.method === "POST" && input.subroute === "compact") {
+      const body = parseJsonObject(await input.request.text()) ?? {}
+      const id = readJsonString(body, "id") ?? newMessageId()
+      const delivery = readJsonString(body, "delivery") === "queue" ? "queue" : "steer"
+
+      const item: SessionInboxCompaction = {
+        id,
+        sessionID: session.id,
+        time: { created: Date.now() },
+        type: "compaction",
+        payload: {},
+        delivery,
+      }
+
+      this.getSessionInbox(session.id).push(item)
+      this.emit(
+        "session.inbox.enqueued",
+        {
+          sessionID: session.id,
+          inboxID: item.id,
+          item: { type: "compaction", payload: {}, delivery },
+        },
+        session.location,
+      )
+
+      if (!session.revert) this.scheduleDrain(session.id)
+
+      return jsonResponse({ data: item })
+    }
+
+    if (input.method === "POST" && input.subroute === "shell") {
+      const body = parseJsonObject(await input.request.text()) ?? {}
+      const command = readJsonString(body, "command") ?? ""
+      await this.runShellCommand(session, command)
+
+      return emptyResponse()
+    }
+
+    if (input.method === "POST" && input.subroute === "command") {
+      const body = parseJsonObject(await input.request.text()) ?? {}
+      const name = readJsonString(body, "name") ?? ""
+      const text = readJsonString(body, "text") ?? ""
+      const promptText = text ? `/${name} ${text}` : `/${name}`
+
+      const item: SessionInboxUser = {
+        id: newMessageId(),
+        sessionID: session.id,
+        time: { created: Date.now() },
+        type: "user",
+        payload: { text: promptText },
+        delivery: "steer",
+      }
+
+      this.getSessionInbox(session.id).push(item)
+      this.emit(
+        "session.inbox.enqueued",
+        {
+          sessionID: session.id,
+          inboxID: item.id,
+          item: { type: "user", payload: item.payload, delivery: "steer" },
+        },
+        session.location,
+      )
+      this.scheduleDrain(session.id)
+
+      return emptyResponse()
+    }
+
+    if (input.method === "POST" && input.subroute === "interrupt") {
+      const active = this.activeRuns.get(session.id)
+
+      if (!active) return jsonResponse({ interrupted: false })
+
+      active.controller.abort()
+
+      return jsonResponse({ interrupted: true })
+    }
+
+    if (input.method === "POST" && input.subroute === "background") {
+      return emptyResponse()
+    }
+
+    if (input.method === "POST" && input.subroute === "revert/stage") {
+      if (this.activeRuns.has(session.id)) {
+        return apiError(409, "SessionBusyError", "Cannot revert while session is active")
+      }
+
+      const body = parseJsonObject(await input.request.text()) ?? {}
+      const messageID = readJsonString(body, "messageID") ?? ""
+      const restoreFiles = readJsonBoolean(body, "files") !== false
+      const sessionBackups = this.currentState().backups[session.id] ?? {}
+      const diffs: FileDiffInfo[] = []
+
+      const anchorsToUndo = Object.keys(sessionBackups)
+        .filter((anchor) => anchor >= messageID)
+        .sort()
+        .reverse()
+
+      for (const anchor of anchorsToUndo) {
+        const items = sessionBackups[anchor] ?? []
+
+        for (const backup of [...items].reverse()) {
+          if (restoreFiles) {
+            if (backup.existed) {
+              await this.bridge.writeFile({ path: backup.path, content: backup.content }).catch(() => undefined)
+            } else {
+              await this.bridge.deletePath({ path: backup.path }).catch(() => undefined)
+            }
+          }
+
+          const stats = buildFileDiffStats(backup.relativePath, backup.content, backup.after)
+          diffs.push({
+            file: stats.file,
+            patch: stats.patch,
+            additions: stats.additions,
+            deletions: stats.deletions,
+            status: stats.status,
+          })
+        }
+      }
+
+      const revert: SessionRevert = { messageID }
+
+      if (diffs.length > 0) revert.files = diffs
+
+      session.revert = revert
+      session.time.updated = Date.now()
+      this.emit("session.revert.staged", { sessionID: session.id, revert }, session.location)
+      await this.flushState()
+
+      return jsonResponse({ data: revert })
+    }
+
+    if (input.method === "DELETE" && input.subroute === "revert") {
+      session.revert = undefined
+      session.time.updated = Date.now()
+      this.emit("session.revert.cleared", { sessionID: session.id }, session.location)
+      await this.flushState()
+
+      return emptyResponse()
+    }
+
+    if (input.method === "POST" && input.subroute === "revert/commit") {
+      const boundary = session.revert?.messageID
+
+      if (boundary) {
+        const messages = this.getSessionMessages(session.id)
+        const cutIndex = messages.findIndex((item) => item.id >= boundary)
+
+        if (cutIndex !== -1) messages.splice(cutIndex)
+
+        const sessionBackups = this.currentState().backups[session.id]
+
+        if (sessionBackups) {
+          for (const key of Object.keys(sessionBackups)) {
+            if (key >= boundary) delete sessionBackups[key]
+          }
+        }
+
+        session.revert = undefined
+        session.time.updated = Date.now()
+        this.emit("session.revert.committed", { sessionID: session.id, to: boundary }, session.location)
+        await this.flushState()
+      }
+
+      return emptyResponse()
+    }
+
+    if (input.method === "POST" && input.subroute === "generate") {
+      const body = parseJsonObject(await input.request.text()) ?? {}
+      const prompt = readJsonString(body, "prompt") ?? ""
+      const modelRef = this.resolveDefaultModel(session)
+      const spec = modelRef ? findMobileProviderSpec(modelRef.providerID) : undefined
+
+      if (!modelRef || !spec) {
+        return apiError(503, "ServiceUnavailableError", "No connected provider model available")
+      }
+
+      const conversation = this.buildLlmConversation(session)
+      conversation.push({ role: "user", text: prompt })
+      const controller = new AbortController()
+
+      const res = await streamMobileLlmStep({
+        spec,
+        credentials: this.currentState().credentials,
+        modelID: modelRef.id,
+        messages: conversation,
+        tools: [],
+        signal: controller.signal,
+        callbacks: {
+          onFirstToken: () => undefined,
+          onTextStart: () => undefined,
+          onTextDelta: () => undefined,
+          onTextEnd: () => undefined,
+          onReasoningStart: () => undefined,
+          onReasoningDelta: () => undefined,
+          onReasoningEnd: () => undefined,
+          onToolInputStart: () => undefined,
+          onToolInputDelta: () => undefined,
+          onToolInputEnd: () => undefined,
+        },
+      })
+
+      return jsonResponse({ data: { text: res.text, tokens: res.tokens, cost: 0 } })
+    }
+
+    if (input.method === "GET" && input.subroute === "form") {
+      return jsonResponse({ data: [] })
+    }
+
+    if (input.method === "GET" && input.subroute === "permission") {
+      const list = Array.from(this.pendingPermissions.values())
+        .map((item) => item.request)
+        .filter((item) => item.sessionID === session.id)
+
+      return jsonResponse({ data: list })
+    }
+
+    const permissionReplyMatch = /^permission\/([^/]+)\/reply$/.exec(input.subroute)
+
+    if (input.method === "POST" && permissionReplyMatch) {
+      const requestID = decodeURIComponent(permissionReplyMatch[1]!)
+      const body = parseJsonObject(await input.request.text()) ?? {}
+      const decision = readJsonString(body, "decision") ?? "reject"
+      const waiter = this.pendingPermissions.get(requestID)
+
+      if (!waiter || waiter.request.sessionID !== session.id) {
+        return apiError(404, "PermissionNotFoundError", `Permission not found: ${requestID}`)
+      }
+
+      if (decision === "always") {
+        const now = Date.now()
+
+        for (const resource of waiter.request.save ?? waiter.request.resources) {
+          this.currentState().savedPermissions.push({
+            id: `perms_${ascending()}`,
+            projectID: session.projectID,
+            action: waiter.request.action,
+            resource,
+            time: { created: now, updated: now },
+          })
+        }
+
+        this.schedulePersist()
+      }
+
+      this.emit(
+        "permission.replied",
+        { sessionID: session.id, requestID, decision },
+        session.location,
+      )
+      waiter.resolve(decision === "once" || decision === "always")
+
+      return emptyResponse()
+    }
+
+    if (input.method === "PUT" && input.subroute === "environment") {
+      const body = parseJsonObject(await input.request.text()) ?? {}
+      const variables = readJsonObject(body, "variables") ?? {}
+      const next: Record<string, string> = {}
+
+      for (const [key, val] of Object.entries(variables)) {
+        if (Predicate.isString(val)) next[key] = val
+      }
+
+      this.currentState().environment[session.id] = next
+      this.schedulePersist()
+
+      return emptyResponse()
+    }
+
+    return jsonResponse({ error: `Unsupported session route: ${input.method} /api/session/${session.id}/${input.subroute}` }, 404)
+  }
+
+  /** Helper used by platform voice transcription to reuse a connected OpenAI/Google key cleanly. */
+  async readConnectedVoiceKey(providerID: string) {
+    await this.ensureReady()
+    const creds = this.currentState().credentials
+    const active = creds.find((entry) => entry.integrationID === providerID && entry.active)
+    const fallback = creds.find((entry) => entry.integrationID === providerID)
+    const chosen = active ?? fallback
+
+    if (!chosen || chosen.value.type !== "key") return undefined
+
+    return {
+      key: chosen.value.key,
+      metadata: chosen.value.metadata,
+    }
+  }
+
+  /** Expose loaded provider catalog count for diagnostics. */
+  knownProvidersCount() {
+    return MOBILE_PROVIDERS.length
+  }
+}
+
+let cachedRuntime: MobileAgentRuntime | undefined
+
+function getRuntime(bridgeOverride?: MobileNativeBridge) {
+  if (bridgeOverride) return new MobileAgentRuntime(bridgeOverride)
+
+  if (!cachedRuntime) {
+    const bridge = getMobileNativeBridge()
+
+    if (!bridge) throw new Error("LarpCodeNative Capacitor plugin is unavailable")
+
+    cachedRuntime = new MobileAgentRuntime(bridge)
+  }
+
+  return cachedRuntime
+}
+
+export function createMobileServerHandler(bridge?: MobileNativeBridge) {
+  const runtime = getRuntime(bridge)
+
+  return (request: Request) => runtime.handle(request)
+}
+
+export async function handleMobileServerRequest(input: string | URL | Request, init?: RequestInit) {
+  const request = input instanceof Request ? input : new Request(String(input), init)
+  const runtime = getRuntime()
+
+  return runtime.handle(request)
+}
+
+export async function readMobileVoiceCredential(providerID: string) {
+  const bridge = getMobileNativeBridge()
+
+  if (!bridge) return undefined
+
+  return getRuntime().readConnectedVoiceKey(providerID)
+}

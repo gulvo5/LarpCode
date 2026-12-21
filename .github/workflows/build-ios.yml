@@ -83,7 +83,7 @@ jobs:
 
           cd "$WRAPPER"
           npm init -y >/dev/null 2>&1
-          npm install --no-audit --no-fund @capacitor/core@8 @capacitor/cli@8 @capacitor/ios@8
+          npm install --no-audit --no-fund @capacitor/core@8 @capacitor/cli@8 @capacitor/ios@8 @capacitor/filesystem@8
           npx cap add ios --packagemanager SPM
           npx cap sync ios
 
@@ -94,6 +94,7 @@ jobs:
             --ios-dir "$IOS_DIR" \
             --version "${{ steps.meta.outputs.version }}" \
             --build-number "${{ github.run_number }}" \
+            --bridge-swift "script/ios/LarpCodeBridge.swift" \
             --icon "packages/desktop/icons/prod/ios/AppIcon-512@2x.png"
 
           ICON_PATH="$IOS_DIR/App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"

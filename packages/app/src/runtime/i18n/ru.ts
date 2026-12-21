@@ -243,6 +243,7 @@ export const dict = {
 
   "dialog.directory.action.selectFile": "Выбрать файл",
   "dialog.directory.action.selectFolder": "Выбрать папку",
+  "dialog.directory.action.browseDevice": "Файлы iPhone",
   "dialog.directory.readError": "Не удалось прочитать эту папку",
 
   "dialog.server.add.title": "Добавить сервер",

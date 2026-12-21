@@ -428,6 +428,7 @@ export const dict = {
 
   "dialog.directory.action.selectFile": "Select file",
   "dialog.directory.action.selectFolder": "Select folder",
+  "dialog.directory.action.browseDevice": "iPhone Files",
   "dialog.directory.breadcrumbs": "Folder path",
   "dialog.directory.search.placeholder": "Search folders or enter ~/path…",
   "dialog.directory.recent": "Recent",

@@ -1,9 +1,19 @@
+import {
+  MOBILE_LOCAL_SERVER_URL,
+  isMobileLocalServerUrl,
+  isMobileNativeApp,
+  mobileNativeHttpFetch,
+} from "@/runtime/mobile/bridge"
+import { createMobilePlatformCapabilities } from "@/runtime/mobile/platform-mobile"
+import { handleMobileServerRequest } from "@/runtime/mobile/server"
 import { createBrowserDraftStore } from "@/runtime/persistence/drafts"
 import { basePath } from "./base-path"
 import type { Platform } from "./platform"
 
 export function createWebPlatform(version: string) {
-  const platform: Platform = {
+  const mobileNative = isMobileNativeApp()
+
+  const basePlatform: Platform = {
     platform: "web",
     draftStore: createBrowserDraftStore(),
     version,
@@ -40,9 +50,29 @@ export function createWebPlatform(version: string) {
     },
   }
 
+  const mobileFetch: typeof fetch = Object.assign(
+    (input: string | URL | Request, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input)
+
+      if (isMobileLocalServerUrl(url)) return handleMobileServerRequest(input, init)
+
+      return mobileNativeHttpFetch(input, init)
+    },
+    { preconnect: () => {} },
+  )
+
+  const platform: Platform = mobileNative
+    ? {
+        ...basePlatform,
+        isMobileNative: true,
+        ...createMobilePlatformCapabilities(),
+        fetch: mobileFetch,
+      }
+    : basePlatform
+
   return {
     platform,
-    currentServerUrl: getCurrentServerUrl(),
+    currentServerUrl: mobileNative ? MOBILE_LOCAL_SERVER_URL : getCurrentServerUrl(),
   }
 }
 
