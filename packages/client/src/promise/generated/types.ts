@@ -376,6 +376,15 @@ export type EgressSpoofState = {
   fingerprintPresets: Array<"chrome" | "firefox" | "safari" | "edge" | "chrome-android" | "safari-ios">
 }
 
+export type EgressHostRateLimitState = {
+  host: string
+  pacingMs: number
+  limit: number
+  remaining: number | null
+  resetAt: number | null
+  at: number
+}
+
 export type EgressAccountState = { index: number; quotaUntil: number | null; strikes: number }
 
 export type EgressProxyStats = {
@@ -1140,6 +1149,7 @@ export type EgressState = {
   hostPacingMs: number
   circuitThreshold: number
   circuitCooldownMs: number
+  rateLimits: Array<EgressHostRateLimitState>
   accountTokens: number
   accounts: Array<EgressAccountState>
   stats: { attempts: number; failures: number; failovers: number; proxies: Array<EgressProxyStats> }

@@ -77,6 +77,22 @@ export const clientSettings: Entry<SettingsRootTab>[] = [
   { tab: "general", label: "settings.general.row.language.title", target: "settings-language" },
   {
     tab: "general",
+    label: "settings.general.row.voiceLanguage.title",
+    description: "settings.general.row.voiceLanguage.description",
+    target: "settings-voice-language",
+    keywords: "whisper voice microphone russian english language dictation speech",
+    available: "desktop",
+  },
+  {
+    tab: "general",
+    label: "settings.general.row.voiceModel.title",
+    description: "settings.general.row.voiceModel.description",
+    target: "settings-voice-model",
+    keywords: "whisper speech model base small turbo voice",
+    available: "desktop",
+  },
+  {
+    tab: "general",
     label: "settings.general.row.interfaceMode.title",
     target: "settings-tab-layout",
     keywords: "top side tabs inbox sidebar mode layout vertical horizontal focus pro",

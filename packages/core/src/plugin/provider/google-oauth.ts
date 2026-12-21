@@ -81,12 +81,15 @@ const decodeClientSecretJson = Schema.decodeUnknownOption(
   ),
 )
 
-const Token = Schema.Struct({
+export const GoogleOAuthToken = Schema.Struct({
   access_token: Schema.NonEmptyString,
   refresh_token: Schema.optional(Schema.NonEmptyString),
   expires_in: Schema.optional(Schema.Number),
   id_token: Schema.optional(Schema.String),
+  scope: Schema.optional(Schema.String),
+  token_type: Schema.optional(Schema.String),
 })
+export type GoogleOAuthToken = typeof GoogleOAuthToken.Type
 
 const decodeError = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -290,97 +293,24 @@ export function createGoogleOAuthMethod(options: CreateGoogleOAuthOptions): Inte
 
         const project = stringAnswer(answer.project) ?? client.project ?? defaults.project
         const location = options.locationFromAnswer?.(answer)
-        const scopes = resolveScopes(options.scopeEnvNames, options.scopes).join(" ")
-
-        const verifier = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")
-        const challenge = Buffer.from(
-          yield* Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))),
-        ).toString("base64url")
-        const state = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")
-
-        const callback = yield* Deferred.make<{ code: string; response?: ServerResponse }, Error>()
-        const { createServer } = yield* Effect.promise(() => import("node:http"))
-        const server = createServer((request, response) => {
-          const url = new URL(request.url ?? "/", `http://${CALLBACK_HOST}`)
-          if (request.method !== "GET" || url.pathname !== CALLBACK_PATH) {
-            response.writeHead(404).end("Not found")
-            return
-          }
-          const error = callbackError(url.searchParams, state)
-          if (error) {
-            response
-              .writeHead(400, { "Content-Type": "text/html" })
-              .end(OauthCallbackPage.error(error, { provider: "Google" }))
-            Effect.runSync(Deferred.fail(callback, new Error(error)))
-            return
-          }
-          if (!Effect.runSync(Deferred.succeed(callback, { code: url.searchParams.get("code") ?? "", response })))
-            response.writeHead(409).end("OAuth callback already received")
-        })
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            server.close()
-            server.closeAllConnections()
-          }),
-        )
-        const port = yield* listen(server)
-        const redirectURI = `http://${CALLBACK_HOST}:${port}${CALLBACK_PATH}`
-
-        return {
-          mode: "auto" as const,
-          url: `${AUTH_URL}?${new URLSearchParams({
-            client_id: client.clientID,
-            redirect_uri: redirectURI,
-            response_type: "code",
-            scope: scopes,
-            state,
-            code_challenge: challenge,
-            code_challenge_method: "S256",
-            access_type: "offline",
+        return yield* startGoogleLoopbackOAuth({
+          http: options.http,
+          clientID: client.clientID,
+          clientSecret: client.clientSecret,
+          scopes: resolveScopes(options.scopeEnvNames, options.scopes),
+          extraAuthParams: {
             prompt: "consent select_account",
             include_granted_scopes: "true",
-          }).toString()}`,
-          instructions: "Complete authorization in your browser. This window will close automatically.",
-          callback: Effect.gen(function* () {
-            const request = yield* Deferred.await(callback)
-            const respond = (error?: string) =>
-              Effect.sync(() =>
-                request.response
-                  ?.writeHead(error ? 400 : 200, { "Content-Type": "text/html" })
-                  .end(
-                    error
-                      ? OauthCallbackPage.error(error, { provider: "Google" })
-                      : OauthCallbackPage.success({ provider: "Google" }),
-                  ),
-              )
-            return yield* exchangeToken(
-              options.http,
-              {
-                grant_type: "authorization_code",
-                code: request.code,
-                code_verifier: verifier,
-                redirect_uri: redirectURI,
-                client_id: client.clientID,
-                client_secret: client.clientSecret,
-              },
-              (detail) => `Google OAuth authorization failed (${detail}). Start a fresh login and try again.`,
-            ).pipe(
-              Effect.flatMap((tokens) =>
-                makeCredential({
-                  tokens,
-                  clientID: client.clientID,
-                  clientSecret: client.clientSecret,
-                  project,
-                  location,
-                }),
-              ),
-              Effect.tap(() => respond()),
-              Effect.tapError((error) => respond(error.message)),
-              Effect.onInterrupt(() => Effect.sync(() => request.response?.destroy())),
-            )
-          }),
-          submit: OauthRedirect.submit({ state, callback, received: (code) => ({ code }) }),
-        }
+          },
+          onTokens: (tokens) =>
+            makeCredential({
+              tokens,
+              clientID: client.clientID,
+              clientSecret: client.clientSecret,
+              project,
+              location,
+            }),
+        })
       }),
     refresh: (value) => {
       if (!value.refresh)
@@ -400,7 +330,7 @@ export function createGoogleOAuthMethod(options: CreateGoogleOAuthOptions): Inte
         )
       return singleFlight(
         `${options.integrationID}\0${clientID}\0${value.refresh}`,
-        exchangeToken(
+        exchangeGoogleToken(
           options.http,
           {
             grant_type: "refresh_token",
@@ -424,14 +354,108 @@ export function createGoogleOAuthMethod(options: CreateGoogleOAuthOptions): Inte
         ),
       )
     },
-    revoke: (value) => {
-      const token = value.refresh || value.access
-      if (!token) return Effect.void
-      return options.http
-        .execute(HttpClientRequest.post(REVOKE_URL).pipe(HttpClientRequest.bodyUrlParams({ token })))
-        .pipe(Effect.asVoid, Effect.timeout("5 seconds"))
-    },
+    revoke: (value) => revokeGoogleToken(options.http, value.refresh || value.access),
   }
+}
+
+export function startGoogleLoopbackOAuth(input: {
+  readonly http: HttpClient.HttpClient
+  readonly clientID: string
+  readonly clientSecret: string
+  readonly scopes: readonly string[]
+  readonly extraAuthParams?: Readonly<Record<string, string>>
+  readonly onTokens: (tokens: GoogleOAuthToken, now: number) => Effect.Effect<Credential.OAuth, Error>
+}) {
+  return Effect.gen(function* () {
+    const scopes = input.scopes.join(" ")
+    const verifier = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")
+    const challenge = Buffer.from(
+      yield* Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))),
+    ).toString("base64url")
+    const state = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")
+
+    const callback = yield* Deferred.make<{ code: string; response?: ServerResponse }, Error>()
+    const { createServer } = yield* Effect.promise(() => import("node:http"))
+    const server = createServer((request, response) => {
+      const url = new URL(request.url ?? "/", `http://${CALLBACK_HOST}`)
+      if (request.method !== "GET" || url.pathname !== CALLBACK_PATH) {
+        response.writeHead(404).end("Not found")
+        return
+      }
+      const error = callbackError(url.searchParams, state)
+      if (error) {
+        response
+          .writeHead(400, { "Content-Type": "text/html" })
+          .end(OauthCallbackPage.error(error, { provider: "Google" }))
+        Effect.runSync(Deferred.fail(callback, new Error(error)))
+        return
+      }
+      if (!Effect.runSync(Deferred.succeed(callback, { code: url.searchParams.get("code") ?? "", response })))
+        response.writeHead(409).end("OAuth callback already received")
+    })
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        server.close()
+        server.closeAllConnections()
+      }),
+    )
+    const port = yield* listen(server)
+    const redirectURI = `http://${CALLBACK_HOST}:${port}${CALLBACK_PATH}`
+
+    return {
+      mode: "auto" as const,
+      url: `${AUTH_URL}?${new URLSearchParams({
+        client_id: input.clientID,
+        redirect_uri: redirectURI,
+        response_type: "code",
+        scope: scopes,
+        state,
+        code_challenge: challenge,
+        code_challenge_method: "S256",
+        access_type: "offline",
+        ...(input.extraAuthParams ?? {}),
+      }).toString()}`,
+      instructions: "Complete authorization in your browser. This window will close automatically.",
+      callback: Effect.gen(function* () {
+        const request = yield* Deferred.await(callback)
+        const respond = (error?: string) =>
+          Effect.sync(() =>
+            request.response
+              ?.writeHead(error ? 400 : 200, { "Content-Type": "text/html" })
+              .end(
+                error
+                  ? OauthCallbackPage.error(error, { provider: "Google" })
+                  : OauthCallbackPage.success({ provider: "Google" }),
+              ),
+          )
+        return yield* exchangeGoogleToken(
+          input.http,
+          {
+            grant_type: "authorization_code",
+            code: request.code,
+            code_verifier: verifier,
+            redirect_uri: redirectURI,
+            client_id: input.clientID,
+            client_secret: input.clientSecret,
+          },
+          (detail) => `Google OAuth authorization failed (${detail}). Start a fresh login and try again.`,
+        ).pipe(
+          Effect.flatMap((tokens) => Effect.flatMap(Clock.currentTimeMillis, (now) => input.onTokens(tokens, now))),
+          Effect.tap(() => respond()),
+          Effect.tapError((error) => respond(error.message)),
+          Effect.onInterrupt(() => Effect.sync(() => request.response?.destroy())),
+        )
+      }),
+      submit: OauthRedirect.submit({ state, callback, received: (code) => ({ code }) }),
+    }
+  })
+}
+
+export function revokeGoogleToken(http: HttpClient.HttpClient, token: string) {
+  if (!token) return Effect.void
+  return http
+    .execute(HttpClientRequest.post(REVOKE_URL).pipe(HttpClientRequest.bodyUrlParams({ token })))
+    .pipe(Effect.asVoid, Effect.timeout("5 seconds"))
 }
 
 function stringAnswer(value: unknown) {
@@ -489,7 +513,7 @@ function parseClientCredentials(
   return { clientID, clientSecret }
 }
 
-function emailFromIdToken(idToken: string | undefined) {
+export function emailFromIdToken(idToken: string | undefined) {
   if (!idToken) return undefined
   const segment = idToken.split(".")[1]
   if (!segment) return undefined
@@ -499,7 +523,7 @@ function emailFromIdToken(idToken: string | undefined) {
 }
 
 function makeCredential(input: {
-  readonly tokens: typeof Token.Type
+  readonly tokens: GoogleOAuthToken
   readonly clientID: string
   readonly clientSecret: string
   readonly fallbackRefresh?: string
@@ -526,7 +550,7 @@ function makeCredential(input: {
   )
 }
 
-function exchangeToken(
+export function exchangeGoogleToken(
   http: HttpClient.HttpClient,
   body: Record<string, string>,
   describe: (detail: string) => string,
@@ -544,7 +568,7 @@ function exchangeToken(
         parsed?.error === "unauthorized_client"
       return yield* Effect.fail(new Error(rejected ? describe(detail) : detail))
     }
-    return yield* HttpClientResponse.schemaBodyJson(Token)(response).pipe(
+    return yield* HttpClientResponse.schemaBodyJson(GoogleOAuthToken)(response).pipe(
       Effect.mapError(() => new Error("Invalid Google OAuth token response")),
     )
   })

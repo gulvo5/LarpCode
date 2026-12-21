@@ -12,6 +12,11 @@ const IDLE_KILL_MS = 15 * 60_000
 const MAX_SYSTEM_CONTEXT_CHARS = 12_000
 const MAX_PRIOR_CONTEXT_CHARS = 8_000
 
+export interface ManagerOptions {
+  readonly prepareAuth?: () => Promise<{ readonly switched: boolean; readonly key?: string }>
+  readonly onRateLimit?: () => Promise<{ readonly rotated: boolean; readonly label?: string }>
+}
+
 export interface RunRequest {
   readonly sessionID?: string
   readonly kind?: string
@@ -262,6 +267,7 @@ export function createStreamTranslator(emit: (part: LanguageModelV3StreamPart) =
   let activeFragment: { kind: "text" | "reasoning"; id: string } | undefined
   let fragmentSeq = 0
   let usageUsed = 0
+  let emittedOutput = false
   const trackedTools = new Map<string, { toolName: string; settled: boolean }>()
 
   const closeActive = () => {
@@ -275,6 +281,7 @@ export function createStreamTranslator(emit: (part: LanguageModelV3StreamPart) =
 
   const pushChunk = (kind: "text" | "reasoning", delta: string) => {
     if (!delta) return
+    if (kind === "text") emittedOutput = true
     if (!activeFragment || activeFragment.kind !== kind) {
       closeActive()
       const id = `gemini-${kind}-${fragmentSeq++}`
@@ -318,6 +325,7 @@ export function createStreamTranslator(emit: (part: LanguageModelV3StreamPart) =
       )
       if (!trackedTools.has(callId)) {
         closeActive()
+        emittedOutput = true
         trackedTools.set(callId, { toolName: mapped.toolName, settled: false })
         emit({
           type: "tool-call",
@@ -413,7 +421,7 @@ export function createStreamTranslator(emit: (part: LanguageModelV3StreamPart) =
     })
   }
 
-  return { handleUpdate, finish, closeActive }
+  return { handleUpdate, finish, closeActive, hasEmittedOutput: () => emittedOutput }
 }
 
 function selectApproveOptionId(rawOptions: unknown): string | undefined {
@@ -427,13 +435,29 @@ function selectApproveOptionId(rawOptions: unknown): string | undefined {
   return typeof first.optionId === "string" ? first.optionId : undefined
 }
 
+class GeminiRateLimitError extends Error {
+  constructor(message: string) {
+    super(message)
+  }
+}
+
+function isGeminiRateLimitMessage(msg: string): boolean {
+  return /\b429\b|resource[_\s-]*exhausted|quota\s+exceeded|rate[_\s-]*limit|too\s+many\s+requests|insufficient[_\s-]*quota|model_capacity_exhausted/i.test(
+    msg,
+  )
+}
+
 export class Manager {
   private worker: WorkerProcess | undefined
   private startupPromise: Promise<WorkerProcess> | undefined
+  private syncedAuthKey: string | undefined
   private readonly sessionQueues = new Map<string, Promise<void>>()
   private readonly pendingTurnListeners = new Map<string, (update: unknown) => void>()
 
-  constructor(private readonly directory: string) {}
+  constructor(
+    private readonly directory: string,
+    private readonly options?: ManagerOptions,
+  ) {}
 
   disposeAll(): void {
     if (this.worker?.idleTimer) clearTimeout(this.worker.idleTimer)
@@ -543,12 +567,44 @@ export class Manager {
 
     const queueKey = request.sessionID?.trim() || "__default__"
     const previous = this.sessionQueues.get(queueKey) ?? Promise.resolve()
-    const runTask = previous.catch(() => undefined).then(() => this.executeTurn(request, signal))
+    const runTask = previous.catch(() => undefined).then(() => this.executeTurnWithRotation(request, signal))
     this.sessionQueues.set(queueKey, runTask.catch(() => undefined))
     await runTask
   }
 
+  private async executeTurnWithRotation(request: RunRequest, signal: AbortSignal): Promise<void> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await this.executeTurn(request, signal)
+        return
+      } catch (err) {
+        if (signal.aborted || !(err instanceof GeminiRateLimitError) || attempt === 2) {
+          throw err
+        }
+        const rotation = await this.options?.onRateLimit?.().catch(() => undefined)
+        if (!rotation?.rotated) {
+          throw err
+        }
+        request.emit({ type: "reasoning-start", id: `gemini-rotate-${attempt}` })
+        request.emit({
+          type: "reasoning-delta",
+          id: `gemini-rotate-${attempt}`,
+          delta: `Rate limit reached. Switched Google account to ${rotation.label ?? "next account"} and retrying...\n`,
+        })
+        request.emit({ type: "reasoning-end", id: `gemini-rotate-${attempt}` })
+      }
+    }
+  }
+
   private async executeTurn(request: RunRequest, signal: AbortSignal): Promise<void> {
+    const prepared = await this.options?.prepareAuth?.().catch(() => undefined)
+    if (prepared?.switched || (prepared?.key && this.syncedAuthKey && prepared.key !== this.syncedAuthKey)) {
+      this.disposeAll()
+    }
+    if (prepared?.key) {
+      this.syncedAuthKey = prepared.key
+    }
+
     let authState = await GeminiRuntime.readLocalAuthState()
     if (!authState.authenticated) {
       if (request.kind && request.kind !== "primary") {
@@ -652,7 +708,10 @@ export class Manager {
       translator.closeActive()
       if (signal.aborted) return
       const msg = err instanceof Error ? err.message : String(err)
-      if (/authentication required|auth/i.test(msg)) {
+      if (!translator.hasEmittedOutput() && isGeminiRateLimitMessage(msg)) {
+        throw new GeminiRateLimitError(msg)
+      }
+      if (/authentication\s+required|unauthenticated|invalid[_\s-]?grant|token\s+expired/i.test(msg)) {
         throw new Error(
           "Google Gemini authentication expired or is required. Reconnect Google Gemini in Settings → Providers.",
         )

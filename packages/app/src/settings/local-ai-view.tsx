@@ -21,6 +21,7 @@ import { useData } from "@/runtime/server/current"
 import { ServerConnection } from "@/runtime/server/registry"
 import { useGlobal } from "@/runtime/server/runtime"
 import { useSettingsSurface } from "@/settings/surface"
+import { clearNotchLiveTask, setNotchLiveTask } from "@/shell/notifications/notch-store"
 import { showToast } from "@/shell/notifications/toast"
 import { useTabs } from "@/shell/tabs/tabs"
 import { LocalAiImageSection } from "./local-ai-image-view"
@@ -170,6 +171,7 @@ export const SettingsLocalAi: Component<{
   const [showTooHeavy, setShowTooHeavy] = createSignal(false)
   const [customTag, setCustomTag] = createSignal("")
   const [syncingProvider, setSyncingProvider] = createSignal<string | undefined>()
+  const [activatingKey, setActivatingKey] = createSignal<string | undefined>()
   const [deletingTag, setDeletingTag] = createSignal<string | undefined>()
   const [task, setTask] = createSignal<LocalAiTaskSnapshot>({ taskId: "idle", phase: "idle", updatedAt: 0 })
 
@@ -196,6 +198,23 @@ export const SettingsLocalAi: Component<{
 
   const taskBusy = createMemo(() => ACTIVE_PHASES.has(task().phase))
 
+  createEffect(() => {
+    const current = task()
+    if (!ACTIVE_PHASES.has(current.phase)) {
+      clearNotchLiveTask("local-ai:ollama")
+      return
+    }
+    setNotchLiveTask({
+      id: "local-ai:ollama",
+      label: language.t(taskPhaseKey(current.phase)),
+      detail: current.modelTag || current.detail,
+      percent: typeof current.percent === "number" ? current.percent : undefined,
+      variant: "loading",
+    })
+  })
+
+  onCleanup(() => clearNotchLiveTask("local-ai:ollama"))
+
   const loadHuggingFaceModels = async (query?: string) => {
     if (!platform.fetchHuggingFaceModels) return
     setHfLoading(true)
@@ -204,7 +223,7 @@ export const SettingsLocalAi: Component<{
       const items = await platform.fetchHuggingFaceModels({
         search: clean,
         sort: clean ? "downloads" : "trending",
-        limit: 28,
+        limit: 48,
       })
       if (items.length > 0 || clean) {
         setHfModels(items)
@@ -268,19 +287,18 @@ export const SettingsLocalAi: Component<{
     baseURL?: string,
     targetModelID?: string,
     makeDefault = false,
-  ) => {
+  ): Promise<boolean> => {
     setSyncingProvider(providerID)
 
     try {
       const defaultModel = makeDefault && targetModelID ? `${providerID}/${targetModelID}` : undefined
       await platform.writeLocalProviderConfig?.({ providerID, baseURL, defaultModel })
 
-      if (baseURL) {
-        await waitForModelDiscovery(providerID, targetModelID)
-      }
+      const discovered = baseURL ? await waitForModelDiscovery(providerID, targetModelID) : true
 
       const location = props.directory ? { directory: props.directory } : data.location.default()
       await data.location.config.sync(location).catch(() => undefined)
+      return discovered
     } finally {
       setSyncingProvider(undefined)
     }
@@ -329,9 +347,13 @@ export const SettingsLocalAi: Component<{
         return
       }
       setTask({ taskId: outcome.taskId, phase: "configuring", modelTag: clean, percent: 100, updatedAt: Date.now() })
-      await syncProviderIntoLarpCode("ollama", ollamaUrl(), clean, makeDefault)
+      const synced = await syncProviderIntoLarpCode("ollama", ollamaUrl(), clean, makeDefault)
       await scanSystem()
       setTask({ taskId: outcome.taskId, phase: "completed", modelTag: clean, percent: 100, updatedAt: Date.now() })
+      if (!synced) {
+        showToast({ variant: "error", title: language.t("common.requestFailed"), description: clean })
+        return
+      }
       showToast({
         variant: "success",
         icon: "circle-check",
@@ -388,23 +410,37 @@ export const SettingsLocalAi: Component<{
 
   const activateModelInChat = async (providerID: string, modelID: string) => {
     const dir = props.directory ?? data.location.default()?.directory
+    const busyKey = `${providerID}:${modelID}`
 
-    if (!dir) return
+    if (!dir || activatingKey()) return
 
-    const key = { providerID, modelID }
-    global.models.show([key])
-    const found = models.find(key)
+    setActivatingKey(busyKey)
+    try {
+      const key = { providerID, modelID }
+      global.models.show([key])
+      const found = models.find(key)
 
-    if (!found && (providerID === "ollama" || providerID === "lmstudio")) {
-      await syncProviderIntoLarpCode(providerID, providerID === "ollama" ? ollamaUrl() : lmstudioUrl(), modelID)
+      if (!found && (providerID === "ollama" || providerID === "lmstudio")) {
+        const synced = await syncProviderIntoLarpCode(
+          providerID,
+          providerID === "ollama" ? ollamaUrl() : lmstudioUrl(),
+          modelID,
+        )
+        if (!synced) {
+          showToast({ variant: "error", title: language.t("common.requestFailed"), description: `${providerID}/${modelID}` })
+          return
+        }
+      }
+
+      surface.close()
+      await tabs.newDraft(
+        { server: ServerConnection.key(serverSdk.server), directory: dir },
+        undefined,
+        key,
+      )
+    } finally {
+      setActivatingKey(undefined)
     }
-
-    surface.close()
-    await tabs.newDraft(
-      { server: ServerConnection.key(serverSdk.server), directory: dir },
-      undefined,
-      key,
-    )
   }
 
   const providerBaseUrl = (providerID: string) => {
@@ -416,7 +452,11 @@ export const SettingsLocalAi: Component<{
   }
 
   const setAsDefaultModel = async (providerID: string, modelID: string) => {
-    await syncProviderIntoLarpCode(providerID, providerBaseUrl(providerID), modelID, true)
+    const synced = await syncProviderIntoLarpCode(providerID, providerBaseUrl(providerID), modelID, true)
+    if (!synced) {
+      showToast({ variant: "error", title: language.t("common.requestFailed"), description: `${providerID}/${modelID}` })
+      return
+    }
     showToast({
       variant: "success",
       title: language.t("settings.localAi.toast.defaultSet", { model: `${providerID}/${modelID}` }),
@@ -453,9 +493,13 @@ export const SettingsLocalAi: Component<{
 
       if (!tag) return
 
-      await syncProviderIntoLarpCode("ollama", ollamaUrl(), tag, true)
+      const synced = await syncProviderIntoLarpCode("ollama", ollamaUrl(), tag, true)
       await scanSystem()
       setSelectedDownloadedKey(`ollama:${tag}`)
+      if (!synced) {
+        showToast({ variant: "error", title: language.t("common.requestFailed"), description: tag })
+        return
+      }
       showToast({
         variant: "success",
         icon: "circle-check",
@@ -820,7 +864,7 @@ export const SettingsLocalAi: Component<{
                         size="small"
                         variant="contrast"
                         icon="arrow-right"
-                        disabled={taskBusy()}
+                        disabled={taskBusy() || activatingKey() !== undefined}
                         onClick={() => void activateDownloadedSelection(picked())}
                       >
                         {picked().source === "gguf"
@@ -878,7 +922,7 @@ export const SettingsLocalAi: Component<{
                           <Button
                             size="small"
                             variant={isDefault() ? "contrast" : "neutral"}
-                            disabled={taskBusy()}
+                            disabled={taskBusy() || activatingKey() !== undefined}
                             onClick={() => void activateDownloadedSelection(item)}
                           >
                             {item.source === "gguf"

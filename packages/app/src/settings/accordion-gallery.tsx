@@ -96,9 +96,31 @@ export function AccordionGallery(props: AccordionGalleryProps) {
 
   const selectIndex = (next: number) => {
     const clamped = clampIndex(next)
+    if (clamped === active()) return
     setInternalActive(clamped)
     props.onActiveChange?.(clamped)
   }
+
+  let hoverTimer: number | undefined
+  const clearHoverTimer = () => {
+    if (hoverTimer === undefined || typeof window === "undefined") return
+    window.clearTimeout(hoverTimer)
+    hoverTimer = undefined
+  }
+  const scheduleHoverSelect = (next: number) => {
+    clearHoverTimer()
+    if (next === active()) return
+    if (typeof window === "undefined") {
+      selectIndex(next)
+      return
+    }
+    hoverTimer = window.setTimeout(() => {
+      hoverTimer = undefined
+      selectIndex(next)
+    }, 28)
+  }
+
+  onCleanup(() => clearHoverTimer())
 
   onMount(() => {
     if (!rootRef || typeof ResizeObserver === "undefined") return
@@ -191,9 +213,11 @@ export function AccordionGallery(props: AccordionGalleryProps) {
               data-nsfw={item.nsfw ? "true" : "false"}
               data-blurred={isBlurred() ? "true" : "false"}
               style={{ flex: flexForIndex(index()) }}
-              onMouseEnter={trigger() === "hover" ? () => selectIndex(index()) : undefined}
+              onMouseEnter={trigger() === "hover" ? () => scheduleHoverSelect(index()) : undefined}
+              onMouseLeave={trigger() === "hover" ? clearHoverTimer : undefined}
               onFocus={() => selectIndex(index())}
               onClick={() => {
+                clearHoverTimer()
                 if (isActive() && !isBlurred() && props.onInspect) {
                   props.onInspect(item)
                   return
@@ -208,6 +232,7 @@ export function AccordionGallery(props: AccordionGalleryProps) {
                     src={item.src}
                     alt={item.alt ?? item.label ?? ""}
                     loading="lazy"
+                    decoding="async"
                     class={`ag-panel__img ${isBlurred() ? "ag-panel__img--blurred" : ""}`}
                   />
                 </span>

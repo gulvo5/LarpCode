@@ -1,0 +1,192 @@
+name: Build iOS Unsigned IPA
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (defaults to packages/desktop/package.json)"
+        required: false
+        default: ""
+      create_release:
+        description: "Publish/update GitHub Release with unsigned .ipa"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios-ipa:
+    name: iOS arm64 Unsigned IPA (E-Sign / Scarlet / GBox)
+    runs-on: macos-latest
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+
+      - name: Resolve version
+        id: meta
+        run: |
+          VER="${{ inputs.version }}"
+          if [ -z "$VER" ]; then
+            if [ "${GITHUB_REF_TYPE}" = "tag" ] && [[ "${GITHUB_REF_NAME}" =~ ^v(.+)$ ]]; then
+              VER="${BASH_REMATCH[1]}"
+            else
+              VER=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("packages/desktop/package.json", "utf8")).version)')
+            fi
+          fi
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
+            TAG="v${VER}"
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Building LarpCode iOS ${VER} (${TAG})"
+
+      - name: Install dependencies
+        run: bun install --no-progress
+
+      - name: Build web client for iOS bundle
+        env:
+          OPENCODE_CHANNEL: prod
+          VITE_OPENCODE_SERVER_MODE: none
+          VITE_OPENCODE_VERSION: ${{ steps.meta.outputs.version }}
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          bun run --cwd packages/app build
+          test -f packages/app/dist/index.html
+
+      - name: Generate Capacitor iOS wrapper (SPM)
+        run: |
+          WRAPPER="$RUNNER_TEMP/ios-wrapper"
+          rm -rf "$WRAPPER"
+          mkdir -p "$WRAPPER/www"
+          cp -R packages/app/dist/. "$WRAPPER/www/"
+          cp script/ios/capacitor.config.json "$WRAPPER/capacitor.config.json"
+
+          cd "$WRAPPER"
+          npm init -y >/dev/null 2>&1
+          npm install --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/ios@7
+          npx cap add ios --packagemanager SPM
+          npx cap sync ios
+
+      - name: Patch Info.plist, Xcode settings, and AppIcon
+        run: |
+          IOS_DIR="$RUNNER_TEMP/ios-wrapper/ios/App"
+          bun run script/ios/configure-ios.ts \
+            --ios-dir "$IOS_DIR" \
+            --version "${{ steps.meta.outputs.version }}" \
+            --build-number "${{ github.run_number }}" \
+            --icon "packages/desktop/icons/prod/ios/AppIcon-512@2x.png"
+
+          ICON_PATH="$IOS_DIR/App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
+          swift -e '
+            import Foundation
+            import CoreGraphics
+            import ImageIO
+            import UniformTypeIdentifiers
+
+            let path = CommandLine.arguments[1]
+            let url = URL(fileURLWithPath: path)
+            guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+              fatalError("Cannot read icon PNG")
+            }
+            let size = 1024
+            let cs = CGColorSpaceCreateDeviceRGB()
+            guard let ctx = CGContext(
+              data: nil,
+              width: size,
+              height: size,
+              bitsPerComponent: 8,
+              bytesPerRow: 0,
+              space: cs,
+              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+            ) else {
+              fatalError("Cannot create opaque RGB context")
+            }
+            ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+            ctx.fill(CGRect(x: 0, y: 0, width: size, height: size))
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
+            guard let opaque = ctx.makeImage(),
+                  let dst = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+              fatalError("Cannot encode opaque icon PNG")
+            }
+            CGImageDestinationAddImage(dst, opaque, nil)
+            if !CGImageDestinationFinalize(dst) {
+              fatalError("Failed writing flattened AppIcon")
+            }
+          ' "$ICON_PATH"
+
+          plutil -lint "$IOS_DIR/App/Info.plist"
+
+      - name: Archive unsigned iOS app
+        run: |
+          IOS_DIR="$RUNNER_TEMP/ios-wrapper/ios/App"
+          xcodebuild -version
+          xcodebuild -resolvePackageDependencies -project "$IOS_DIR/App.xcodeproj" -scheme App
+          xcodebuild archive \
+            -project "$IOS_DIR/App.xcodeproj" \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath "$RUNNER_TEMP/LarpCode.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            DEVELOPMENT_TEAM=""
+
+      - name: Package unsigned IPA for E-Sign / Scarlet / GBox
+        run: |
+          VER="${{ steps.meta.outputs.version }}"
+          IPA_STAGE="$RUNNER_TEMP/ipa-stage"
+          OUT_DIR="$GITHUB_WORKSPACE/dist/release"
+          IPA_NAME="LarpCode-iOS-${VER}-unsigned.ipa"
+
+          rm -rf "$IPA_STAGE" "$OUT_DIR"
+          mkdir -p "$IPA_STAGE/Payload" "$OUT_DIR"
+
+          cp -R "$RUNNER_TEMP/LarpCode.xcarchive/Products/Applications/"*.app "$IPA_STAGE/Payload/"
+          APP_BUNDLE=$(ls -d "$IPA_STAGE/Payload/"*.app | head -n 1)
+          test -d "$APP_BUNDLE"
+          plutil -lint "$APP_BUNDLE/Info.plist"
+
+          (cd "$IPA_STAGE" && zip -r -y "$OUT_DIR/$IPA_NAME" Payload)
+          (cd "$OUT_DIR" && shasum -a 256 "$IPA_NAME" > SHA256SUMS-ios.txt)
+          ls -lh "$OUT_DIR"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LarpCode-iOS-${{ steps.meta.outputs.version }}-unsigned-ipa
+          path: dist/release/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release asset
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release == true)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: LarpCode ${{ steps.meta.outputs.tag }}
+          generate_release_notes: ${{ github.event_name == 'workflow_dispatch' }}
+          files: |
+            dist/release/LarpCode-iOS-${{ steps.meta.outputs.version }}-unsigned.ipa
+            dist/release/SHA256SUMS-ios.txt

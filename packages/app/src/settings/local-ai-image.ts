@@ -1,5 +1,22 @@
-import type { ImageModelKind, ImageModelSource, LocalHardwareProfile, LocalImageModel } from "@/runtime/platform/platform"
+import { Option, Schema } from "effect"
+import type {
+  ImageBaseModelFilter,
+  ImageCatalogSort,
+  ImageModelKind,
+  ImageModelSource,
+  ImageWeightArch,
+  LocalHardwareProfile,
+  LocalImageModel,
+} from "@/runtime/platform/platform"
 import { formatBytesGiB } from "./local-ai"
+import {
+  isSdCppReadyCatalogItem,
+  matchesImageBaseFilter,
+  rankImageCatalogModels,
+  scoreImageModel,
+} from "./local-ai-image-catalog"
+
+export { isSdCppReadyCatalogItem, matchesImageBaseFilter, rankImageCatalogModels, scoreImageModel }
 
 export const DEFAULT_FORGE_ORIGIN = "http://127.0.0.1:7860"
 export const DEFAULT_COMFYUI_ORIGIN = "http://127.0.0.1:8188"
@@ -7,6 +24,7 @@ const STORAGE_IMAGE_SETTINGS_KEY = "larpcode.localAi.image.v1"
 const STORAGE_ENDPOINTS_KEY = "larpcode.localAi.endpoints.v1"
 const STORAGE_CHAT_IMAGE_MODE_KEY = "larpcode.localAi.chatImageMode.v1"
 export const CHAT_IMAGE_MODE_EVENT = "larpcode:chat-image-mode"
+export const IMAGE_SETTINGS_EVENT = "larpcode:local-image-settings"
 
 export type LocalImageEngineChoice = "auto" | "sdcpp" | "forge" | "comfyui" | "ollama"
 
@@ -21,6 +39,9 @@ export type LocalImageStoredSettings = {
   readonly cfgScale: number
   readonly civitaiToken?: string
   readonly activeLora?: string
+  readonly autoPreset?: boolean
+  readonly autoUnloadVram?: boolean
+  readonly externalDirs?: readonly string[]
 }
 
 const DEFAULT_IMAGE_STORED_SETTINGS: LocalImageStoredSettings = {
@@ -34,7 +55,28 @@ const DEFAULT_IMAGE_STORED_SETTINGS: LocalImageStoredSettings = {
   cfgScale: 7,
   civitaiToken: "",
   activeLora: "",
+  autoPreset: true,
+  autoUnloadVram: true,
+  externalDirs: [],
 }
+
+const StoredImageSettingsSchema = Schema.Struct({
+  forgeUrl: Schema.optionalKey(Schema.String),
+  comfyUrl: Schema.optionalKey(Schema.String),
+  modelsDir: Schema.optionalKey(Schema.String),
+  engine: Schema.optionalKey(Schema.String),
+  model: Schema.optionalKey(Schema.String),
+  sizePresetId: Schema.optionalKey(Schema.String),
+  steps: Schema.optionalKey(Schema.Number),
+  cfgScale: Schema.optionalKey(Schema.Number),
+  civitaiToken: Schema.optionalKey(Schema.String),
+  activeLora: Schema.optionalKey(Schema.String),
+  autoPreset: Schema.optionalKey(Schema.Boolean),
+  autoUnloadVram: Schema.optionalKey(Schema.Boolean),
+  externalDirs: Schema.optionalKey(Schema.Array(Schema.String)),
+})
+
+const decodeStoredImageSettings = Schema.decodeUnknownOption(Schema.fromJsonString(StoredImageSettingsSchema))
 
 function readJsonStringField(raw: string, key: string): string | undefined {
   const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -43,43 +85,44 @@ function readJsonStringField(raw: string, key: string): string | undefined {
   return match[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\")
 }
 
-function readJsonNumberField(raw: string, key: string): number | undefined {
-  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-  const match = new RegExp(`"${escaped}":(-?\\d+(?:\\.\\d+)?)`).exec(raw)
-  if (!match?.[1]) return undefined
-  const value = Number(match[1])
-  return Number.isFinite(value) ? value : undefined
-}
-
 /** Reads persisted local image engine settings shared between Settings and Chat. */
 export function readStoredImageSettings(): LocalImageStoredSettings {
   const raw = typeof localStorage !== "undefined" ? localStorage.getItem(STORAGE_IMAGE_SETTINGS_KEY) : null
   if (!raw) return DEFAULT_IMAGE_STORED_SETTINGS
-  const engineRaw = readJsonStringField(raw, "engine")
+
+  const decoded = decodeStoredImageSettings(raw)
+  if (Option.isNone(decoded)) return DEFAULT_IMAGE_STORED_SETTINGS
+  const parsed = decoded.value
   const engine: LocalImageEngineChoice =
-    engineRaw === "sdcpp" || engineRaw === "forge" || engineRaw === "comfyui" || engineRaw === "ollama"
-      ? engineRaw
+    parsed.engine === "sdcpp" || parsed.engine === "forge" || parsed.engine === "comfyui" || parsed.engine === "ollama"
+      ? parsed.engine
       : "auto"
-  const stepsRaw = readJsonNumberField(raw, "steps")
-  const cfgRaw = readJsonNumberField(raw, "cfgScale")
+
   return {
-    forgeUrl: readJsonStringField(raw, "forgeUrl") || DEFAULT_FORGE_ORIGIN,
-    comfyUrl: readJsonStringField(raw, "comfyUrl") || DEFAULT_COMFYUI_ORIGIN,
-    modelsDir: readJsonStringField(raw, "modelsDir") || "",
+    forgeUrl: parsed.forgeUrl?.trim() || DEFAULT_FORGE_ORIGIN,
+    comfyUrl: parsed.comfyUrl?.trim() || DEFAULT_COMFYUI_ORIGIN,
+    modelsDir: parsed.modelsDir?.trim() || "",
     engine,
-    model: readJsonStringField(raw, "model") || "",
-    sizePresetId: readJsonStringField(raw, "sizePresetId") || "1024x1024",
-    steps: stepsRaw && stepsRaw >= 1 && stepsRaw <= 80 ? Math.round(stepsRaw) : 20,
-    cfgScale: cfgRaw && cfgRaw >= 1 && cfgRaw <= 25 ? cfgRaw : 7,
-    civitaiToken: readJsonStringField(raw, "civitaiToken") || "",
-    activeLora: readJsonStringField(raw, "activeLora") || "",
+    model: parsed.model?.trim() || "",
+    sizePresetId: parsed.sizePresetId?.trim() || "1024x1024",
+    steps: parsed.steps && parsed.steps >= 1 && parsed.steps <= 80 ? Math.round(parsed.steps) : 20,
+    cfgScale: parsed.cfgScale && parsed.cfgScale >= 1 && parsed.cfgScale <= 25 ? parsed.cfgScale : 7,
+    civitaiToken: parsed.civitaiToken?.trim() || "",
+    activeLora: parsed.activeLora?.trim() || "",
+    autoPreset: parsed.autoPreset ?? true,
+    autoUnloadVram: parsed.autoUnloadVram ?? true,
+    externalDirs: [...(parsed.externalDirs ?? [])].map((dir) => dir.trim()).filter(Boolean),
   }
 }
 
 /** Persists local image engine settings so Chat uses the same engine/model configuration. */
 export function saveStoredImageSettings(next: LocalImageStoredSettings): void {
-  if (typeof localStorage === "undefined") return
-  localStorage.setItem(STORAGE_IMAGE_SETTINGS_KEY, JSON.stringify(next))
+  if (typeof localStorage !== "undefined") {
+    localStorage.setItem(STORAGE_IMAGE_SETTINGS_KEY, JSON.stringify(next))
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(IMAGE_SETTINGS_EVENT))
+  }
 }
 
 /** Reads whether direct chat-to-local-image mode is currently enabled in composer. */
@@ -334,7 +377,7 @@ export function hasBlockedImageTerm(...parts: (string | undefined)[]): boolean {
   return parts.some((part) => Boolean(part && (BLOCKED_MINOR_TERMS_RE.test(part) || RU_BLOCKED_MINOR_TERMS_RE.test(part))))
 }
 
-/** Filters image generation models by source, kind, query, and strict 18+ safety gating. */
+/** Filters and ranks image generation models by source, kind, architecture, fit, and safety rules. */
 export function filterImageModels(
   items: readonly LocalImageModel[],
   opts: {
@@ -342,12 +385,18 @@ export function filterImageModels(
     readonly kind: "all" | ImageModelKind
     readonly allowAdult: boolean
     readonly search?: string
+    readonly sort?: ImageCatalogSort
+    readonly baseFilter?: ImageBaseModelFilter
+    readonly fitOnly?: boolean
+    readonly sdCppReadyOnly?: boolean
+    readonly hardware?: LocalHardwareProfile
   },
 ): LocalImageModel[] {
   const needle = opts.search?.trim().toLowerCase() ?? ""
 
   if (needle && hasBlockedImageTerm(needle)) return []
 
+  const baseFilter = opts.baseFilter ?? "all"
   const out: LocalImageModel[] = []
 
   for (const item of items) {
@@ -356,6 +405,9 @@ export function filterImageModels(
     if (opts.allowAdult && !item.nsfw) continue
     if (opts.source !== "all" && item.source !== opts.source) continue
     if (opts.kind !== "all" && item.kind !== opts.kind) continue
+    if (!matchesImageBaseFilter(item, baseFilter)) continue
+    if (opts.sdCppReadyOnly && !isSdCppReadyCatalogItem(item)) continue
+    if (opts.fitOnly && estimateImageVramFit(opts.hardware, item.sizeBytes, item.baseModel) === "heavy") continue
 
     if (needle) {
       const hay = `${item.name} ${item.author} ${item.baseModel ?? ""} ${item.tags.join(" ")}`.toLowerCase()
@@ -365,9 +417,7 @@ export function filterImageModels(
     out.push(item)
   }
 
-  out.sort((a, b) => b.likes * 18 + b.downloads * 0.25 - (a.likes * 18 + a.downloads * 0.25))
-
-  return out
+  return rankImageCatalogModels(out, opts.sort ?? "popular")
 }
 
 function estimateBaseModelGb(baseModel?: string): number {
@@ -405,10 +455,137 @@ export function estimateImageVramFit(
   return "heavy"
 }
 
+export type ActiveLoraEntry = {
+  readonly name: string
+  readonly weight: number
+}
+
+export type ImageAutoPreset = {
+  readonly sizePresetId: string
+  readonly steps: number
+  readonly cfgScale: number
+  readonly profile: string
+}
+
 /** Formats a downloaded LoRA filename into a Forge / A1111 prompt tag. */
-export function formatLoraPromptTag(fileName: string): string {
-  const clean = fileName.replace(/\.(safetensors|ckpt|pt|bin)$/i, "").trim()
-  return clean ? `<lora:${clean}:0.8>` : ""
+export function formatLoraPromptTag(fileName: string, weight = 0.8): string {
+  const clean = fileName.replace(/\.(safetensors|ckpt|pt|bin|gguf)$/i, "").trim()
+  if (!clean) return ""
+  const clamped = Math.max(0.1, Math.min(1.5, Math.round(weight * 20) / 20))
+  return `<lora:${clean}:${clamped}>`
+}
+
+/** Extracts the LoRA weight stem from either `<lora:name:weight>` or a raw filename. */
+export function loraTagBaseName(tagOrFileName: string): string {
+  const trimmed = tagOrFileName.trim()
+  const match = /^<lora:([^:>]+)(?::[^>]*)?>$/i.exec(trimmed)
+  const raw = (match?.[1] ?? trimmed).trim()
+  return raw.replace(/\.(safetensors|ckpt|pt|bin|gguf)$/i, "").trim()
+}
+
+/** Parses single or multiple `<lora:name:weight>` entries from the persisted activeLora string. */
+export function parseActiveLoraEntries(raw?: string): ActiveLoraEntry[] {
+  const trimmed = raw?.trim() ?? ""
+  if (!trimmed) return []
+
+  const entries: ActiveLoraEntry[] = []
+  const seen = new Set<string>()
+
+  for (const match of trimmed.matchAll(/<lora:([^:>]+)(?::([0-9]+(?:\.[0-9]+)?))?>/gi)) {
+    const name = match[1]?.trim() ?? ""
+    const key = name.toLowerCase()
+    if (!name || seen.has(key)) continue
+    seen.add(key)
+    const weightNum = match[2] ? Number(match[2]) : 0.8
+    const weight = Number.isFinite(weightNum) ? Math.max(0.1, Math.min(1.5, weightNum)) : 0.8
+    entries.push({ name, weight })
+  }
+
+  if (entries.length === 0) {
+    const fallback = loraTagBaseName(trimmed)
+    if (fallback) entries.push({ name: fallback, weight: 0.8 })
+  }
+
+  return entries
+}
+
+/** Serializes multiple active LoRA entries into a prompt-ready tag list. */
+export function formatActiveLoraEntries(entries: readonly ActiveLoraEntry[]): string {
+  return entries
+    .map((entry) => formatLoraPromptTag(entry.name, entry.weight))
+    .filter(Boolean)
+    .join(" ")
+}
+
+/** Infers checkpoint architecture from metadata or model filename. */
+export function inferCheckpointArchFromName(
+  modelName: string,
+  probedArch?: ImageWeightArch,
+): ImageWeightArch | undefined {
+  if (probedArch) return probedArch
+  const lower = modelName.toLowerCase()
+  if (/(flux|z-image|zimage|sd3|qwen|chroma|lumina|schnell)/i.test(lower)) return "dit"
+  if (/(sdxl|illustrious|noobai|\bwai\b|pony|juggernaut[_ -]?xl|xl[_.\- ])/i.test(lower)) return "sdxl"
+  if (/(sd15|sd1\.5|v1-5|dreamshaper|chillout|urpm|realistic_?vision|epicrealism|meinamix)/i.test(lower)) return "sd15"
+  return undefined
+}
+
+/** Returns false only when both LoRA and checkpoint architectures are known and mismatch. */
+export function isLoraCompatibleWithCheckpoint(
+  loraArch: ImageWeightArch | undefined,
+  ckptArch: ImageWeightArch | undefined,
+): boolean {
+  if (!loraArch || !ckptArch) return true
+  return loraArch === ckptArch
+}
+
+/** Resolves optimal size, denoising steps, and CFG scale for a selected image checkpoint. */
+export function resolveAutoPresetForModel(modelName: string, arch?: ImageWeightArch): ImageAutoPreset {
+  const effectiveArch = inferCheckpointArchFromName(modelName, arch)
+  const lower = modelName.toLowerCase()
+
+  if (/(turbo|schnell|lightning|hyper)/i.test(lower)) {
+    return {
+      sizePresetId: effectiveArch === "sd15" ? "512x512" : "1024x1024",
+      steps: 8,
+      cfgScale: /(schnell|turbo)/i.test(lower) ? 1.5 : 2,
+      profile: "Turbo",
+    }
+  }
+
+  if (effectiveArch === "dit") {
+    return { sizePresetId: "1024x1024", steps: 20, cfgScale: 2, profile: "Flux / DiT" }
+  }
+
+  if (effectiveArch === "sd15") {
+    return { sizePresetId: "512x512", steps: 24, cfgScale: 7, profile: "SD 1.5" }
+  }
+
+  if (/(illustrious|noobai|\bwai\b|hassaku)/i.test(lower)) {
+    return { sizePresetId: "1024x1024", steps: 26, cfgScale: 5.5, profile: "Illustrious" }
+  }
+
+  if (/\bpony\b/i.test(lower)) {
+    return { sizePresetId: "1024x1024", steps: 25, cfgScale: 6.5, profile: "Pony" }
+  }
+
+  return { sizePresetId: "1024x1024", steps: 24, cfgScale: 6.5, profile: "SDXL" }
+}
+
+/** Removes any incompatible skipped LoRA tags from the persisted active LoRA string while keeping compatible ones. */
+export function disableIncompatibleActiveLora(skippedLoras: readonly string[]): string | undefined {
+  if (skippedLoras.length === 0) return undefined
+  const stored = readStoredImageSettings()
+  const entries = parseActiveLoraEntries(stored.activeLora)
+  if (entries.length === 0) return undefined
+
+  const skippedStems = new Set(skippedLoras.map((name) => loraTagBaseName(name).toLowerCase()))
+  const removed = entries.filter((entry) => skippedStems.has(entry.name.toLowerCase()))
+  if (removed.length === 0) return undefined
+
+  const kept = entries.filter((entry) => !skippedStems.has(entry.name.toLowerCase()))
+  saveStoredImageSettings({ ...stored, activeLora: formatActiveLoraEntries(kept) })
+  return removed.map((entry) => entry.name).join(", ")
 }
 
 /** Formats model weight file size concisely in MB or GB. */

@@ -46,18 +46,43 @@ export function createWebPlatform(version: string) {
   }
 }
 
-function getCurrentServerUrl() {
-  if (import.meta.env.VITE_OPENCODE_SERVER_MODE === "none") return undefined
+export function resolveWebServerUrl(input: {
+  mode?: string
+  dev: boolean
+  protocol: string
+  origin: string
+  basePath: string
+  hostname: string
+  envHost?: string
+  envPort?: string
+}) {
+  if (input.mode === "none") return undefined
 
-  if (import.meta.env.DEV) {
+  if (input.dev) {
     const loopback =
-      location.hostname === "localhost" || location.hostname === "[::1]" || location.hostname.startsWith("127.")
+      input.hostname === "localhost" || input.hostname === "[::1]" || input.hostname.startsWith("127.")
 
-    const host = import.meta.env.VITE_OPENCODE_SERVER_HOST ?? (loopback ? location.hostname : "localhost")
+    const host = input.envHost ?? (loopback ? input.hostname : "localhost")
 
-    return `http://${host}:${import.meta.env.VITE_OPENCODE_SERVER_PORT ?? "4096"}`
+    return `http://${host}:${input.envPort ?? "4096"}`
   }
 
+  // Native WebView shells (Capacitor/Ionic/file) bundle the client locally rather than being served by a backend.
+  if (input.protocol !== "http:" && input.protocol !== "https:") return undefined
+
   // A build under a base path reaches the server through the same prefix.
-  return location.origin + basePath
+  return input.origin + input.basePath
+}
+
+function getCurrentServerUrl() {
+  return resolveWebServerUrl({
+    mode: import.meta.env.VITE_OPENCODE_SERVER_MODE,
+    dev: import.meta.env.DEV,
+    protocol: location.protocol,
+    origin: location.origin,
+    basePath,
+    hostname: location.hostname,
+    envHost: import.meta.env.VITE_OPENCODE_SERVER_HOST,
+    envPort: import.meta.env.VITE_OPENCODE_SERVER_PORT,
+  })
 }

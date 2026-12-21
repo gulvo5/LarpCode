@@ -1293,6 +1293,60 @@ export function createSessionTimelineRowRenderer(input: {
                         <Show when={image().prompt}>
                           {(usedPrompt) => <div class="text-11-regular text-text-weak opacity-85">{usedPrompt()}</div>}
                         </Show>
+                        <Show when={image().prompt ? input.actions?.replayGeneratedImage : undefined}>
+                          {(replay) => (
+                            <div class="mt-1 flex flex-wrap items-center gap-1.5">
+                              <Show when={image().seed !== undefined}>
+                                <button
+                                  type="button"
+                                  data-slot="generated-image-repeat-seed"
+                                  class="inline-flex items-center gap-1 rounded-md border border-border-weak-base bg-surface-base/70 px-2 py-0.5 text-11-medium text-text-base transition-colors hover:bg-surface-raised-base cursor-pointer"
+                                  onClick={() =>
+                                    replay().trigger({
+                                      prompt: image().prompt ?? "",
+                                      seed: image().seed,
+                                      imagePath: image().path,
+                                      mode: "repeat",
+                                    })
+                                  }
+                                >
+                                  <Icon name="refresh" size="small" />
+                                  <span>{replay().repeatLabel}</span>
+                                </button>
+                              </Show>
+                              <button
+                                type="button"
+                                data-slot="generated-image-variation"
+                                class="inline-flex items-center gap-1 rounded-md border border-border-weak-base bg-surface-base/70 px-2 py-0.5 text-11-medium text-text-base transition-colors hover:bg-surface-raised-base cursor-pointer"
+                                onClick={() =>
+                                  replay().trigger({
+                                    prompt: image().prompt ?? "",
+                                    imagePath: image().path,
+                                    mode: "variation",
+                                  })
+                                }
+                              >
+                                <Icon name="bolt" size="small" />
+                                <span>{replay().variationLabel}</span>
+                              </button>
+                              <button
+                                type="button"
+                                data-slot="generated-image-img2img"
+                                class="inline-flex items-center gap-1 rounded-md border border-border-weak-base bg-surface-base/70 px-2 py-0.5 text-11-medium text-text-base transition-colors hover:bg-surface-raised-base cursor-pointer"
+                                onClick={() =>
+                                  replay().trigger({
+                                    prompt: image().prompt ?? "",
+                                    imagePath: image().path,
+                                    mode: "img2img",
+                                  })
+                                }
+                              >
+                                <Icon name="photo" size="small" />
+                                <span>{replay().img2imgLabel}</span>
+                              </button>
+                            </div>
+                          )}
+                        </Show>
                       </div>
                     )}
                   </Show>

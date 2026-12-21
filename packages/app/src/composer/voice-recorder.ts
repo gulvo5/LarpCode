@@ -1,7 +1,7 @@
-import { encodeWav16kMono, resampleToMono16k } from "./voice-wav"
+import { encodeWav16kMono, prepareVoicePcm16k, resampleToMono16k } from "./voice-wav"
 
 export type ActiveVoiceCapture = {
-  readonly stop: () => Promise<Uint8Array | "too-short">
+  readonly stop: () => Promise<Uint8Array | "too-short" | "no-speech">
   readonly discard: () => void
 }
 
@@ -72,7 +72,9 @@ export async function startVoiceCapture(): Promise<ActiveVoiceCapture> {
         }
         const mono = resampleToMono16k(channels, buffer.sampleRate)
         if (mono.length < 1600) return "too-short"
-        return encodeWav16kMono(mono)
+        const prepared = prepareVoicePcm16k(mono)
+        if (prepared === "no-speech") return "no-speech"
+        return encodeWav16kMono(prepared)
       } finally {
         await audioCtx.close().catch(() => undefined)
       }

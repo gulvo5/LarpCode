@@ -1,5 +1,4 @@
 import type { SessionStatsInfo } from "@opencode/client/promise"
-import { Badge } from "@opencode/ui/badge"
 import { Button } from "@opencode/ui/button"
 import { Icon } from "@opencode/ui/icon"
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
@@ -15,11 +14,9 @@ import { useServerSDK } from "@/runtime/server/client"
 import { buildAsciiHeatmap, sortModelUsage, sumTokens } from "@/settings/analytics/model"
 import { readStoredImageSettings, readStoredOllamaUrl } from "@/settings/local-ai-image"
 import { useSettings } from "@/settings/model"
-import { canvasToPngBlob, renderDeveloperCardCanvas } from "@/settings/profile-dev-card"
 import { useSettingsSurface } from "@/settings/surface"
-import { showToast } from "@/shell/notifications/toast"
 
-/** Compact developer activity stats, services hub, mini heatmap, and PNG Dev Card inside Profile. */
+/** Compact developer activity stats, services hub, and mini heatmap inside Profile. */
 export function ProfileStatsSection(props: { active: boolean; offline?: boolean }) {
   const language = useLanguage()
   const settings = useSettings()
@@ -33,10 +30,6 @@ export function ProfileStatsSection(props: { active: boolean; offline?: boolean 
   const [localRuntime, setLocalRuntime] = createSignal<LocalRuntimesProbe | undefined>(undefined)
   const [localImageRuntime, setLocalImageRuntime] = createSignal<LocalImageRuntimeProbe | undefined>(undefined)
   const [voiceStatus, setVoiceStatus] = createSignal<LocalVoiceStatus | undefined>(undefined)
-  const [devCardUrl, setDevCardUrl] = createSignal<string | undefined>(undefined)
-  const [renderingCard, setRenderingCard] = createSignal(false)
-
-  let cachedCanvas: HTMLCanvasElement | undefined
 
   const compact = createMemo(() => new Intl.NumberFormat(language.intl(), { notation: "compact" }))
 
@@ -86,23 +79,6 @@ export function ProfileStatsSection(props: { active: boolean; offline?: boolean 
   const totalTokens = createMemo(() => sumTokens(stats()?.tokens))
   const heatmap = createMemo(() => buildAsciiHeatmap(stats()?.activity ?? [], 12))
   const memoryCount = createMemo(() => settings.memory.items().length)
-
-  const displayName = createMemo(
-    () =>
-      settings.profile.nickname() ??
-      settings.profile.githubAccount()?.name ??
-      settings.profile.githubAccount()?.login ??
-      language.t("settings.profile.guestName"),
-  )
-
-  const statusDisplayLabel = createMemo(() => {
-    const preset = settings.profile.status()
-    const custom = settings.profile.statusText()
-    if (preset === "none" && !custom) return undefined
-    if (preset === "none") return custom
-    const label = language.t(`settings.profile.status.preset.${preset}` as const)
-    return custom ? `${label} · ${custom}` : label
-  })
 
   const connectedProviders = createMemo(() => (providers ? providers.connected() : []))
   const googleConnected = createMemo(() =>
@@ -181,78 +157,6 @@ export function ProfileStatsSection(props: { active: boolean; offline?: boolean 
       },
     ]
   })
-
-  createEffect(() => {
-    if (!props.active) return
-
-    const levels = heatmap().flatMap((week) => week.map((cell) => cell.level))
-    const cardInput = {
-      displayName: displayName(),
-      githubLogin: settings.profile.githubAccount()?.login,
-      avatarUrl: settings.profile.effectiveAvatar(),
-      statusLabel: statusDisplayLabel(),
-      bio: settings.profile.bio(),
-      banner: settings.profile.banner(),
-      stack: settings.profile.stack(),
-      sessions: stats()?.sessions ?? 0,
-      tokensFormatted: stats() ? compact().format(totalTokens()) : "0",
-      topModel: topModel()?.model.id,
-      streakDays: stats()?.streak ?? 0,
-      memoriesCount: memoryCount(),
-      heatmapLevels: levels,
-    }
-
-    let cancelled = false
-    setRenderingCard(true)
-    void renderDeveloperCardCanvas(cardInput)
-      .then((canvas) => {
-        if (cancelled) return
-        cachedCanvas = canvas
-        setDevCardUrl(canvas.toDataURL("image/png"))
-      })
-      .finally(() => {
-        if (!cancelled) setRenderingCard(false)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  })
-
-  const copyDevCardPng = async () => {
-    if (!cachedCanvas) return
-    const blob = await canvasToPngBlob(cachedCanvas)
-    if (!blob) return
-
-    if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
-      const ok = await navigator.clipboard
-        .write([new ClipboardItem({ "image/png": blob })])
-        .then(() => true)
-        .catch(() => false)
-      if (ok) {
-        showToast({ variant: "success", title: language.t("settings.profile.devCard.toast.copied") })
-        return
-      }
-    }
-
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement("a")
-    link.href = url
-    link.download = "larpcode-dev-card.png"
-    link.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-    showToast({ variant: "success", title: language.t("settings.profile.devCard.toast.downloaded") })
-  }
-
-  const downloadDevCardPng = () => {
-    const dataUrl = devCardUrl()
-    if (!dataUrl) return
-    const link = document.createElement("a")
-    link.href = dataUrl
-    link.download = "larpcode-dev-card.png"
-    link.click()
-    showToast({ variant: "success", title: language.t("settings.profile.devCard.toast.downloaded") })
-  }
 
   return (
     <div class="profile-stats-stack">
@@ -359,47 +263,6 @@ export function ProfileStatsSection(props: { active: boolean; offline?: boolean 
               </For>
             </div>
           </div>
-        </Show>
-      </div>
-
-      <div class="settings-section" data-action="settings-profile-devcard">
-        <div class="profile-section-header-row">
-          <div class="profile-ai-knows-title">
-            <h3 class="settings-section-title">{language.t("settings.profile.devCard.title")}</h3>
-            <Badge>PNG</Badge>
-          </div>
-          <div class="profile-hero-actions">
-            <Button
-              size="small"
-              variant="outline"
-              icon="copy"
-              disabled={!devCardUrl() || renderingCard()}
-              onClick={() => void copyDevCardPng()}
-            >
-              {language.t("settings.profile.devCard.copyPng")}
-            </Button>
-            <Button
-              size="small"
-              variant="neutral"
-              icon="download"
-              disabled={!devCardUrl() || renderingCard()}
-              onClick={downloadDevCardPng}
-            >
-              {language.t("settings.profile.devCard.downloadPng")}
-            </Button>
-          </div>
-        </div>
-
-        <Show when={devCardUrl()}>
-          {(preview) => (
-            <div class="profile-devcard-frame">
-              <img
-                src={preview()}
-                alt={language.t("settings.profile.devCard.title")}
-                class="profile-devcard-preview"
-              />
-            </div>
-          )}
         </Show>
       </div>
     </div>

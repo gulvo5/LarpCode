@@ -3,16 +3,20 @@ import type {
   GeneratedAlbumListResult,
   GitHubReposResult,
   GitHubVerifyResult,
+  ImageBaseModelFilter,
+  ImageCatalogSort,
   ImageModelKind,
   ImageModelSource,
   LocalAiTaskSnapshot,
   LocalGitConfigResult,
   LocalHardwareProfile,
   LocalHuggingFaceModel,
+  LocalImageDownloadedFile,
   LocalImageDownloadSnapshot,
   LocalImageGenerateInput,
   LocalImageGenerateResult,
   LocalImageGenStatusSnapshot,
+  LocalImageLoraRecommendResult,
   LocalImageModel,
   LocalImageRuntimeProbe,
   LocalRuntimesProbe,
@@ -123,6 +127,8 @@ export type ElectronAPI = {
     kind?: "all" | ImageModelKind
     search?: string
     allowAdult?: boolean
+    sort?: ImageCatalogSort
+    baseFilter?: ImageBaseModelFilter
     civitaiToken?: string
     limit?: number
   }): Promise<{ items: LocalImageModel[]; adultBlocked?: boolean; error?: string }>
@@ -131,7 +137,12 @@ export type ElectronAPI = {
     comfyUrl?: string
     ollamaUrl?: string
     modelsDir?: string
+    extraDirs?: string[]
   }): Promise<LocalImageRuntimeProbe>
+  deleteImageGenModel(input: { filePath: string; modelsDir?: string }): Promise<{ ok: boolean; error?: string }>
+  discoverExternalImageModels(input?: {
+    extraDirs?: string[]
+  }): Promise<{ dirs: string[]; files: LocalImageDownloadedFile[] }>
   downloadImageGenModel(input: {
     url: string
     fileName: string
@@ -141,9 +152,20 @@ export type ElectronAPI = {
   }): Promise<LocalImageDownloadSnapshot>
   getImageGenDownloadStatus(): Promise<LocalImageDownloadSnapshot>
   cancelImageGenDownload(): Promise<{ cancelled: boolean }>
+  cancelImageGeneration(): Promise<{ cancelled: boolean }>
   generateLocalImage(input: LocalImageGenerateInput): Promise<LocalImageGenerateResult>
   getImageGenStatus(): Promise<LocalImageGenStatusSnapshot>
-  getLocalVoiceStatus(): Promise<LocalVoiceStatus>
+  recommendCheckpointsForLora(input: {
+    loraFileName: string
+    baseModel?: string
+    arch?: "sd15" | "sdxl" | "dit"
+    modelsDir?: string
+    extraModelDirs?: string[]
+    allowAdult?: boolean
+    civitaiToken?: string
+    limit?: number
+  }): Promise<LocalImageLoraRecommendResult>
+  getLocalVoiceStatus(input?: { model?: string }): Promise<LocalVoiceStatus>
   transcribeLocalAudio(input: LocalVoiceTranscribeInput): Promise<LocalVoiceTranscribeResult>
   getWindowFocused(): Promise<boolean>
   requestAttention(): Promise<void>

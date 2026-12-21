@@ -332,4 +332,106 @@ describe("EgressRouter", () => {
     expect(router.snapshot().hostPacingMs).toBe(250)
     expect(router.snapshot().circuitThreshold).toBe(7)
   })
+
+  test("cools a token proactively when its x-ratelimit headers report the quota spent", async () => {
+    const router = new EgressRouter()
+    router.configure({ accountTokens: ["token-a", "token-b"] })
+    router.upsertProxy({ url: "http://10.0.0.1:8080", label: "pub-1", tier: "public", weight: 1, healthy: true })
+    router.setActive("http://10.0.0.1:8080", "public", null)
+
+    const seen: Array<string | null> = []
+    const wrapped = router.fetch(async (_input, init) => {
+      seen.push(new Headers(init?.headers).get("authorization"))
+      // Token-a answers with a clean 200 but reports its quota exhausted until +120s.
+      return new Response("ok", {
+        status: 200,
+        headers: {
+          "x-ratelimit-limit": "100",
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": String(Math.floor((Date.now() + 120_000) / 1000)),
+        },
+      })
+    })
+
+    // The clean 200 still cools token-a predictively; the next request rotates to token-b.
+    await wrapped("https://example.com/1")
+    expect(router.snapshot().accounts[0]?.quotaUntil).toBeGreaterThan(Date.now())
+    expect(router.snapshot().accounts[0]?.strikes).toBe(0)
+
+    await wrapped("https://example.com/2")
+    expect(seen[0]).toBe("Bearer token-a")
+    expect(seen[1]).toBe("Bearer token-b")
+  })
+
+  test("adapts per-host pacing from observed x-ratelimit headers", async () => {
+    const router = new EgressRouter()
+    router.configure({ hostPacingMs: 100 })
+    router.upsertProxy({ url: "http://10.0.0.1:8080", label: "pub-1", tier: "public", weight: 1, healthy: true })
+    router.setActive("http://10.0.0.1:8080", "public", null)
+
+    let remaining = 100
+    const wrapped = router.fetch(async () => {
+      return new Response("ok", {
+        status: 200,
+        headers: { "x-ratelimit-limit": "100", "x-ratelimit-remaining": String(remaining) },
+      })
+    })
+
+    // A healthy quota keeps the default gap and is exposed through the snapshot.
+    await wrapped("https://example.com/1")
+    expect(router.snapshot().rateLimits[0]?.host).toBe("example.com")
+    expect(router.snapshot().rateLimits[0]?.pacingMs).toBe(100)
+
+    // A nearly-spent quota tightens the learned factor for that host only.
+    remaining = 5
+    await wrapped("https://example.com/2")
+    const tight = router.snapshot().rateLimits[0]?.pacingMs ?? 0
+    expect(tight).toBeGreaterThan(100)
+
+    // The tighter gap actually serializes same-host requests further apart. No headers here, so the
+    // learned factor stays put while the pacing is measured.
+    const times: number[] = []
+    const timed = router.fetch(async () => {
+      times.push(Date.now())
+      return new Response("ok", { status: 200 })
+    })
+    await timed("https://example.com/3")
+    await timed("https://example.com/4")
+    expect(times[1]! - times[0]!).toBeGreaterThanOrEqual(tight - 10)
+
+    // A recovered quota relaxes the factor back toward the default.
+    remaining = 100
+    await wrapped("https://example.com/5")
+    await wrapped("https://example.com/6")
+    const relaxed = router.snapshot().rateLimits[0]?.pacingMs ?? 0
+    expect(relaxed).toBeLessThanOrEqual(tight)
+
+    // A different host never inherits the learned tightness.
+    await wrapped("https://other.example.com/1")
+    expect(router.snapshot().rateLimits[1]?.pacingMs).toBe(100)
+  })
+
+  test("parses epoch-millisecond and relative-second reset headers into absolute deadlines", async () => {
+    const router = new EgressRouter()
+    router.configure({ accountTokens: ["token-a"] })
+    router.upsertProxy({ url: "http://10.0.0.1:8080", label: "pub-1", tier: "public", weight: 1, healthy: true })
+    router.setActive("http://10.0.0.1:8080", "public", null)
+
+    const wrapped = router.fetch(async () =>
+      new Response("ok", {
+        status: 200,
+        headers: {
+          "x-ratelimit-limit": "60",
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset-requests": "60",
+        },
+      }),
+    )
+
+    // OpenAI-style relative seconds become a deadline about a minute out.
+    await wrapped("https://example.com/1")
+    const until = router.snapshot().accounts[0]?.quotaUntil ?? 0
+    expect(until).toBeGreaterThan(Date.now() + 50_000)
+    expect(until).toBeLessThanOrEqual(Date.now() + 70_000)
+  })
 })

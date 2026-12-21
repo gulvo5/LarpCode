@@ -107,32 +107,32 @@ const GLASS_INTENSITY_PRESETS: readonly {
   {
     id: "light",
     labelKey: "onboarding.presentation.feature.liquidGlass.presetLight",
-    blur: 4,
-    refraction: 18,
-    vibrancy: 1.45,
-    highlight: 0.38,
-    dispersion: 0.15,
-    tintOpacity: 0.24,
+    blur: 1,
+    refraction: 24,
+    vibrancy: 1.5,
+    highlight: 0.48,
+    dispersion: 0.25,
+    tintOpacity: 0.14,
   },
   {
     id: "balanced",
     labelKey: "onboarding.presentation.feature.liquidGlass.presetBalanced",
-    blur: 6,
-    refraction: 32,
+    blur: 1.5,
+    refraction: 36,
     vibrancy: 1.65,
-    highlight: 0.55,
-    dispersion: 0.38,
-    tintOpacity: 0.2,
+    highlight: 0.62,
+    dispersion: 0.55,
+    tintOpacity: 0.11,
   },
   {
     id: "deep",
     labelKey: "onboarding.presentation.feature.liquidGlass.presetDeep",
-    blur: 10,
-    refraction: 48,
+    blur: 2.5,
+    refraction: 52,
     vibrancy: 1.9,
-    highlight: 0.72,
-    dispersion: 0.75,
-    tintOpacity: 0.16,
+    highlight: 0.78,
+    dispersion: 0.85,
+    tintOpacity: 0.08,
   },
 ]
 
@@ -1041,7 +1041,7 @@ function FullscreenOnboardingPresentation() {
                                 class="welcome-glass-square"
                                 data-glass={liquidGlassEnabled() ? "true" : undefined}
                                 style={{
-                                  "--welcome-lg-blur": `${Math.max(4, Math.round(liquidGlassState().blur))}px`,
+                                  "--welcome-lg-blur": `${Number(Math.max(0, liquidGlassState().blur).toFixed(1))}px`,
                                   "--welcome-lg-tint": `${Number(liquidGlassState().tintOpacity.toFixed(2))}`,
                                 }}
                                 onClick={() => toggleLiquidGlass(!liquidGlassEnabled())}
@@ -1091,7 +1091,7 @@ function FullscreenOnboardingPresentation() {
                                 </div>
                                 <span class="text-11-regular text-v2-text-text-faint">
                                   {language.t("onboarding.presentation.feature.liquidGlass.metrics", {
-                                    blur: String(Math.round(liquidGlassState().blur)),
+                                    blur: String(Number(liquidGlassState().blur.toFixed(1))),
                                     refraction: String(Math.round(liquidGlassState().refraction)),
                                   })}
                                 </span>

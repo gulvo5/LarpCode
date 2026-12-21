@@ -29,6 +29,15 @@ export interface EgressSpoofState {
 
 export type EgressQuotaState = "ok" | "cooling" | "spent"
 
+/** Last observed x-ratelimit header values for a host, used to adapt pacing and predict quota exhaustion. */
+export interface EgressHostRateLimit {
+  readonly limit: number
+  readonly remaining: number | null
+  /** Absolute deadline the host resets its quota at, when the header carries one. */
+  readonly resetAt: number | null
+  readonly at: number
+}
+
 /** One account token's rotation state: its slot and when its rate-limit cooldown ends, if any. */
 export interface EgressAccountTokenState {
   readonly index: number
@@ -179,6 +188,16 @@ export interface EgressStats {
   readonly proxies: readonly EgressProxyStats[]
 }
 
+/** One host's observed rate-limit state plus the adaptive pacing gap learned from it. */
+export interface EgressHostRateLimitState {
+  readonly host: string
+  readonly pacingMs: number
+  readonly limit: number
+  readonly remaining: number | null
+  readonly resetAt: number | null
+  readonly at: number
+}
+
 export interface EgressSnapshot {
   readonly enabled: boolean
   readonly active: string | null
@@ -192,6 +211,7 @@ export interface EgressSnapshot {
   readonly hostPacingMs: number
   readonly circuitThreshold: number
   readonly circuitCooldownMs: number
+  readonly rateLimits: readonly EgressHostRateLimitState[]
   readonly stats: EgressStats
   readonly accounts: readonly EgressAccountTokenState[]
 }
@@ -228,6 +248,11 @@ const DEFAULT_CIRCUIT_THRESHOLD = 5
 const DEFAULT_CIRCUIT_COOLDOWN_MS = 60_000
 /** Default per-host pacing gap; spreads bursts of same-host requests to stay under rate limits. */
 const DEFAULT_HOST_PACING_MS = 300
+/** Bounds for the adaptive per-host pacing multiplier derived from observed x-ratelimit headers. */
+const MIN_ADAPTIVE_PACING_MS = 50
+const MAX_ADAPTIVE_PACING_MS = 5_000
+/** When a host reports this little remaining quota, its pacing tightens toward the observed limit window. */
+const LOW_REMAINING_RATIO = 0.2
 
 const DEFAULT_USER_AGENTS = [
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -253,6 +278,37 @@ const HOP_ADDRESS_HEADERS = [
 ]
 
 const FAILOVER_STATUSES = new Set([407, 429, 502, 503, 504])
+
+/** Reads a numeric rate-limit header value under any of the given names. */
+function readRateLimit(headers: Headers, names: readonly string[]): number | undefined {
+  for (const name of names) {
+    const raw = headers.get(name)
+    if (!raw) continue
+    const value = Number(raw)
+    if (Number.isFinite(value)) return value
+  }
+  return undefined
+}
+
+/**
+ * Parses x-ratelimit-* headers into an observed limit snapshot. Understands the plain scheme
+ * (x-ratelimit-limit/-remaining/-reset) and the suffixed scheme (x-ratelimit-limit-requests, ...).
+ * A reset value is epoch milliseconds, epoch seconds, or a relative delta in seconds; the
+ * magnitude disambiguates. Returns undefined when the host exposes no usable limit.
+ */
+function parseRateLimit(headers: Headers): EgressHostRateLimit | undefined {
+  const limit = readRateLimit(headers, ["x-ratelimit-limit", "x-ratelimit-limit-requests"])
+  if (limit === undefined || limit <= 0) return undefined
+  const remaining = readRateLimit(headers, ["x-ratelimit-remaining", "x-ratelimit-remaining-requests"])
+  const reset = readRateLimit(headers, ["x-ratelimit-reset", "x-ratelimit-reset-requests"])
+  let resetAt: number | null = null
+  if (reset !== undefined && reset > 0) {
+    if (reset > 1e12) resetAt = reset
+    else if (reset > 1e9) resetAt = reset * 1000
+    else resetAt = Date.now() + reset * 1000
+  }
+  return { limit, remaining: remaining ?? null, resetAt, at: Date.now() }
+}
 
 function shouldBypass(hostname: string, noProxyEnv?: string): boolean {
   const lower = hostname.toLowerCase()
@@ -306,6 +362,10 @@ export class EgressRouter {
   private hostLastRequestAt = new Map<string, number>()
   /** Per-host circuit breaker: consecutive failure count and, once tripped, the deadline to stop probing it. */
   private hostCircuit = new Map<string, { failures: number; openUntil: number }>()
+  /** Last observed x-ratelimit headers per host; drives adaptive pacing and predictive token cooling. */
+  private hostRateLimit = new Map<string, EgressHostRateLimit>()
+  /** Learned per-host pacing multipliers; 1 means the host follows the default pacing gap. */
+  private hostPacingFactor = new Map<string, number>()
   private hostPacingMs = DEFAULT_HOST_PACING_MS
   private circuitThreshold = DEFAULT_CIRCUIT_THRESHOLD
   private circuitCooldownMs = DEFAULT_CIRCUIT_COOLDOWN_MS
@@ -328,6 +388,14 @@ export class EgressRouter {
       hostPacingMs: this.hostPacingMs,
       circuitThreshold: this.circuitThreshold,
       circuitCooldownMs: this.circuitCooldownMs,
+      rateLimits: [...this.hostRateLimit.entries()].map(([host, observed]) => ({
+        host,
+        pacingMs: this.effectiveHostPacingMs(host),
+        limit: observed.limit,
+        remaining: observed.remaining,
+        resetAt: observed.resetAt,
+        at: observed.at,
+      })),
       stats: {
         attempts: this.totalAttempts,
         failures: this.totalFailures,
@@ -457,6 +525,8 @@ export class EgressRouter {
     this.accountStrikes = []
     this.hostLastRequestAt.clear()
     this.hostCircuit.clear()
+    this.hostRateLimit.clear()
+    this.hostPacingFactor.clear()
   }
 
   recordProbe(url: string | null, ok: boolean) {
@@ -629,11 +699,13 @@ export class EgressRouter {
   /**
    * Spacing guard for same-host bursts: reserves the next slot so concurrent callers serialize behind
    * the pacing gap instead of all waking at the same instant. A no-op while pacing is disabled.
+   * The gap adapts per host from observed x-ratelimit headers via {@link effectiveHostPacingMs}.
    */
   private async applyHostPacing(host: string): Promise<void> {
-    if (this.hostPacingMs <= 0) return
+    const gap = this.effectiveHostPacingMs(host)
+    if (gap <= 0) return
     const now = Date.now()
-    const slot = Math.max(now, (this.hostLastRequestAt.get(host) ?? 0) + this.hostPacingMs)
+    const slot = Math.max(now, (this.hostLastRequestAt.get(host) ?? 0) + gap)
     this.hostLastRequestAt.set(host, slot)
     const wait = slot - now
     if (wait > 0) await new Promise<void>((resolve) => setTimeout(resolve, wait))
@@ -659,6 +731,37 @@ export class EgressRouter {
   /** A clean response clears the host's failure streak and any open circuit. */
   private recordHostSuccess(host: string) {
     this.hostCircuit.delete(host)
+  }
+
+  /** The pacing gap for a host after the learned adaptive factor, clamped to sane bounds. */
+  private effectiveHostPacingMs(host: string): number {
+    if (this.hostPacingMs <= 0) return 0
+    const factor = this.hostPacingFactor.get(host) ?? 1
+    return Math.min(MAX_ADAPTIVE_PACING_MS, Math.max(MIN_ADAPTIVE_PACING_MS, this.hostPacingMs * factor))
+  }
+
+  /**
+   * Learns from observed x-ratelimit headers. A nearly-spent quota tightens the host's pacing
+   * (the factor grows so requests spread toward the reset window); a healthy quota relaxes it back.
+   * A token that reports zero remaining quota is cooled until its reset ahead of any 429.
+   */
+  private observeRateLimit(host: string, observed: EgressHostRateLimit, accountIndex: number | null) {
+    this.hostRateLimit.set(host, observed)
+    if (observed.remaining !== null) {
+      const ratio = observed.remaining / observed.limit
+      const factor = this.hostPacingFactor.get(host) ?? 1
+      if (ratio <= LOW_REMAINING_RATIO) {
+        this.hostPacingFactor.set(host, Math.min(factor * 2, 64))
+      } else if (ratio >= 0.5) {
+        this.hostPacingFactor.set(host, Math.max(1, factor / 1.5))
+      }
+    }
+    if (accountIndex === null || observed.remaining === null || observed.remaining > 0) return
+    const until = Math.min(
+      observed.resetAt ?? Date.now() + DEFAULT_ACCOUNT_COOLDOWN_MS,
+      Date.now() + MAX_ACCOUNT_COOLDOWN_MS,
+    )
+    this.accountCooldownUntil[accountIndex] = Math.max(this.accountCooldownUntil[accountIndex] ?? 0, until)
   }
 
   // Get the next account token in rotation, skipping tokens cooling down from a 429.
@@ -773,6 +876,11 @@ export class EgressRouter {
             headers,
             proxy: proxyUrl,
           } as RequestInit)
+
+          // Learn from x-ratelimit headers on every response: adapt host pacing and cool a spent
+          // token proactively, before the server has to answer 429.
+          const observed = parseRateLimit(response.headers)
+          if (observed) this.observeRateLimit(targetUrl.hostname, observed, accountIndex)
 
           if (!FAILOVER_STATUSES.has(response.status) || attempt === this.maxAttempts - 1) {
             if (response.status === 429) {

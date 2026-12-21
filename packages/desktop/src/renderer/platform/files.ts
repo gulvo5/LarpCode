@@ -40,11 +40,14 @@ type DesktopFileAPI = Pick<
   | "writeDesktopBackup"
   | "fetchImageGenModels"
   | "probeImageGenRuntimes"
+  | "deleteImageGenModel"
+  | "discoverExternalImageModels"
   | "downloadImageGenModel"
   | "getImageGenDownloadStatus"
   | "cancelImageGenDownload"
   | "generateLocalImage"
   | "getImageGenStatus"
+  | "recommendCheckpointsForLora"
   | "listGeneratedImages"
   | "setGeneratedImageNsfw"
   | "deleteGeneratedImage"
@@ -190,12 +193,17 @@ export function createDesktopFiles(api: DesktopFileAPI, os: DesktopOS) {
       api.fetchImageGenModels(input),
     probeImageGenRuntimes: (input: Parameters<DesktopFileAPI["probeImageGenRuntimes"]>[0]) =>
       api.probeImageGenRuntimes(input),
+    deleteImageGenModel: (input: Parameters<DesktopFileAPI["deleteImageGenModel"]>[0]) => api.deleteImageGenModel(input),
+    discoverExternalImageModels: (input: Parameters<DesktopFileAPI["discoverExternalImageModels"]>[0]) =>
+      api.discoverExternalImageModels(input),
     downloadImageGenModel: (input: Parameters<DesktopFileAPI["downloadImageGenModel"]>[0]) =>
       api.downloadImageGenModel(input),
     getImageGenDownloadStatus: () => api.getImageGenDownloadStatus(),
     cancelImageGenDownload: () => api.cancelImageGenDownload(),
     generateLocalImage: (input: Parameters<DesktopFileAPI["generateLocalImage"]>[0]) => api.generateLocalImage(input),
     getImageGenStatus: () => api.getImageGenStatus(),
+    recommendCheckpointsForLora: (input: Parameters<DesktopFileAPI["recommendCheckpointsForLora"]>[0]) =>
+      api.recommendCheckpointsForLora(input),
     listGeneratedImages: (input: Parameters<DesktopFileAPI["listGeneratedImages"]>[0]) => api.listGeneratedImages(input),
     setGeneratedImageNsfw: (input: Parameters<DesktopFileAPI["setGeneratedImageNsfw"]>[0]) =>
       api.setGeneratedImageNsfw(input),

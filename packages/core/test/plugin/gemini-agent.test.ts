@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test"
 import type { LanguageModelV3Prompt, LanguageModelV3StreamPart } from "@ai-sdk/provider"
-import { Effect } from "effect"
+import { Effect, Schedule } from "effect"
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import type { ChildProcess } from "node:child_process"
 import { EventEmitter } from "node:events"
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { PassThrough } from "node:stream"
+import { Credential } from "@opencode/core/credential"
 import { Integration } from "@opencode/core/integration"
 import { Model } from "@opencode/core/model"
 import { Plugin } from "@opencode/core/plugin"
@@ -19,7 +21,7 @@ import { GeminiProvider } from "@opencode/core/plugin/provider/gemini-agent/prov
 import { GeminiRuntime } from "@opencode/core/plugin/provider/gemini-agent/runtime"
 import { Provider } from "@opencode/core/provider"
 import { withEnv } from "../fixture/env"
-import { tmpdir } from "../fixture/tmpdir"
+import { tmpdir, withTempDir } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
 
@@ -94,6 +96,25 @@ describe("GeminiRuntime", () => {
             const cleared = await GeminiRuntime.readLocalAuthState()
             expect(cleared.authenticated).toBe(false)
             expect(await Bun.file(GeminiRuntime.settingsPath()).exists()).toBe(true)
+
+            expect(GeminiRuntime.geminiEnv().GEMINI_CLI_NO_RELAUNCH).toBe("1")
+            await GeminiRuntime.saveLocalAuth({
+              accessToken: "saved-access",
+              refreshToken: "saved-refresh",
+              expires: 1234567890,
+              email: "saved@gmail.com",
+            })
+            const saved = await GeminiRuntime.readLocalAuthState()
+            expect(saved.authenticated).toBe(true)
+            expect(saved.email).toBe("saved@gmail.com")
+            expect(saved.refreshToken).toBe("saved-refresh")
+            expect(JSON.parse(await Bun.file(GeminiRuntime.accountsPath()).text())).toEqual({
+              active: "saved@gmail.com",
+              old: [],
+            })
+            expect(JSON.parse(await Bun.file(GeminiRuntime.settingsPath()).text())).toEqual({
+              security: { auth: { selectedType: "oauth-personal" } },
+            })
           }),
       ),
     )
@@ -310,7 +331,233 @@ describe("GeminiAgentPlugin registration", () => {
 
       const modelService = yield* Model.Service
       const models = yield* modelService.all()
-      expect(models.some((m) => m.providerID === Provider.ID.geminiCli && m.id === Model.ID.make("gemini-2.5-pro"))).toBe(true)
+      const geminiModels = models.filter((m) => m.providerID === Provider.ID.geminiCli)
+      expect(geminiModels.some((m) => m.id === Model.ID.make("gemini-3.8-flash") && m.time.released > 0)).toBe(true)
+      expect(geminiModels.some((m) => m.id === Model.ID.make("gemini-3.1-pro-preview") && m.time.released > 0)).toBe(true)
+      expect(geminiModels.some((m) => m.id === Model.ID.make("gemini-3.5-flash") && m.time.released > 0)).toBe(true)
+      expect(geminiModels.some((m) => m.id === Model.ID.make("gemini-2.5-pro") && m.time.released > 0)).toBe(true)
     }),
+  )
+
+  test("mergeCatalogModels keeps curated Gemini 3.x/3.8 models and incorporates live CLI limits and extras", () => {
+    const merged = GeminiProvider.mergeCatalogModels([
+      {
+        id: "gemini-2.5-pro",
+        name: "Gemini 2.5 Pro CLI",
+        family: "gemini",
+        context: 2_000_000,
+        output: 65_536,
+        releaseDate: "2025-06-17",
+      },
+      {
+        id: "gemini-next-preview",
+        name: "Gemini Next Preview",
+        family: "gemini-next",
+        context: 1_048_576,
+        output: 65_536,
+        releaseDate: "2026-12-01",
+      },
+    ])
+
+    expect(merged.some((m) => m.id === "gemini-3.8-flash")).toBe(true)
+    expect(merged.some((m) => m.id === "gemini-3.1-pro-preview")).toBe(true)
+    expect(merged.find((m) => m.id === "gemini-2.5-pro")?.context).toBe(2_000_000)
+    expect(merged.some((m) => m.id === "gemini-next-preview")).toBe(true)
+  })
+
+  it.live("completes 1-click Google OAuth loopback flow and revokes persisted Gemini CLI credentials", () =>
+    withTempDir((tmp) =>
+      withEnv({ GEMINI_CLI_HOME: tmp.path }, () =>
+        Effect.gen(function* () {
+          const requests: Request[] = []
+          const payload = Buffer.from(JSON.stringify({ sub: "gem-1", email: "gemini.op@gmail.com" })).toString("base64url")
+          const idToken = `${Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url")}.${payload}.sig`
+          const http = HttpClient.make((request) =>
+            Effect.gen(function* () {
+              const web = yield* HttpClientRequest.toWeb(request).pipe(Effect.orDie)
+              requests.push(web)
+              if (web.url === "https://oauth2.googleapis.com/token") {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({
+                    access_token: "gem-access",
+                    refresh_token: "gem-refresh",
+                    expires_in: 3600,
+                    id_token: idToken,
+                    scope: GeminiIntegration.GEMINI_OAUTH_SCOPES.join(" "),
+                    token_type: "Bearer",
+                  }),
+                )
+              }
+              if (web.url === "https://oauth2.googleapis.com/revoke") {
+                return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }))
+              }
+              return HttpClientResponse.fromWeb(request, new Response("unexpected request", { status: 500 }))
+            }),
+          )
+
+          const plugin = yield* Plugin.Service
+          const host = yield* PluginHost.make(plugin, "test-gemini-oauth")
+          yield* GeminiAgentPlugin.effect(host).pipe(Effect.provideService(HttpClient.HttpClient, http))
+
+          const integrations = yield* Integration.Service
+          const credentials = yield* Credential.Service
+
+          const attempt = yield* integrations.oauth.connect({
+            integrationID: GeminiProvider.INTEGRATION_ID,
+            methodID: GeminiIntegration.METHOD_ID,
+            answer: {},
+          })
+          expect(attempt.url).toStartWith("https://accounts.google.com/o/oauth2/v2/auth")
+
+          const authUrl = new URL(attempt.url)
+          expect(authUrl.searchParams.get("code_challenge_method")).toBe("S256")
+          expect(authUrl.searchParams.get("client_id")).toBe(GeminiIntegration.geminiOAuthClient().clientID)
+
+          const callback = new URL(authUrl.searchParams.get("redirect_uri") ?? "")
+          expect(callback.hostname).toBe("127.0.0.1")
+          expect(callback.pathname).toBe("/oauth2callback")
+          callback.searchParams.set("state", authUrl.searchParams.get("state") ?? "")
+          callback.searchParams.set("code", "gem-auth-code")
+
+          const page = yield* Effect.promise(() => fetch(callback, { headers: { Connection: "close" } }))
+          expect(page.status).toBe(200)
+          expect(yield* Effect.promise(() => page.text())).toContain("Authorization successful")
+
+          const status = yield* integrations.oauth
+            .status({ integrationID: GeminiProvider.INTEGRATION_ID, attemptID: attempt.attemptID })
+            .pipe(
+              Effect.repeat({ until: (value) => value.status !== "pending", schedule: Schedule.spaced("1 millis") }),
+              Effect.timeout("3 seconds"),
+            )
+          expect(status.status).toBe("complete")
+
+          const exchange = requests.find((r) => r.url === "https://oauth2.googleapis.com/token")
+          expect(exchange).toBeDefined()
+          const exchangeForm = new URLSearchParams(yield* Effect.promise(() => exchange?.text() ?? Promise.resolve("")))
+          expect(exchangeForm.get("grant_type")).toBe("authorization_code")
+          expect(exchangeForm.get("code")).toBe("gem-auth-code")
+          expect(exchangeForm.get("client_id")).toBe(GeminiIntegration.geminiOAuthClient().clientID)
+
+          const stored = (yield* credentials.list(GeminiProvider.INTEGRATION_ID))[0]
+          expect(stored?.label).toBe("gemini.op@gmail.com")
+          expect(stored?.value).toMatchObject({
+            type: "oauth",
+            methodID: GeminiIntegration.METHOD_ID,
+            access: "gem-access",
+            refresh: "gem-refresh",
+            metadata: { email: "gemini.op@gmail.com" },
+          })
+
+          const diskAuth = yield* Effect.promise(GeminiRuntime.readLocalAuthState)
+          expect(diskAuth).toMatchObject({
+            authenticated: true,
+            email: "gemini.op@gmail.com",
+            refreshToken: "gem-refresh",
+          })
+
+          if (!stored) throw new Error("Expected stored credential")
+          yield* integrations.connection.remove(stored.id)
+
+          const revoke = requests.find((r) => r.url === "https://oauth2.googleapis.com/revoke")
+          expect(revoke).toBeDefined()
+          const revokeForm = new URLSearchParams(yield* Effect.promise(() => revoke?.text() ?? Promise.resolve("")))
+          expect(revokeForm.get("token")).toBe("gem-refresh")
+
+          const cleared = yield* Effect.promise(GeminiRuntime.readLocalAuthState)
+          expect(cleared.authenticated).toBe(false)
+        }),
+      ),
+    ),
+  )
+
+  it.live("adds a second Google account interactively and syncs ~/.gemini when switching accounts", () =>
+    withTempDir((tmp) =>
+      withEnv({ GEMINI_CLI_HOME: tmp.path }, () =>
+        Effect.gen(function* () {
+          let tokenCall = 0
+          const jwtFor = (email: string) => {
+            const payload = Buffer.from(JSON.stringify({ sub: email, email })).toString("base64url")
+            return `${Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url")}.${payload}.sig`
+          }
+          const http = HttpClient.make((request) =>
+            Effect.gen(function* () {
+              const web = yield* HttpClientRequest.toWeb(request).pipe(Effect.orDie)
+              if (web.url === "https://oauth2.googleapis.com/token") {
+                tokenCall += 1
+                const email = tokenCall === 1 ? "first@gmail.com" : "second@gmail.com"
+                return HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({
+                    access_token: `access-${tokenCall}`,
+                    refresh_token: `refresh-${tokenCall}`,
+                    expires_in: 3600,
+                    id_token: jwtFor(email),
+                    scope: GeminiIntegration.GEMINI_OAUTH_SCOPES.join(" "),
+                    token_type: "Bearer",
+                  }),
+                )
+              }
+              return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }))
+            }),
+          )
+
+          const plugin = yield* Plugin.Service
+          const host = yield* PluginHost.make(plugin, "test-gemini-multi-account")
+          yield* GeminiAgentPlugin.effect(host).pipe(Effect.provideService(HttpClient.HttpClient, http))
+
+          const integrations = yield* Integration.Service
+          const credentials = yield* Credential.Service
+
+          const completeBrowserOAuth = (attempt: Integration.Attempt) =>
+            Effect.gen(function* () {
+              expect(attempt.url).toStartWith("https://accounts.google.com/o/oauth2/v2/auth")
+              const authUrl = new URL(attempt.url)
+              const callback = new URL(authUrl.searchParams.get("redirect_uri") ?? "")
+              callback.searchParams.set("state", authUrl.searchParams.get("state") ?? "")
+              callback.searchParams.set("code", `code-${tokenCall + 1}`)
+              const page = yield* Effect.promise(() => fetch(callback, { headers: { Connection: "close" } }))
+              expect(page.status).toBe(200)
+              const status = yield* integrations.oauth
+                .status({ integrationID: GeminiProvider.INTEGRATION_ID, attemptID: attempt.attemptID })
+                .pipe(
+                  Effect.repeat({ until: (v) => v.status !== "pending", schedule: Schedule.spaced("1 millis") }),
+                  Effect.timeout("3 seconds"),
+                )
+              expect(status.status).toBe("complete")
+            })
+
+          const a1 = yield* integrations.oauth.connect({
+            integrationID: GeminiProvider.INTEGRATION_ID,
+            methodID: GeminiIntegration.METHOD_ID,
+            answer: {},
+          })
+          yield* completeBrowserOAuth(a1)
+
+          const a2 = yield* integrations.oauth.connect({
+            integrationID: GeminiProvider.INTEGRATION_ID,
+            methodID: GeminiIntegration.METHOD_ID,
+            answer: {},
+          })
+          yield* completeBrowserOAuth(a2)
+
+          const list = yield* credentials.list(GeminiProvider.INTEGRATION_ID)
+          const first = list.find((c) => c.label === "first@gmail.com")
+          const second = list.find((c) => c.label === "second@gmail.com")
+          expect(first).toBeDefined()
+          expect(second).toBeDefined()
+
+          expect((yield* Effect.promise(GeminiRuntime.readLocalAuthState)).email).toBe("second@gmail.com")
+
+          if (!first) throw new Error("Expected first credential")
+          yield* credentials.activate(first.id)
+          yield* Effect.sleep("40 millis")
+
+          const synced = yield* Effect.promise(GeminiRuntime.readLocalAuthState)
+          expect(synced.email).toBe("first@gmail.com")
+          expect(synced.accessToken).toBe("access-1")
+        }),
+      ),
+    ),
   )
 })

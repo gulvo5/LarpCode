@@ -6,7 +6,34 @@ const LIQUID_GLASS_SVG_ID = "oc-liquid-glass-svg"
 const PANEL_FILTER_ID = "oc-liquid-glass-panel"
 const BUTTON_FILTER_ID = "oc-liquid-glass-button"
 
+const CARD_SELECTOR = '[data-component="composer"], .welcome-glass-square[data-glass="true"], [data-liquid-glass-surface="card"]'
+const BUTTON_SELECTOR =
+  '[data-component="button-v2"], [data-component="icon-button-v2"]:not(.composer-submit-custom), [data-component="split-button-v2"], [data-composer-pill], button.settings-preset-chip, .profile-chip'
+const TARGET_SELECTOR = `${CARD_SELECTOR}, ${BUTTON_SELECTOR}`
+
+type CornerRadii = readonly [number, number, number, number]
+type TargetRole = "card" | "button"
+
+type FilterSpec = {
+  readonly id: string
+  readonly width: number
+  readonly height: number
+  readonly radii: CornerRadii
+  readonly refractionHeight: number
+  readonly refractionAmount: number
+  readonly depthEffect: boolean
+  readonly dispersion: number
+}
+
 const cachedMaps = new Map<string, string>()
+const activeElementFilters = new Map<HTMLElement, string>()
+const builtFilters = new Map<string, SVGFilterElement>()
+
+let activeSetting: LiquidGlassSetting | undefined
+let activeSignature = ""
+let resizeObserver: ResizeObserver | undefined
+let mutationObserver: MutationObserver | undefined
+let resyncFrame: number | undefined
 
 export function isLiquidGlassEnabled(setting: LiquidGlassSetting): boolean {
   return Boolean(setting.enabled)
@@ -14,6 +41,11 @@ export function isLiquidGlassEnabled(setting: LiquidGlassSetting): boolean {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value))
+}
+
+function radiusAt(x: number, y: number, radii: CornerRadii): number {
+  if (x >= 0) return y <= 0 ? radii[1] : radii[2]
+  return y <= 0 ? radii[0] : radii[3]
 }
 
 function sdRoundedRect(x: number, y: number, halfWidth: number, halfHeight: number, radius: number): number {
@@ -88,7 +120,7 @@ export function sampleRoundedRectLensOffset(
 function buildDisplacementMapPng(input: {
   readonly width: number
   readonly height: number
-  readonly radius: number
+  readonly radii: CornerRadii
   readonly refractionHeight: number
   readonly refractionAmount: number
   readonly depthEffect: boolean
@@ -96,20 +128,24 @@ function buildDisplacementMapPng(input: {
 }): { readonly url: string; readonly maxShift: number } | undefined {
   if (typeof document === "undefined") return undefined
 
-  const maxShift = Math.max(1, input.refractionAmount * (1 + Math.abs(input.chromaBandScale)))
+  const maxShift = Math.max(1, input.refractionAmount * (1 + Math.abs(input.chromaBandScale) * 1.1))
   const cacheKey = [
     input.width,
     input.height,
-    input.radius,
-    input.refractionHeight.toFixed(2),
-    input.refractionAmount.toFixed(2),
+    input.radii.join(","),
+    input.refractionHeight.toFixed(1),
+    input.refractionAmount.toFixed(1),
     input.depthEffect ? "1" : "0",
     input.chromaBandScale.toFixed(3),
   ].join("|")
 
   const cached = cachedMaps.get(cacheKey)
 
-  if (cached) return { url: cached, maxShift }
+  if (cached) {
+    cachedMaps.delete(cacheKey)
+    cachedMaps.set(cacheKey, cached)
+    return { url: cached, maxShift }
+  }
 
   const canvas = document.createElement("canvas")
 
@@ -122,9 +158,12 @@ function buildDisplacementMapPng(input: {
 
   const imageData = ctx.createImageData(input.width, input.height)
   const data = imageData.data
+
+  if (data.length < input.width * input.height * 4) return undefined
+
   const halfW = input.width * 0.5
   const halfH = input.height * 0.5
-  const gradRadius = Math.min(input.radius * 1.5, Math.min(halfW, halfH))
+  const minHalf = Math.min(halfW, halfH)
   const depthWeight = input.depthEffect ? 1 : 0
 
   for (let py = 0; py < input.height; py++) {
@@ -132,7 +171,8 @@ function buildDisplacementMapPng(input: {
 
     for (let px = 0; px < input.width; px++) {
       const cx = px + 0.5 - halfW
-      const sd = sdRoundedRect(cx, cy, halfW, halfH, input.radius)
+      const cornerRadius = radiusAt(cx, cy, input.radii)
+      const sd = sdRoundedRect(cx, cy, halfW, halfH, cornerRadius)
       const idx = (py * input.width + px) * 4
 
       if (sd > 0 || -sd >= input.refractionHeight) {
@@ -145,6 +185,7 @@ function buildDisplacementMapPng(input: {
 
       const clippedSd = Math.min(sd, 0)
       const d = circleMap(1 - -clippedSd / input.refractionHeight) * -input.refractionAmount
+      const gradRadius = Math.min(cornerRadius * 1.5, minHalf)
       const [gx, gy] = gradSdRoundedRect(cx, cy, halfW, halfH, gradRadius)
       const cLen = Math.hypot(cx, cy)
       const dx = depthWeight > 0 && cLen > 1e-6 ? cx / cLen : 0
@@ -161,7 +202,8 @@ function buildDisplacementMapPng(input: {
         continue
       }
 
-      const dispFactor = 1 + input.chromaBandScale * ((cx * cy) / (halfW * halfH))
+      const dispWeight = 0.85 * ((cx * cy) / (halfW * halfH)) + 0.22 * ((cx + cy) / (halfW + halfH))
+      const dispFactor = 1 + input.chromaBandScale * dispWeight
       const shiftX = (d * (vx / vLen)) * dispFactor
       const shiftY = (d * (vy / vLen)) * dispFactor
 
@@ -178,7 +220,7 @@ function buildDisplacementMapPng(input: {
 
   cachedMaps.set(cacheKey, url)
 
-  if (cachedMaps.size > 24) {
+  if (cachedMaps.size > 48) {
     const oldest = cachedMaps.keys().next().value
 
     if (oldest) cachedMaps.delete(oldest)
@@ -200,28 +242,15 @@ function createSvgElement<K extends keyof SVGElementTagNameMap>(
   return element
 }
 
-function appendLensFilter(
-  defs: SVGDefsElement,
-  input: {
-    readonly id: string
-    readonly width: number
-    readonly height: number
-    readonly radius: number
-    readonly refractionHeight: number
-    readonly refractionAmount: number
-    readonly depthEffect: boolean
-    readonly dispersion: number
-    readonly obbScaleFactor: number
-  },
-): boolean {
+function buildLensFilterElement(input: FilterSpec): SVGFilterElement | undefined {
   const filter = createSvgElement("filter", [
     ["id", input.id],
     ["x", "0"],
     ["y", "0"],
-    ["width", "1"],
-    ["height", "1"],
-    ["filterUnits", "objectBoundingBox"],
-    ["primitiveUnits", "objectBoundingBox"],
+    ["width", String(input.width)],
+    ["height", String(input.height)],
+    ["filterUnits", "userSpaceOnUse"],
+    ["primitiveUnits", "userSpaceOnUse"],
     ["color-interpolation-filters", "sRGB"],
   ])
 
@@ -229,8 +258,8 @@ function appendLensFilter(
     const feImage = createSvgElement("feImage", [
       ["x", "0"],
       ["y", "0"],
-      ["width", "1"],
-      ["height", "1"],
+      ["width", String(input.width)],
+      ["height", String(input.height)],
       ["preserveAspectRatio", "none"],
       ["result", result],
     ])
@@ -244,16 +273,16 @@ function appendLensFilter(
     const map = buildDisplacementMapPng({
       width: input.width,
       height: input.height,
-      radius: input.radius,
+      radii: input.radii,
       refractionHeight: input.refractionHeight,
       refractionAmount: input.refractionAmount,
       depthEffect: input.depthEffect,
       chromaBandScale: 0,
     })
 
-    if (!map) return false
+    if (!map) return undefined
 
-    const scale = (map.maxShift * input.obbScaleFactor).toFixed(4)
+    const scale = (map.maxShift * (255 / 127)).toFixed(2)
 
     appendImage(map.url, "map0")
     filter.appendChild(
@@ -265,16 +294,14 @@ function appendLensFilter(
         ["yChannelSelector", "G"],
       ]),
     )
-    defs.appendChild(filter)
 
-    return true
+    return filter
   }
 
-  // Matches Shaders.kt corner dispersion profile ((cx * cy) / (hx * hy)) split into RGB planes.
   const bands = [
-    { k: input.dispersion * 0.75, matrix: "1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0", result: "rOnly" },
+    { k: input.dispersion * 0.55, matrix: "1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0", result: "rOnly" },
     { k: 0, matrix: "0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0", result: "gOnly" },
-    { k: -input.dispersion * 0.75, matrix: "0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0", result: "bOnly" },
+    { k: -input.dispersion * 0.55, matrix: "0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0", result: "bOnly" },
   ] as const
 
   for (let index = 0; index < bands.length; index++) {
@@ -282,18 +309,18 @@ function appendLensFilter(
     const map = buildDisplacementMapPng({
       width: input.width,
       height: input.height,
-      radius: input.radius,
+      radii: input.radii,
       refractionHeight: input.refractionHeight,
       refractionAmount: input.refractionAmount,
       depthEffect: input.depthEffect,
       chromaBandScale: band.k,
     })
 
-    if (!map) return false
+    if (!map) return undefined
 
     const mapName = `map${index}`
     const dispName = `disp${index}`
-    const scale = (map.maxShift * input.obbScaleFactor).toFixed(4)
+    const scale = (map.maxShift * (255 / 127)).toFixed(2)
 
     appendImage(map.url, mapName)
     filter.appendChild(
@@ -331,13 +358,281 @@ function appendLensFilter(
       ["mode", "screen"],
     ]),
   )
-  defs.appendChild(filter)
 
-  return true
+  return filter
+}
+
+function readCornerRadii(element: HTMLElement, width: number, height: number): CornerRadii {
+  const maxRadius = Math.min(width, height) * 0.5
+  const style = window.getComputedStyle(element)
+  const parseCorner = (raw: string) => {
+    const parsed = Number.parseFloat(raw)
+
+    if (!Number.isFinite(parsed)) return 0
+    return Math.round(clamp(parsed, 0, maxRadius))
+  }
+
+  return [
+    parseCorner(style.borderTopLeftRadius),
+    parseCorner(style.borderTopRightRadius),
+    parseCorner(style.borderBottomRightRadius),
+    parseCorner(style.borderBottomLeftRadius),
+  ]
+}
+
+function resolveRole(element: HTMLElement): TargetRole {
+  return element.matches(CARD_SELECTOR) ? "card" : "button"
+}
+
+function resolveLensSpecForBox(
+  id: string,
+  role: TargetRole,
+  width: number,
+  height: number,
+  radii: CornerRadii,
+  setting: LiquidGlassSetting,
+): FilterSpec {
+  const minDim = Math.min(width, height)
+  const baseHeight = clamp(setting.refractionHeight ?? 20, 4, 48)
+  const baseAmount = clamp(setting.refraction, 0, 64)
+  const baseDispersion = clamp(setting.dispersion, 0, 1)
+  const depthEffect = Boolean(setting.depthEffect)
+
+  if (role === "button") {
+    return {
+      id,
+      width,
+      height,
+      radii,
+      refractionHeight: clamp(Math.min(baseHeight, minDim * 0.38), 4, 24),
+      refractionAmount: clamp(Math.min(baseAmount, minDim * 0.72), 0, 40),
+      depthEffect,
+      dispersion: baseDispersion * 0.75,
+    }
+  }
+
+  if (minDim >= 130) {
+    return {
+      id,
+      width,
+      height,
+      radii,
+      refractionHeight: clamp(Math.max(baseHeight * 1.25, minDim * 0.13), 10, minDim * 0.32),
+      refractionAmount: clamp(baseAmount * 1.05, 0, minDim * 0.35),
+      depthEffect,
+      dispersion: baseDispersion * 0.9,
+    }
+  }
+
+  return {
+    id,
+    width,
+    height,
+    radii,
+    refractionHeight: clamp(baseHeight * 1.1, 8, minDim * 0.38),
+    refractionAmount: clamp(baseAmount, 0, minDim * 0.52),
+    depthEffect,
+    dispersion: baseDispersion * 0.85,
+  }
+}
+
+function ensureSvgDefs(): SVGDefsElement | undefined {
+  if (typeof document === "undefined" || !document.body) return undefined
+
+  const existing = document.getElementById(LIQUID_GLASS_SVG_ID)
+  const svg = existing instanceof SVGSVGElement ? existing : document.createElementNS(SVG_NS, "svg")
+
+  if (!(existing instanceof SVGSVGElement)) {
+    svg.id = LIQUID_GLASS_SVG_ID
+    svg.setAttribute("aria-hidden", "true")
+    svg.style.position = "fixed"
+    svg.style.width = "0"
+    svg.style.height = "0"
+    svg.style.pointerEvents = "none"
+    svg.style.opacity = "0"
+    document.body.appendChild(svg)
+  }
+
+  const defs = svg.querySelector("defs")
+
+  if (defs instanceof SVGDefsElement) return defs
+
+  const created = createSvgElement("defs", [])
+
+  svg.appendChild(created)
+
+  return created
+}
+
+function syncElementFilter(element: HTMLElement): void {
+  if (!activeSetting) return
+
+  const rect = element.getBoundingClientRect()
+
+  if (rect.width < 12 || rect.height < 12) return
+
+  const width = Math.max(16, Math.round(rect.width / 2) * 2)
+  const height = Math.max(16, Math.round(rect.height / 2) * 2)
+  const radii = readCornerRadii(element, width, height)
+  const role = resolveRole(element)
+  const filterId = `oc-lg-${role}-${width}x${height}-r${radii.join("-")}-${activeSignature}`
+
+  if (activeElementFilters.get(element) === filterId && builtFilters.has(filterId)) return
+
+  const defs = ensureSvgDefs()
+
+  if (!defs) return
+
+  if (!builtFilters.has(filterId)) {
+    const spec = resolveLensSpecForBox(filterId, role, width, height, radii, activeSetting)
+    const filterEl = buildLensFilterElement(spec)
+
+    if (!filterEl) return
+
+    builtFilters.set(filterId, filterEl)
+    defs.appendChild(filterEl)
+  }
+
+  activeElementFilters.set(element, filterId)
+  element.style.setProperty("--lg-filter", `url(#${filterId})`)
+}
+
+function pruneUnusedFilters(): void {
+  const referenced = new Set<string>(activeElementFilters.values())
+
+  referenced.add(PANEL_FILTER_ID)
+  referenced.add(BUTTON_FILTER_ID)
+
+  for (const [id, el] of builtFilters) {
+    if (referenced.has(id)) continue
+    el.remove()
+    builtFilters.delete(id)
+  }
+}
+
+function syncTrackedElements(): void {
+  if (typeof document === "undefined" || !activeSetting) return
+
+  const live = new Set<HTMLElement>()
+  const nodes = document.querySelectorAll(TARGET_SELECTOR)
+
+  for (const node of nodes) {
+    if (!(node instanceof HTMLElement)) continue
+    live.add(node)
+    resizeObserver?.observe(node)
+    syncElementFilter(node)
+  }
+
+  for (const [el] of activeElementFilters) {
+    if (live.has(el)) continue
+    el.style.removeProperty("--lg-filter")
+    activeElementFilters.delete(el)
+    resizeObserver?.unobserve(el)
+  }
+
+  pruneUnusedFilters()
+}
+
+function scheduleElementResync(): void {
+  if (typeof window === "undefined" || resyncFrame !== undefined) return
+
+  resyncFrame = window.requestAnimationFrame(() => {
+    resyncFrame = undefined
+    syncTrackedElements()
+  })
+}
+
+function ensureObservers(): void {
+  if (typeof document === "undefined" || !document.body) return
+  if (typeof ResizeObserver === "undefined" || typeof MutationObserver === "undefined") return
+
+  if (!resizeObserver) {
+    resizeObserver = new ResizeObserver((entries) => {
+      if (!activeSetting) return
+
+      for (const entry of entries) {
+        if (entry.target instanceof HTMLElement) {
+          syncElementFilter(entry.target)
+        }
+      }
+
+      pruneUnusedFilters()
+    })
+  }
+
+  if (!mutationObserver) {
+    mutationObserver = new MutationObserver((records) => {
+      if (hasRelevantGlassMutation(records)) scheduleElementResync()
+    })
+    mutationObserver.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-glass", "data-component", "class"],
+    })
+  }
+}
+
+function isGlassMutationNode(node: Node): boolean {
+  if (!(node instanceof Element)) return false
+  if (node.id === LIQUID_GLASS_SVG_ID) return false
+  if (node.matches(TARGET_SELECTOR)) return true
+  return node.querySelector(TARGET_SELECTOR) !== null
+}
+
+function hasRelevantGlassMutation(records: readonly MutationRecord[]): boolean {
+  for (const record of records) {
+    if (record.type === "attributes") {
+      const target = record.target
+      if (
+        target instanceof HTMLElement &&
+        target.id !== LIQUID_GLASS_SVG_ID &&
+        (activeElementFilters.has(target) || target.matches(TARGET_SELECTOR))
+      ) {
+        return true
+      }
+      continue
+    }
+    for (const node of record.addedNodes) {
+      if (isGlassMutationNode(node)) return true
+    }
+    for (const node of record.removedNodes) {
+      if (
+        (node instanceof HTMLElement && activeElementFilters.has(node)) ||
+        isGlassMutationNode(node)
+      ) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+function teardownObservers(): void {
+  if (typeof window !== "undefined" && resyncFrame !== undefined) {
+    window.cancelAnimationFrame(resyncFrame)
+    resyncFrame = undefined
+  }
+
+  resizeObserver?.disconnect()
+  resizeObserver = undefined
+  mutationObserver?.disconnect()
+  mutationObserver = undefined
+
+  for (const [el] of activeElementFilters) {
+    el.style.removeProperty("--lg-filter")
+  }
+
+  activeElementFilters.clear()
+  builtFilters.clear()
+  activeSetting = undefined
+  activeSignature = ""
 }
 
 export function removeLiquidGlassSvgFilter(): void {
   if (typeof document === "undefined") return
+
+  teardownObservers()
 
   const existing = document.getElementById(LIQUID_GLASS_SVG_ID)
 
@@ -359,58 +654,61 @@ export function syncLiquidGlassSvgFilter(setting: LiquidGlassSetting): void {
     return
   }
 
-  const refractionHeight = clamp(setting.refractionHeight ?? 16, 4, 48)
+  const refractionHeight = clamp(setting.refractionHeight ?? 20, 4, 48)
   const depthEffect = Boolean(setting.depthEffect)
   const dispersion = clamp(setting.dispersion, 0, 1)
+  const nextSignature = [
+    refractionAmount.toFixed(0),
+    refractionHeight.toFixed(0),
+    depthEffect ? "1" : "0",
+    Math.round(dispersion * 100),
+  ].join("-")
 
-  const existing = document.getElementById(LIQUID_GLASS_SVG_ID)
-  const svg = existing instanceof SVGSVGElement ? existing : document.createElementNS(SVG_NS, "svg")
+  const defs = ensureSvgDefs()
 
-  if (!(existing instanceof SVGSVGElement)) {
-    svg.id = LIQUID_GLASS_SVG_ID
-    svg.setAttribute("aria-hidden", "true")
-    svg.style.position = "fixed"
-    svg.style.width = "0"
-    svg.style.height = "0"
-    svg.style.pointerEvents = "none"
-    svg.style.opacity = "0"
-    document.body.appendChild(svg)
+  if (!defs) return
+
+  activeSetting = setting
+
+  if (nextSignature !== activeSignature) {
+    activeSignature = nextSignature
+
+    const panelFilter = buildLensFilterElement({
+      id: PANEL_FILTER_ID,
+      width: 680,
+      height: 96,
+      radii: [22, 22, 22, 22],
+      refractionHeight: clamp(refractionHeight * 1.1, 8, 34),
+      refractionAmount,
+      depthEffect,
+      dispersion: dispersion * 0.85,
+    })
+
+    const buttonFilter = buildLensFilterElement({
+      id: BUTTON_FILTER_ID,
+      width: 120,
+      height: 34,
+      radii: [17, 17, 17, 17],
+      refractionHeight: clamp(refractionHeight * 0.75, 4, 14),
+      refractionAmount: clamp(refractionAmount * 0.75, 0, 26),
+      depthEffect,
+      dispersion: dispersion * 0.75,
+    })
+
+    if (!panelFilter || !buttonFilter) {
+      removeLiquidGlassSvgFilter()
+      return
+    }
+
+    builtFilters.set(PANEL_FILTER_ID, panelFilter)
+    builtFilters.set(BUTTON_FILTER_ID, buttonFilter)
+    defs.replaceChildren(panelFilter, buttonFilter)
+    activeElementFilters.clear()
   }
 
-  const defs = createSvgElement("defs", [])
-
-  // Composer panel lens (GlassPlaygroundContent defaults: 16dp height, 32dp amount).
-  const panelOk = appendLensFilter(defs, {
-    id: PANEL_FILTER_ID,
-    width: 380,
-    height: 64,
-    radius: 8,
-    refractionHeight: clamp(refractionHeight * 0.75, 4, 24),
-    refractionAmount: refractionAmount * 0.75,
-    depthEffect,
-    dispersion,
-    obbScaleFactor: 0.0028,
-  })
-
-  // Capsule button lens (LiquidButton defaults: 12dp height, 24dp amount).
-  const buttonOk = appendLensFilter(defs, {
-    id: BUTTON_FILTER_ID,
-    width: 140,
-    height: 32,
-    radius: 16,
-    refractionHeight: clamp(refractionHeight * 0.75, 4, 15),
-    refractionAmount: refractionAmount * 0.75,
-    depthEffect,
-    dispersion: dispersion * 0.65,
-    obbScaleFactor: 0.0052,
-  })
-
-  if (!panelOk || !buttonOk) {
-    removeLiquidGlassSvgFilter()
-    return
-  }
-
-  svg.replaceChildren(defs)
+  ensureObservers()
+  syncTrackedElements()
+  scheduleElementResync()
 }
 
 export function computeLiquidGlassCssVars(input: {
@@ -419,24 +717,23 @@ export function computeLiquidGlassCssVars(input: {
 }): string[] {
   if (!isLiquidGlassEnabled(input.setting)) return []
 
-  const panelBlur = Math.round(clamp(input.setting.blur, 0, 32))
-  const buttonBlur = Math.max(0, Math.round(panelBlur * 0.5))
+  const panelBlur = Number(clamp(input.setting.blur, 0, 32).toFixed(1))
+  const buttonBlur = Number(Math.max(0, panelBlur * 0.65).toFixed(1))
   const refraction = Math.round(clamp(input.setting.refraction, 0, 64))
-  const refractionHeight = Math.round(clamp(input.setting.refractionHeight ?? 16, 4, 48))
+  const refractionHeight = Math.round(clamp(input.setting.refractionHeight ?? 20, 4, 48))
   const vibrancy = Number(clamp(input.setting.vibrancy, 1, 2.4).toFixed(2))
   const highlight = clamp(input.setting.highlight, 0, 1)
   const dispersion = clamp(input.setting.dispersion, 0, 1)
-  const tintOpacity = clamp(input.setting.tintOpacity, 0.05, 0.65)
+  const tintOpacity = clamp(input.setting.tintOpacity, 0.02, 0.65)
 
-  // HighlightStyle.Default: White * alpha (default 0.5) blended with Plus along 45deg bevel normals.
   const rimPeakAlpha = Number(clamp(highlight, 0, 1).toFixed(3))
-  const rimMidAlpha = Number((rimPeakAlpha * 0.22).toFixed(3))
+  const rimMidAlpha = Number((rimPeakAlpha * 0.24).toFixed(3))
   const panelSurface = input.isDark
-    ? `rgba(18, 18, 18, ${tintOpacity.toFixed(2)})`
+    ? `rgba(18, 22, 34, ${tintOpacity.toFixed(2)})`
     : `rgba(255, 255, 255, ${tintOpacity.toFixed(2)})`
   const buttonSurface = input.isDark
-    ? `rgba(255, 255, 255, ${clamp(tintOpacity * 0.26, 0.04, 0.22).toFixed(3)})`
-    : `rgba(255, 255, 255, ${clamp(tintOpacity * 0.72, 0.16, 0.55).toFixed(3)})`
+    ? `rgba(255, 255, 255, ${clamp(tintOpacity * 0.45, 0.04, 0.22).toFixed(3)})`
+    : `rgba(255, 255, 255, ${clamp(tintOpacity * 0.85, 0.16, 0.55).toFixed(3)})`
 
   return [
     `--lg-blur: ${panelBlur}px;`,
@@ -446,10 +743,11 @@ export function computeLiquidGlassCssVars(input: {
     `--lg-vibrancy: ${vibrancy};`,
     `--lg-highlight: ${highlight.toFixed(2)};`,
     `--lg-dispersion: ${dispersion.toFixed(2)};`,
+    `--lg-brightness: ${input.isDark ? "1.06" : "1.02"};`,
     `--lg-panel-surface: ${panelSurface};`,
     `--lg-button-surface: ${buttonSurface};`,
     `--lg-rim-peak: rgba(255, 255, 255, ${rimPeakAlpha});`,
     `--lg-rim-mid: rgba(255, 255, 255, ${rimMidAlpha});`,
-    `--lg-shadow: 0 4px 24px rgba(0, 0, 0, ${input.isDark ? "0.22" : "0.10"});`,
+    `--lg-shadow: 0 12px 38px rgba(0, 0, 0, ${input.isDark ? "0.34" : "0.12"}), inset 0 1px 0 rgba(255, 255, 255, ${(rimPeakAlpha * 0.32).toFixed(3)});`,
   ]
 }

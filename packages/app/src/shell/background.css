@@ -98,20 +98,24 @@
   border: 0.5px solid var(--v2-border-border-base);
 }
 
-/* Verbatim port of Kyant0/AndroidLiquidGlass applied exclusively to buttons and the composer panel. */
+/* Verbatim port of Kyant0/AndroidLiquidGlass applied to buttons, pills, and the composer panel. */
 :root[data-liquid-glass="active"] [data-component="composer"],
+:root[data-liquid-glass="active"] [data-component="composer"][data-dock-border-underlay="true"],
 :root[data-liquid-glass="active"] [data-component="session-composer-dock"] [data-component="composer"],
 :root[data-liquid-glass="active"] [data-component="new-session"] [data-component="composer"],
 :root[data-liquid-glass="active"][data-color-scheme="dark"] [data-component="composer"],
+:root[data-liquid-glass="active"][data-color-scheme="dark"] [data-component="composer"][data-dock-border-underlay="true"],
 :root[data-liquid-glass="active"][data-color-scheme="dark"] [data-component="session-composer-dock"] [data-component="composer"],
 :root[data-liquid-glass="active"][data-color-scheme="dark"] [data-component="new-session"] [data-component="composer"] {
   position: relative;
   isolation: isolate;
-  background: var(--lg-panel-surface, rgba(18, 18, 18, 0.32));
+  border-radius: 22px;
+  background: var(--lg-panel-surface, rgba(18, 22, 34, 0.14));
   border-color: transparent;
-  backdrop-filter: blur(var(--lg-blur, 4px)) saturate(var(--lg-vibrancy, 1.5));
-  -webkit-backdrop-filter: blur(var(--lg-blur, 4px)) saturate(var(--lg-vibrancy, 1.5));
-  box-shadow: var(--lg-shadow, 0 4px 24px rgba(0, 0, 0, 0.22));
+  backdrop-filter: blur(var(--lg-blur, 2px)) saturate(var(--lg-vibrancy, 1.65)) brightness(var(--lg-brightness, 1.06));
+  -webkit-backdrop-filter: blur(var(--lg-blur, 2px)) saturate(var(--lg-vibrancy, 1.65))
+    brightness(var(--lg-brightness, 1.06));
+  box-shadow: var(--lg-shadow, 0 12px 38px rgba(0, 0, 0, 0.34));
 }
 
 :root[data-liquid-glass="active"] [data-component="composer"]::before {
@@ -120,19 +124,19 @@
   inset: 0;
   z-index: 20;
   border-radius: inherit;
-  padding: 1px;
+  padding: 1.15px;
   pointer-events: none;
   background: conic-gradient(
     from 315deg at 50% 50%,
-    var(--lg-rim-peak, rgba(255, 255, 255, 0.5)) 0deg,
-    var(--lg-rim-mid, rgba(255, 255, 255, 0.11)) 62deg,
+    var(--lg-rim-peak, rgba(255, 255, 255, 0.62)) 0deg,
+    var(--lg-rim-mid, rgba(255, 255, 255, 0.15)) 60deg,
     transparent 90deg,
-    var(--lg-rim-mid, rgba(255, 255, 255, 0.11)) 118deg,
-    var(--lg-rim-peak, rgba(255, 255, 255, 0.5)) 180deg,
-    var(--lg-rim-mid, rgba(255, 255, 255, 0.11)) 242deg,
+    var(--lg-rim-mid, rgba(255, 255, 255, 0.15)) 120deg,
+    var(--lg-rim-peak, rgba(255, 255, 255, 0.62)) 180deg,
+    var(--lg-rim-mid, rgba(255, 255, 255, 0.15)) 240deg,
     transparent 270deg,
-    var(--lg-rim-mid, rgba(255, 255, 255, 0.11)) 298deg,
-    var(--lg-rim-peak, rgba(255, 255, 255, 0.5)) 360deg
+    var(--lg-rim-mid, rgba(255, 255, 255, 0.15)) 300deg,
+    var(--lg-rim-peak, rgba(255, 255, 255, 0.62)) 360deg
   );
   -webkit-mask:
     linear-gradient(#000 0 0) content-box,
@@ -144,17 +148,22 @@
 
 @supports (backdrop-filter: url(#oc-liquid-glass-panel)) {
   :root[data-liquid-glass="active"][data-liquid-glass-lens="on"] [data-component="composer"],
+  :root[data-liquid-glass="active"][data-liquid-glass-lens="on"] [data-component="composer"][data-dock-border-underlay="true"],
   :root[data-liquid-glass="active"][data-liquid-glass-lens="on"] [data-component="session-composer-dock"] [data-component="composer"],
   :root[data-liquid-glass="active"][data-liquid-glass-lens="on"] [data-component="new-session"] [data-component="composer"],
   :root[data-liquid-glass="active"][data-liquid-glass-lens="on"][data-color-scheme="dark"] [data-component="composer"],
+  :root[data-liquid-glass="active"][data-liquid-glass-lens="on"][data-color-scheme="dark"]
+    [data-component="composer"][data-dock-border-underlay="true"],
   :root[data-liquid-glass="active"][data-liquid-glass-lens="on"][data-color-scheme="dark"]
     [data-component="session-composer-dock"]
     [data-component="composer"],
   :root[data-liquid-glass="active"][data-liquid-glass-lens="on"][data-color-scheme="dark"]
     [data-component="new-session"]
     [data-component="composer"] {
-    backdrop-filter: blur(var(--lg-blur, 4px)) url(#oc-liquid-glass-panel) saturate(var(--lg-vibrancy, 1.5));
-    -webkit-backdrop-filter: blur(var(--lg-blur, 4px)) url(#oc-liquid-glass-panel) saturate(var(--lg-vibrancy, 1.5));
+    backdrop-filter: var(--lg-filter, url(#oc-liquid-glass-panel)) blur(var(--lg-blur, 2px))
+      saturate(var(--lg-vibrancy, 1.65)) brightness(var(--lg-brightness, 1.06));
+    -webkit-backdrop-filter: var(--lg-filter, url(#oc-liquid-glass-panel)) blur(var(--lg-blur, 2px))
+      saturate(var(--lg-vibrancy, 1.65)) brightness(var(--lg-brightness, 1.06));
   }
 }
 
@@ -164,7 +173,8 @@
     [data-component="icon-button-v2"]:not(.composer-submit-custom),
     [data-component="split-button-v2"],
     [data-composer-pill],
-    button.settings-preset-chip
+    button.settings-preset-chip,
+    .profile-chip
   ) {
   position: relative;
   isolation: isolate;
@@ -172,9 +182,11 @@
   background-color: var(--lg-button-surface, rgba(255, 255, 255, 0.08));
   background-image: none;
   border-color: transparent;
-  backdrop-filter: blur(var(--lg-button-blur, 2px)) saturate(var(--lg-vibrancy, 1.5));
-  -webkit-backdrop-filter: blur(var(--lg-button-blur, 2px)) saturate(var(--lg-vibrancy, 1.5));
-  box-shadow: var(--lg-shadow, 0 4px 24px rgba(0, 0, 0, 0.1));
+  backdrop-filter: blur(var(--lg-button-blur, 1.3px)) saturate(var(--lg-vibrancy, 1.65))
+    brightness(var(--lg-brightness, 1.06));
+  -webkit-backdrop-filter: blur(var(--lg-button-blur, 1.3px)) saturate(var(--lg-vibrancy, 1.65))
+    brightness(var(--lg-brightness, 1.06));
+  box-shadow: var(--lg-shadow, 0 8px 24px rgba(0, 0, 0, 0.14));
   transition:
     transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1),
     background-color 160ms ease;
@@ -212,7 +224,8 @@
     [data-component="icon-button-v2"]:not(.composer-submit-custom),
     [data-component="split-button-v2"],
     [data-composer-pill],
-    button.settings-preset-chip
+    button.settings-preset-chip,
+    .profile-chip
   )::before {
   content: "";
   position: absolute;
@@ -223,15 +236,15 @@
   pointer-events: none;
   background: conic-gradient(
     from 315deg at 50% 50%,
-    var(--lg-rim-peak, rgba(255, 255, 255, 0.5)) 0deg,
-    var(--lg-rim-mid, rgba(255, 255, 255, 0.11)) 62deg,
+    var(--lg-rim-peak, rgba(255, 255, 255, 0.62)) 0deg,
+    var(--lg-rim-mid, rgba(255, 255, 255, 0.15)) 62deg,
     transparent 90deg,
-    var(--lg-rim-mid, rgba(255, 255, 255, 0.11)) 118deg,
-    var(--lg-rim-peak, rgba(255, 255, 255, 0.5)) 180deg,
-    var(--lg-rim-mid, rgba(255, 255, 255, 0.11)) 242deg,
+    var(--lg-rim-mid, rgba(255, 255, 255, 0.15)) 118deg,
+    var(--lg-rim-peak, rgba(255, 255, 255, 0.62)) 180deg,
+    var(--lg-rim-mid, rgba(255, 255, 255, 0.15)) 242deg,
     transparent 270deg,
-    var(--lg-rim-mid, rgba(255, 255, 255, 0.11)) 298deg,
-    var(--lg-rim-peak, rgba(255, 255, 255, 0.5)) 360deg
+    var(--lg-rim-mid, rgba(255, 255, 255, 0.15)) 298deg,
+    var(--lg-rim-peak, rgba(255, 255, 255, 0.62)) 360deg
   );
   -webkit-mask:
     linear-gradient(#000 0 0) content-box,
@@ -247,7 +260,8 @@
     [data-component="button-v2"],
     [data-component="icon-button-v2"]:not(.composer-submit-custom),
     [data-composer-pill],
-    button.settings-preset-chip
+    button.settings-preset-chip,
+    .profile-chip
   )::after {
   content: "";
   position: absolute;
@@ -266,7 +280,8 @@
     [data-component="button-v2"],
     [data-component="icon-button-v2"]:not(.composer-submit-custom),
     [data-composer-pill],
-    button.settings-preset-chip
+    button.settings-preset-chip,
+    .profile-chip
   ):is(:hover, [data-state="hover"]):not(:disabled)::after {
   opacity: 0.6;
 }
@@ -276,7 +291,8 @@
     [data-component="button-v2"],
     [data-component="icon-button-v2"]:not(.composer-submit-custom),
     [data-composer-pill],
-    button.settings-preset-chip
+    button.settings-preset-chip,
+    .profile-chip
   ):is(:active, [data-state="pressed"]):not(:disabled) {
   transform: scale(1.045);
 }
@@ -286,7 +302,8 @@
     [data-component="button-v2"],
     [data-component="icon-button-v2"]:not(.composer-submit-custom),
     [data-composer-pill],
-    button.settings-preset-chip
+    button.settings-preset-chip,
+    .profile-chip
   ):is(:active, [data-state="pressed"]):not(:disabled)::after {
   opacity: 1;
 }
@@ -298,10 +315,12 @@
       [data-component="icon-button-v2"]:not(.composer-submit-custom),
       [data-component="split-button-v2"],
       [data-composer-pill],
-      button.settings-preset-chip
+      button.settings-preset-chip,
+      .profile-chip
     ) {
-    backdrop-filter: blur(var(--lg-button-blur, 2px)) url(#oc-liquid-glass-button) saturate(var(--lg-vibrancy, 1.5));
-    -webkit-backdrop-filter: blur(var(--lg-button-blur, 2px)) url(#oc-liquid-glass-button)
-      saturate(var(--lg-vibrancy, 1.5));
+    backdrop-filter: var(--lg-filter, url(#oc-liquid-glass-button)) blur(var(--lg-button-blur, 1.3px))
+      saturate(var(--lg-vibrancy, 1.65)) brightness(var(--lg-brightness, 1.06));
+    -webkit-backdrop-filter: var(--lg-filter, url(#oc-liquid-glass-button)) blur(var(--lg-button-blur, 1.3px))
+      saturate(var(--lg-vibrancy, 1.65)) brightness(var(--lg-brightness, 1.06));
   }
 }

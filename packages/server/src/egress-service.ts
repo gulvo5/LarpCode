@@ -1331,6 +1331,7 @@ export class EgressPool {
       hostPacingMs: snap.hostPacingMs,
       circuitThreshold: snap.circuitThreshold,
       circuitCooldownMs: snap.circuitCooldownMs,
+      rateLimits: snap.rateLimits,
       accountTokens: this.accountTokens.length,
       accounts: snap.accounts,
       stats: snap.stats,

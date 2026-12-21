@@ -9,6 +9,7 @@ import { Match } from "effect"
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, type Accessor } from "solid-js"
 import { Composer } from "@/composer/composer"
 import { VoiceComposer } from "@/voice/composer"
+import { requestLocalImageReplay } from "@/composer/local-image-intent"
 import { useComposerState } from "@/composer/persistence"
 import { createComposerControls } from "@/composer/selection"
 import { setCursorPosition } from "@/composer/editor/dom"
@@ -498,6 +499,19 @@ export function createActiveSessionRegion(input: {
           pending: pendingSteer,
           chooseModel: () => command.trigger("model.choose"),
           openAttachment,
+          replayGeneratedImage: {
+            repeatLabel: language.t("settings.localAi.image.replay.repeat"),
+            variationLabel: language.t("settings.localAi.image.replay.variation"),
+            img2imgLabel: language.t("settings.localAi.image.replay.img2img"),
+            trigger: (payload) => {
+              requestLocalImageReplay({
+                prompt: payload.prompt,
+                seed: payload.mode === "repeat" ? payload.seed : undefined,
+                initImagePath: payload.mode === "img2img" ? payload.imagePath : undefined,
+                strength: payload.mode === "img2img" ? 0.65 : undefined,
+              })
+            },
+          },
         }),
       checkpoints: {
         canRedo: revert.canRedo,

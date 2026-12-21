@@ -51,7 +51,9 @@ const clearAuthToken = () => {
 // package.json carries the last stable version on every channel, so the server's build passes its own release.
 const web = createWebPlatform(import.meta.env.VITE_OPENCODE_VERSION ?? pkg.version)
 
-if (import.meta.env.PROD && "serviceWorker" in navigator) {
+const webProtocol = location.protocol === "http:" || location.protocol === "https:"
+
+if (import.meta.env.PROD && webProtocol && "serviceWorker" in navigator) {
   window.addEventListener("load", () => void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`), {
     once: true,
   })

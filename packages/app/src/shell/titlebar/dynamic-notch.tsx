@@ -110,15 +110,26 @@ export function TitlebarDynamicNotch() {
     onCleanup(() => window.clearInterval(interval))
   })
 
+  const clearHoverTimers = () => {
+    clearTimeout(hoverExpandTimer)
+    clearTimeout(hoverCollapseTimer)
+    hoverExpandTimer = undefined
+    hoverCollapseTimer = undefined
+  }
+
   createEffect(() => {
     if (!notchExpanded()) return
     const onPointerDown = (event: PointerEvent) => {
       if (rootRef && event.target instanceof Node && !rootRef.contains(event.target)) {
+        clearHoverTimers()
         setNotchExpanded(false)
       }
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setNotchExpanded(false)
+      if (event.key === "Escape") {
+        clearHoverTimers()
+        setNotchExpanded(false)
+      }
     }
     window.addEventListener("pointerdown", onPointerDown, true)
     window.addEventListener("keydown", onKeyDown, true)
@@ -181,20 +192,23 @@ export function TitlebarDynamicNotch() {
 
   const handleMouseEnter = () => {
     setNotchHovered(true)
-    clearTimeout(hoverCollapseTimer)
-    clearTimeout(hoverExpandTimer)
+    clearHoverTimers()
     hoverExpandTimer = setTimeout(() => {
       setNotchExpanded(true)
-    }, 240)
+    }, 150)
   }
 
   const handleMouseLeave = () => {
     setNotchHovered(false)
-    clearTimeout(hoverExpandTimer)
-    clearTimeout(hoverCollapseTimer)
+    clearHoverTimers()
     hoverCollapseTimer = setTimeout(() => {
       setNotchExpanded(false)
-    }, 220)
+    }, 260)
+  }
+
+  const handleToggleExpanded = () => {
+    clearHoverTimers()
+    setNotchExpanded((prev) => !prev)
   }
 
   return (
@@ -220,7 +234,7 @@ export function TitlebarDynamicNotch() {
             type="button"
             class="dynamic-notch-compact-main"
             aria-expanded={notchExpanded()}
-            onClick={() => setNotchExpanded((prev) => !prev)}
+            onClick={handleToggleExpanded}
           >
             <Show
               when={showSpinner()}
@@ -257,8 +271,13 @@ export function TitlebarDynamicNotch() {
           </Show>
         </div>
 
-        <Show when={notchExpanded()}>
-          <div class="dynamic-notch-expanded-body">
+        <div
+          class="dynamic-notch-collapse"
+          inert={!notchExpanded() || undefined}
+          aria-hidden={!notchExpanded() ? "true" : undefined}
+        >
+          <div class="dynamic-notch-collapse-inner">
+            <div class="dynamic-notch-expanded-body">
             <Show when={activeNotif()}>
               {(notif) => (
                 <div class="dynamic-notch-active-card">
@@ -340,7 +359,7 @@ export function TitlebarDynamicNotch() {
               <Show when={notificationHistory().length > 0}>
                 <button
                   type="button"
-                  class="text-[11px] text-white/60 hover:text-white cursor-pointer bg-transparent border-0"
+                  class="text-[12px] text-white/60 hover:text-white cursor-pointer bg-transparent border-0"
                   onClick={() => clearNotchHistory()}
                 >
                   {language.t("notch.history.clear")}
@@ -350,7 +369,7 @@ export function TitlebarDynamicNotch() {
 
             <Show
               when={notificationHistory().length > 0}
-              fallback={<div class="text-[11.5px] text-white/55 py-1">{language.t("notch.history.empty")}</div>}
+              fallback={<div class="text-[12.5px] text-white/55 py-1">{language.t("notch.history.empty")}</div>}
             >
               <div class="dynamic-notch-history-list">
                 <For each={notificationHistory()}>
@@ -361,9 +380,9 @@ export function TitlebarDynamicNotch() {
                         data-tone={entry.variant === "success" ? "success" : entry.variant === "error" ? "error" : "active"}
                       />
                       <div class="min-w-0 flex-1">
-                        <div class="text-[11.5px] font-[520] text-[#f4f6f9] truncate">{entry.title}</div>
+                        <div class="text-[12.5px] font-[520] text-[#f4f6f9] truncate">{entry.title}</div>
                         <Show when={entry.description}>
-                          {(desc) => <div class="text-[11px] text-[#9ba3b2] truncate">{desc()}</div>}
+                          {(desc) => <div class="text-[12px] text-[#9ba3b2] truncate">{desc()}</div>}
                         </Show>
                       </div>
                       <span class="dynamic-notch-history-time">{formatNotchTime(entry.createdAt)}</span>
@@ -373,7 +392,8 @@ export function TitlebarDynamicNotch() {
               </div>
             </Show>
           </div>
-        </Show>
+          </div>
+        </div>
       </div>
     </div>
   )

@@ -34,8 +34,22 @@ export type SessionUserAttachmentReference = {
   path: string
 }
 
+export type GeneratedImageReplayAction = {
+  readonly repeatLabel: string
+  readonly variationLabel: string
+  readonly img2imgLabel: string
+  readonly trigger: (input: {
+    readonly prompt: string
+    readonly seed?: number
+    readonly imagePath?: string
+    readonly mode: "repeat" | "variation" | "img2img"
+  }) => void
+}
+
 export type SessionUserActions = {
   openAttachment?: (file: PromptAttachment) => void
+  /** Prefills composer to replay or remix a locally generated image. */
+  replayGeneratedImage?: GeneratedImageReplayAction
   /** Opens the model picker, which a budget notice offers when a budget pauses the model in use. */
   chooseModel?: () => void
   revert?: (input: { sessionID: string; messageID: string }) => Promise<void> | void

@@ -570,7 +570,7 @@ function ProviderSteps(props: { provider: string; controller: ProviderDialogCont
     const authorization = connect().authorization
 
     if (!authorization) return
-    const userCode = new URL(authorization.url).searchParams.get("user_code")
+    const userCode = authorization.url ? URL.parse(authorization.url)?.searchParams.get("user_code") : undefined
 
     if (userCode) return userCode
     // Device sign-ins put the code after a colon ("Enter code: ABCD-1234"); other instructions are not a code.

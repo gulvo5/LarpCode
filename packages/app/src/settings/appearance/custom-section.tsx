@@ -864,11 +864,11 @@ export function CustomAppearanceSection() {
                   class="settings-range-input"
                   min="0"
                   max="32"
-                  step="1"
+                  step="0.5"
                   value={liquidGlass().blur}
                   onInput={(event) => settings.appearance.setLiquidGlass({ blur: Number(event.currentTarget.value) })}
                 />
-                <span class="settings-slider-value">{Math.round(liquidGlass().blur)}px</span>
+                <span class="settings-slider-value">{Number(liquidGlass().blur.toFixed(1))}px</span>
               </div>
             </SettingsRow>
 
@@ -918,7 +918,7 @@ export function CustomAppearanceSection() {
                 <input
                   type="range"
                   class="settings-range-input"
-                  min="0.08"
+                  min="0.02"
                   max="0.65"
                   step="0.02"
                   value={liquidGlass().tintOpacity}

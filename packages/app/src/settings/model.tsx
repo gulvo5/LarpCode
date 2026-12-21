@@ -1,7 +1,7 @@
 import { produce, reconcile, unwrap } from "solid-js/store"
 import { createEffect, createMemo, createSignal, untrack } from "solid-js"
 import { createMediaQuery } from "@solid-primitives/media"
-import { Effect, Option, Predicate, Schema, SchemaGetter } from "effect"
+import { Effect, Option, Predicate, Schema, SchemaGetter, SchemaIssue } from "effect"
 import { createSimpleContext } from "@opencode/ui/context"
 import { ASCII_BACKGROUND_PIECES } from "@opencode/ui/ascii-background"
 import {
@@ -21,6 +21,14 @@ import {
 } from "@/runtime/platform/platform"
 import { ScopedKey, type ServerScope } from "@/runtime/server/scope"
 import { uuid } from "@opencode/util/uuid"
+import {
+  normalizeVoiceLanguagePreference,
+  normalizeVoiceModelPreset,
+  VOICE_LANGUAGE_CODES,
+  VOICE_MODEL_PRESETS,
+  type VoiceLanguagePreference,
+  type VoiceModelPreset,
+} from "@/composer/voice-language"
 import {
   activePreset,
   activeRules,
@@ -392,10 +400,12 @@ const generalSchema = Persistence.struct({
   // Owned by the review plugin, which copies it out once; kept so settings rewrites cannot drop it first.
   mobileDiffWrap: Persistence.optional(Schema.Boolean),
   followUpBehavior: Schema.Literals(["queue", "steer"]),
+  voiceLanguage: Persistence.optional(Schema.Literals(VOICE_LANGUAGE_CODES)),
+  voiceModel: Persistence.optional(Schema.Literals(VOICE_MODEL_PRESETS)),
 })
 
 const appearanceBackgroundSchema = Persistence.struct({
-  kind: Persistence.optional(Schema.Literals(BACKGROUND_KINDS)),
+  kind: Schema.Literals(BACKGROUND_KINDS),
   color: Persistence.optional(Schema.String),
   image: Persistence.optional(Schema.String),
   dim: Persistence.optional(Schema.Number),
@@ -410,7 +420,16 @@ const customThemeSchema = Persistence.struct({
   secondary: Persistence.optional(Schema.String),
   border: Persistence.optional(Schema.String),
   radius: Persistence.optional(Schema.Number),
-})
+}).pipe(
+  Schema.decode({
+    decode: SchemaGetter.transformEffect((value) =>
+      Object.values(value).some((entry) => entry !== undefined)
+        ? Effect.succeed(value)
+        : Effect.fail(new SchemaIssue.InvalidValue({ message: "Empty custom theme" })),
+    ),
+    encode: SchemaGetter.passthrough(),
+  }),
+)
 
 const customAsciiModelSchema = Persistence.struct({
   id: Schema.String,
@@ -474,14 +493,14 @@ export type LiquidGlassSetting = {
 
 export const DEFAULT_LIQUID_GLASS: LiquidGlassSetting = {
   enabled: false,
-  blur: 4,
-  refraction: 32,
-  refractionHeight: 16,
+  blur: 2,
+  refraction: 34,
+  refractionHeight: 20,
   depthEffect: true,
-  vibrancy: 1.5,
-  highlight: 0.5,
-  dispersion: 0.5,
-  tintOpacity: 0.32,
+  vibrancy: 1.65,
+  highlight: 0.62,
+  dispersion: 0.55,
+  tintOpacity: 0.14,
 }
 
 const chatBubbleStyleSchema = Schema.Literals(["default", "bubbles", "cards", "minimal"])
@@ -1607,6 +1626,14 @@ export const {
         setFollowUpBehavior(value: FollowUpBehavior) {
           setStore("general", "followUpBehavior", value)
         },
+        voiceLanguage: createMemo((): VoiceLanguagePreference => normalizeVoiceLanguagePreference(store.general?.voiceLanguage)),
+        setVoiceLanguage(value: VoiceLanguagePreference) {
+          setStore("general", "voiceLanguage", normalizeVoiceLanguagePreference(value))
+        },
+        voiceModel: createMemo((): VoiceModelPreset => normalizeVoiceModelPreset(store.general?.voiceModel)),
+        setVoiceModel(value: VoiceModelPreset) {
+          setStore("general", "voiceModel", normalizeVoiceModelPreset(value))
+        },
       },
       visibility: {
         customAgents: showCustomAgents,
@@ -1822,7 +1849,7 @@ export const {
             vibrancy: clampRange(current?.vibrancy, 1, 2.4, DEFAULT_LIQUID_GLASS.vibrancy),
             highlight: clampRange(current?.highlight, 0, 1, DEFAULT_LIQUID_GLASS.highlight),
             dispersion: clampRange(current?.dispersion, 0, 1, DEFAULT_LIQUID_GLASS.dispersion),
-            tintOpacity: clampRange(current?.tintOpacity, 0.05, 0.65, DEFAULT_LIQUID_GLASS.tintOpacity),
+            tintOpacity: clampRange(current?.tintOpacity, 0.02, 0.65, DEFAULT_LIQUID_GLASS.tintOpacity),
           }
         },
         setLiquidGlass(patch: Partial<LiquidGlassSetting>) {
@@ -1843,7 +1870,7 @@ export const {
             vibrancy: clampRange(patch.vibrancy ?? prev?.vibrancy, 1, 2.4, DEFAULT_LIQUID_GLASS.vibrancy),
             highlight: clampRange(patch.highlight ?? prev?.highlight, 0, 1, DEFAULT_LIQUID_GLASS.highlight),
             dispersion: clampRange(patch.dispersion ?? prev?.dispersion, 0, 1, DEFAULT_LIQUID_GLASS.dispersion),
-            tintOpacity: clampRange(patch.tintOpacity ?? prev?.tintOpacity, 0.05, 0.65, DEFAULT_LIQUID_GLASS.tintOpacity),
+            tintOpacity: clampRange(patch.tintOpacity ?? prev?.tintOpacity, 0.02, 0.65, DEFAULT_LIQUID_GLASS.tintOpacity),
           }
 
           setStore("appearance", "liquidGlass", next)

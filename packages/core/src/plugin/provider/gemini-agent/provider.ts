@@ -18,44 +18,105 @@ const DEFAULT_OUTPUT = 65_536
 export interface GeminiModelSpec {
   readonly id: string
   readonly name: string
+  readonly family: string
+  readonly releaseDate: string
   readonly description?: string
   readonly context: number
   readonly output: number
 }
 
-const FALLBACK_MODELS: readonly GeminiModelSpec[] = [
+const CURATED_MODELS: readonly GeminiModelSpec[] = [
   {
     id: "auto",
     name: "Auto (Gemini Engine)",
+    family: "gemini-auto",
+    releaseDate: "2026-09-02",
     description: "Automatically routes between Gemini Pro and Flash based on the task",
     context: DEFAULT_CONTEXT,
     output: DEFAULT_OUTPUT,
   },
   {
-    id: "gemini-2.5-pro",
-    name: "Gemini 2.5 Pro",
+    id: "gemini-3.8-flash",
+    name: "Gemini 3.8 Flash",
+    family: "gemini-flash",
+    releaseDate: "2026-09-02",
     context: DEFAULT_CONTEXT,
     output: DEFAULT_OUTPUT,
   },
   {
-    id: "gemini-2.5-flash",
-    name: "Gemini 2.5 Flash",
+    id: "gemini-3.1-pro-preview",
+    name: "Gemini 3.1 Pro",
+    family: "gemini-pro",
+    releaseDate: "2026-02-19",
     context: DEFAULT_CONTEXT,
     output: DEFAULT_OUTPUT,
   },
   {
     id: "gemini-3.5-flash",
     name: "Gemini 3.5 Flash",
+    family: "gemini-flash",
+    releaseDate: "2026-05-19",
+    context: DEFAULT_CONTEXT,
+    output: DEFAULT_OUTPUT,
+  },
+  {
+    id: "gemini-3-pro-preview",
+    name: "Gemini 3 Pro",
+    family: "gemini-pro",
+    releaseDate: "2025-11-18",
+    context: DEFAULT_CONTEXT,
+    output: DEFAULT_OUTPUT,
+  },
+  {
+    id: "gemini-3-flash-preview",
+    name: "Gemini 3 Flash",
+    family: "gemini-flash",
+    releaseDate: "2025-12-17",
+    context: DEFAULT_CONTEXT,
+    output: DEFAULT_OUTPUT,
+  },
+  {
+    id: "gemini-3.5-flash-lite",
+    name: "Gemini 3.5 Flash Lite",
+    family: "gemini-flash-lite",
+    releaseDate: "2026-07-21",
     context: DEFAULT_CONTEXT,
     output: DEFAULT_OUTPUT,
   },
   {
     id: "gemini-3.1-flash-lite",
     name: "Gemini 3.1 Flash Lite",
+    family: "gemini-flash-lite",
+    releaseDate: "2026-05-07",
+    context: DEFAULT_CONTEXT,
+    output: DEFAULT_OUTPUT,
+  },
+  {
+    id: "gemini-2.5-pro",
+    name: "Gemini 2.5 Pro",
+    family: "gemini-pro",
+    releaseDate: "2025-06-17",
+    context: DEFAULT_CONTEXT,
+    output: DEFAULT_OUTPUT,
+  },
+  {
+    id: "gemini-2.5-flash",
+    name: "Gemini 2.5 Flash",
+    family: "gemini-flash",
+    releaseDate: "2025-06-17",
     context: DEFAULT_CONTEXT,
     output: DEFAULT_OUTPUT,
   },
 ]
+
+const CURATED_BY_ID = new Map(CURATED_MODELS.map((spec) => [spec.id, spec]))
+
+function inferFamily(id: string): string {
+  if (id === "auto" || id.startsWith("auto-")) return "gemini-auto"
+  if (id.includes("flash-lite")) return "gemini-flash-lite"
+  if (id.includes("flash")) return "gemini-flash"
+  return "gemini-pro"
+}
 
 const CliModelListSchema = Schema.fromJsonString(
   Schema.Array(
@@ -107,15 +168,30 @@ function parseCliModelsOutput(stdout: string): GeminiModelSpec[] {
       typeof row.contextLimits?.outputTokens === "number" && row.contextLimits.outputTokens > 0
         ? Math.floor(row.contextLimits.outputTokens)
         : DEFAULT_OUTPUT
+    const known = CURATED_BY_ID.get(id)
     parsed.push({
       id,
-      name: formatModelDisplayName(id, row.displayName ?? row.name ?? id),
-      ...(row.description?.trim() ? { description: row.description.trim() } : {}),
+      name: known?.name ?? formatModelDisplayName(id, row.displayName ?? row.name ?? id),
+      family: known?.family ?? inferFamily(id),
+      releaseDate: known?.releaseDate ?? "2026-09-02",
+      ...((row.description?.trim() || known?.description)
+        ? { description: row.description?.trim() || known?.description }
+        : {}),
       context,
       output,
     })
   }
   return parsed
+}
+
+export function mergeCatalogModels(live: readonly GeminiModelSpec[]): readonly GeminiModelSpec[] {
+  const byId = new Map<string, GeminiModelSpec>()
+  for (const spec of CURATED_MODELS) byId.set(spec.id, spec)
+  for (const spec of live) {
+    const curated = byId.get(spec.id)
+    byId.set(spec.id, curated ? { ...curated, context: spec.context, output: spec.output } : spec)
+  }
+  return [...byId.values()]
 }
 
 export async function fetchLiveCatalogModels(): Promise<readonly GeminiModelSpec[]> {
@@ -147,27 +223,22 @@ export async function fetchLiveCatalogModels(): Promise<readonly GeminiModelSpec
       resolve(code === 0 ? out : undefined)
     })
   })
-  if (!stdout) return FALLBACK_MODELS
+  if (!stdout) return CURATED_MODELS
 
   const live = parseCliModelsOutput(stdout)
-  if (live.length === 0) return FALLBACK_MODELS
-
-  // Keep Gemini 2.5 Flash selectable even when CLI only highlights 3.5 Flash by default.
-  const has25Flash = live.some((m) => m.id === "gemini-2.5-flash")
-  if (!has25Flash) {
-    const fallback25Flash = FALLBACK_MODELS.find((m) => m.id === "gemini-2.5-flash")
-    if (fallback25Flash) return [...live, fallback25Flash]
-  }
-  return live
+  return mergeCatalogModels(live)
 }
 
 function toModelInfo(spec: GeminiModelSpec): Model.Info {
   const defaults = Model.Info.default(ID, Model.ID.make(spec.id))
+  const releasedMs = Date.parse(spec.releaseDate)
   return {
     ...defaults,
     modelID: Model.ID.make(spec.id),
     canonical: Provider.ID.google,
+    family: Model.Family.make(spec.family),
     name: spec.name,
+    time: { released: Number.isFinite(releasedMs) ? releasedMs : 0 },
     limit: { context: spec.context, output: spec.output },
     capabilities: {
       tools: true,
@@ -179,7 +250,7 @@ function toModelInfo(spec: GeminiModelSpec): Model.Info {
 }
 
 export const register = Effect.fn("GeminiProvider.register")(function* (ctx: Context) {
-  let models: readonly GeminiModelSpec[] = FALLBACK_MODELS
+  let models: readonly GeminiModelSpec[] = CURATED_MODELS
 
   yield* ctx.provider.transform((editor) => {
     editor.add({
@@ -196,7 +267,7 @@ export const register = Effect.fn("GeminiProvider.register")(function* (ctx: Con
   })
 
   const refresh = Effect.fn("GeminiProvider.refresh")(function* () {
-    const live = yield* Effect.promise(fetchLiveCatalogModels).pipe(Effect.orElseSucceed(() => FALLBACK_MODELS))
+    const live = yield* Effect.promise(fetchLiveCatalogModels).pipe(Effect.orElseSucceed(() => CURATED_MODELS))
     if (live.length === 0) return
     models = live
     yield* ctx.provider.reload()

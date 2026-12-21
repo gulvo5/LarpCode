@@ -106,6 +106,12 @@
     );
   }
 
+  /* When Liquid Glass is enabled, keep scrolled messages visible behind the floating composer so the lens refracts them. */
+  :root[data-liquid-glass="active"] [data-slot="session-timeline-scroll"] > .scroll-view__viewport {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
   [data-slot="session-timeline-scroll"] > .scroll-view__viewport:has(> [data-slot="session-header-inset"]) {
     scroll-padding-block-start: calc(var(--sticky-accordion-top, 0px) + 16px);
   }

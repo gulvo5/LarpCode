@@ -1,0 +1,14 @@
+{
+  "appId": "rocks.larpcode.ios",
+  "appName": "LarpCode",
+  "webDir": "www",
+  "server": {
+    "iosScheme": "capacitor",
+    "hostname": "localhost"
+  },
+  "ios": {
+    "contentInset": "never",
+    "allowsLinkPreview": false,
+    "scrollEnabled": true
+  }
+}

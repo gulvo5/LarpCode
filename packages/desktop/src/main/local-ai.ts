@@ -682,6 +682,7 @@ async function scanLocalGgufFiles(): Promise<LocalGgufFileInfo[]> {
     path.join(home, ".larpcode", "models"),
     path.join(home, ".cache", "huggingface", "hub"),
     path.join(home, "Models"),
+    ...(process.platform === "win32" ? ["D:\\Models", "D:\\LMStudio", "D:\\AI\\Models", "C:\\Models"] : []),
   ]
 
   const found: LocalGgufFileInfo[] = []
@@ -965,24 +966,39 @@ export const fetchHuggingFaceModels = (input?: {
   Effect.promise(async () => {
     const expand = "expand[]=downloads&expand[]=likes&expand[]=tags&expand[]=gguf&expand[]=siblings"
     const search = input?.search?.trim() ?? ""
-    const limit = Math.max(8, Math.min(48, input?.limit ?? 36))
+    const limit = Math.max(8, Math.min(96, input?.limit ?? 48))
 
     if (search) {
       const sortParam = input?.sort === "trending" ? "trendingScore" : "downloads"
-      const url = `https://huggingface.co/api/models?search=${encodeURIComponent(search)}&filter=gguf&sort=${sortParam}&direction=-1&limit=${limit}&${expand}`
-      const rows = await fetchHfApiList(url)
-      return rows.toSorted((a, b) => b.downloads - a.downloads)
+      const [byPrimary, byLikes] = await Promise.all([
+        fetchHfApiList(
+          `https://huggingface.co/api/models?search=${encodeURIComponent(search)}&filter=gguf&sort=${sortParam}&direction=-1&limit=${limit}&${expand}`,
+        ),
+        fetchHfApiList(
+          `https://huggingface.co/api/models?search=${encodeURIComponent(search)}&filter=gguf&sort=likes&direction=-1&limit=${limit}&${expand}`,
+        ),
+      ])
+      const seen = new Map<string, LocalHuggingFaceModel>()
+      for (const item of [...byPrimary, ...byLikes]) {
+        if (HF_NOISY_REPO_RE.test(item.id)) continue
+        const prev = seen.get(item.id)
+        if (!prev || item.downloads > prev.downloads) seen.set(item.id, item)
+      }
+      return [...seen.values()]
+        .toSorted((a, b) => b.downloads + b.likes * 150 - (a.downloads + a.likes * 150))
+        .slice(0, limit)
     }
 
     if (cachedHfDefault && cachedHfDefault.expiresAt > Date.now()) {
-      return cachedHfDefault.items
+      return cachedHfDefault.items.slice(0, limit)
     }
 
     const urls = [
-      `https://huggingface.co/api/models?author=unsloth&filter=gguf,conversational&sort=trendingScore&direction=-1&limit=24&${expand}`,
-      `https://huggingface.co/api/models?filter=gguf,conversational&sort=downloads&direction=-1&limit=20&${expand}`,
-      `https://huggingface.co/api/models?author=unsloth&search=qwen3&filter=gguf,conversational&sort=downloads&direction=-1&limit=16&${expand}`,
-      `https://huggingface.co/api/models?author=unsloth&search=deepseek&filter=gguf,conversational&sort=downloads&direction=-1&limit=14&${expand}`,
+      `https://huggingface.co/api/models?author=unsloth&filter=gguf,conversational&sort=trendingScore&direction=-1&limit=40&${expand}`,
+      `https://huggingface.co/api/models?filter=gguf,conversational&sort=downloads&direction=-1&limit=40&${expand}`,
+      `https://huggingface.co/api/models?filter=gguf,conversational&sort=likes&direction=-1&limit=32&${expand}`,
+      `https://huggingface.co/api/models?author=unsloth&search=qwen3&filter=gguf,conversational&sort=downloads&direction=-1&limit=24&${expand}`,
+      `https://huggingface.co/api/models?author=unsloth&search=deepseek&filter=gguf,conversational&sort=downloads&direction=-1&limit=20&${expand}`,
     ]
 
     const batches = await Promise.all(urls.map((u) => fetchHfApiList(u)))
@@ -992,7 +1008,7 @@ export const fetchHuggingFaceModels = (input?: {
       for (const item of batch) {
         if (HF_NOISY_REPO_RE.test(item.id)) continue
         const trusted = HF_TRUSTED_AUTHORS.has(item.author.toLowerCase())
-        if (!trusted && item.downloads < 500_000) continue
+        if (!trusted && item.downloads < 250_000) continue
         const existing = byId.get(item.id)
         if (!existing || item.downloads > existing.downloads) {
           byId.set(item.id, item)
@@ -1000,24 +1016,24 @@ export const fetchHuggingFaceModels = (input?: {
       }
     }
 
-    // Deduplicate overlapping mirror repos of the same model while prioritizing official/trusted quantizers.
+    // Deduplicate overlapping mirror repos of the same model while ranking highest downloads and likes first.
     const bestByModel = new Map<string, LocalHuggingFaceModel>()
-    const scoreAuthor = (m: LocalHuggingFaceModel) =>
-      (HF_TRUSTED_AUTHORS.has(m.author.toLowerCase()) ? 1_000_000_000 : 0) + m.downloads + m.likes * 150
+    const scoreModel = (m: LocalHuggingFaceModel) =>
+      (HF_TRUSTED_AUTHORS.has(m.author.toLowerCase()) ? 250_000 : 0) + m.downloads + m.likes * 200
 
     for (const item of byId.values()) {
       const key = baseRepoKey(item.id)
       const prev = bestByModel.get(key)
-      if (!prev || scoreAuthor(item) > scoreAuthor(prev)) {
+      if (!prev || scoreModel(item) > scoreModel(prev)) {
         bestByModel.set(key, item)
       }
     }
 
-    const items = [...bestByModel.values()].toSorted((a, b) => scoreAuthor(b) - scoreAuthor(a)).slice(0, limit)
+    const items = [...bestByModel.values()].toSorted((a, b) => scoreModel(b) - scoreModel(a)).slice(0, 96)
     if (items.length > 0) {
       cachedHfDefault = { expiresAt: Date.now() + 5 * 60_000, items }
     }
-    return items
+    return items.slice(0, limit)
   })
 
 async function downloadFileWithProgress(

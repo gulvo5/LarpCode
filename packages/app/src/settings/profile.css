@@ -1084,22 +1084,6 @@
   max-width: 100%;
 }
 
-.profile-devcard-frame {
-  overflow: hidden;
-  border-radius: 12px;
-  background: var(--v2-background-bg-base);
-  box-shadow: inset 0 0 0 0.5px var(--v2-border-border-muted);
-  padding: 10px;
-}
-
-.profile-devcard-preview {
-  display: block;
-  width: 100%;
-  max-width: 680px;
-  height: auto;
-  border-radius: 10px;
-}
-
 .profile-album-title-group {
   display: flex;
   align-items: center;
@@ -1215,7 +1199,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .profile-album-lightbox {

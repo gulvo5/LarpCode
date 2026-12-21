@@ -53,6 +53,17 @@ export const EgressAccountState = Schema.Struct({
 }).annotate({ identifier: "Egress.AccountState" })
 export type EgressAccountState = typeof EgressAccountState.Type
 
+export const EgressHostRateLimitState = Schema.Struct({
+  host: Schema.String,
+  /** The adaptive pacing gap learned for this host from observed x-ratelimit headers. */
+  pacingMs: Schema.Number,
+  limit: Schema.Number,
+  remaining: Schema.NullOr(Schema.Number),
+  resetAt: Schema.NullOr(Schema.Number),
+  at: Schema.Number,
+}).annotate({ identifier: "Egress.HostRateLimitState" })
+export type EgressHostRateLimitState = typeof EgressHostRateLimitState.Type
+
 export const EgressFingerprintPreset = Schema.Literals([
   "chrome",
   "firefox",
@@ -102,6 +113,7 @@ export const EgressState = Schema.Struct({
   hostPacingMs: Schema.Number,
   circuitThreshold: Schema.Number,
   circuitCooldownMs: Schema.Number,
+  rateLimits: Schema.Array(EgressHostRateLimitState),
   accountTokens: Schema.Number,
   accounts: Schema.Array(EgressAccountState),
   stats: Schema.Struct({

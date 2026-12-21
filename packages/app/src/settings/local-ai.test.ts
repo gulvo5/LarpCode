@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test"
-import type { LocalHardwareProfile } from "@/runtime/platform/platform"
+import type { LocalHardwareProfile, LocalImageModel } from "@/runtime/platform/platform"
+import {
+  applyActiveLoraToPrompt,
+  detectLocalImageGenerationRequest,
+  formatImageReplayPrompt,
+  parseImagePromptModifiers,
+} from "../composer/local-image-intent"
 import { analyzeWithLlmFit } from "./llmfit-engine"
 import {
   buildCatalogEntryFromHfModel,
@@ -7,6 +13,17 @@ import {
   evaluateLocalHardwareCatalog,
   isLocalProviderEndpoint,
 } from "./local-ai"
+import {
+  disableIncompatibleActiveLora,
+  filterImageModels,
+  formatActiveLoraEntries,
+  isLoraCompatibleWithCheckpoint,
+  loraTagBaseName,
+  parseActiveLoraEntries,
+  readStoredImageSettings,
+  resolveAutoPresetForModel,
+  saveStoredImageSettings,
+} from "./local-ai-image"
 
 const GIB = 1024 * 1024 * 1024
 
@@ -201,5 +218,177 @@ describe("llmfit engine port", () => {
       hw8Gb,
     )
     expect(denseEntry.quantization).toBe("Q4_K_M")
+  })
+
+  test("clears persisted active LoRA only when it matches a skipped incompatible LoRA", () => {
+    expect(loraTagBaseName("<lora:Verite_realism:0.8>")).toBe("Verite_realism")
+    expect(loraTagBaseName("Verite_realism.safetensors")).toBe("Verite_realism")
+
+    saveStoredImageSettings({
+      ...readStoredImageSettings(),
+      activeLora: "<lora:Verite_realism:0.8>",
+    })
+
+    expect(disableIncompatibleActiveLora(["OtherLora"])).toBeUndefined()
+    expect(readStoredImageSettings().activeLora).toBe("<lora:Verite_realism:0.8>")
+
+    expect(disableIncompatibleActiveLora(["Verite_realism"])).toBe("Verite_realism")
+    expect(readStoredImageSettings().activeLora).toBe("")
+  })
+
+  test("filters and ranks image catalog models by downloads, ratings, base architecture, GPU fit, and ready weights", () => {
+    const catalog: LocalImageModel[] = [
+      {
+        id: "civitai:popular",
+        source: "civitai",
+        kind: "checkpoint",
+        name: "Juggernaut XL",
+        author: "RunDiffusion",
+        baseModel: "SDXL 1.0",
+        downloads: 500_000,
+        likes: 25_000,
+        nsfw: false,
+        pageUrl: "https://civitai.com/models/1",
+        downloadUrl: "https://civitai.com/api/download/models/1",
+        fileName: "juggernaut_xl.safetensors",
+        sizeBytes: 6.4 * GIB,
+        tags: ["sdxl", "photorealistic"],
+      },
+      {
+        id: "hf:high-downloads",
+        source: "huggingface",
+        kind: "diffusion",
+        name: "FLUX.1-dev",
+        author: "black-forest-labs",
+        baseModel: "FLUX.1",
+        downloads: 900_000,
+        likes: 3_000,
+        nsfw: false,
+        pageUrl: "https://huggingface.co/bfl/flux1-dev",
+        downloadUrl: "https://huggingface.co/bfl/resolve/main/flux1-dev.safetensors",
+        fileName: "flux1-dev.safetensors",
+        sizeBytes: 22 * GIB,
+        tags: ["flux", "dit"],
+      },
+      {
+        id: "civitai:high-rating",
+        source: "civitai",
+        kind: "checkpoint",
+        name: "Hassaku XL Illustrious",
+        author: "iroha",
+        baseModel: "Illustrious",
+        downloads: 120_000,
+        likes: 40_000,
+        nsfw: false,
+        pageUrl: "https://civitai.com/models/2",
+        downloadUrl: "https://civitai.com/api/download/models/2",
+        fileName: "hassaku_illustrious.safetensors",
+        sizeBytes: 6.5 * GIB,
+        tags: ["illustrious", "anime"],
+      },
+      {
+        id: "hf:no-weight",
+        source: "huggingface",
+        kind: "checkpoint",
+        name: "SD15 Diffusers Only",
+        author: "org",
+        baseModel: "SD 1.5",
+        downloads: 1_500_000,
+        likes: 5_000,
+        nsfw: false,
+        pageUrl: "https://huggingface.co/org/sd15-diffusers",
+        tags: ["sd15"],
+      },
+    ]
+
+    const popular = filterImageModels(catalog, { source: "all", kind: "all", allowAdult: false, sort: "popular" })
+    expect(popular.map((m) => m.id)).toEqual([
+      "civitai:high-rating",
+      "civitai:popular",
+      "hf:high-downloads",
+      "hf:no-weight",
+    ])
+
+    const byDownloads = filterImageModels(catalog, { source: "all", kind: "all", allowAdult: false, sort: "downloads" })
+    expect(byDownloads[0]?.id).toBe("hf:high-downloads")
+
+    const byRating = filterImageModels(catalog, { source: "all", kind: "all", allowAdult: false, sort: "rating" })
+    expect(byRating[0]?.id).toBe("civitai:high-rating")
+
+    const illustrious = filterImageModels(catalog, {
+      source: "all",
+      kind: "all",
+      allowAdult: false,
+      baseFilter: "illustrious",
+    })
+    expect(illustrious.map((m) => m.id)).toEqual(["civitai:high-rating"])
+
+    const fitReady = filterImageModels(catalog, {
+      source: "all",
+      kind: "all",
+      allowAdult: false,
+      fitOnly: true,
+      sdCppReadyOnly: true,
+      hardware: hw8Gb,
+    })
+    expect(fitReady.map((m) => m.id)).toEqual(["civitai:high-rating", "civitai:popular"])
+  })
+
+  test("resolves checkpoint auto-presets and manages multi-LoRA weights and prompt injection", () => {
+    expect(resolveAutoPresetForModel("DreamShaper_8_pruned.safetensors", "sd15")).toMatchObject({
+      sizePresetId: "512x512",
+      steps: 24,
+      cfgScale: 7,
+    })
+    expect(resolveAutoPresetForModel("WAI-illustrious-SDXL.safetensors", "sdxl")).toMatchObject({
+      sizePresetId: "1024x1024",
+      steps: 26,
+      cfgScale: 5.5,
+    })
+    expect(resolveAutoPresetForModel("z-image-turbo.safetensors", "dit")).toMatchObject({
+      sizePresetId: "1024x1024",
+      steps: 8,
+      cfgScale: 1.5,
+    })
+
+    const multi = "<lora:Detailer:0.95> <lora:FilmGrain:0.4>"
+    expect(parseActiveLoraEntries(multi)).toEqual([
+      { name: "Detailer", weight: 0.95 },
+      { name: "FilmGrain", weight: 0.4 },
+    ])
+    expect(formatActiveLoraEntries([{ name: "Detailer", weight: 0.95 }, { name: "FilmGrain", weight: 0.4 }])).toBe(
+      multi,
+    )
+
+    expect(isLoraCompatibleWithCheckpoint("sd15", "sdxl")).toBe(false)
+    expect(isLoraCompatibleWithCheckpoint("sdxl", "sdxl")).toBe(true)
+    expect(isLoraCompatibleWithCheckpoint(undefined, "sdxl")).toBe(true)
+
+    saveStoredImageSettings({ ...readStoredImageSettings(), activeLora: multi })
+    expect(disableIncompatibleActiveLora(["Detailer"])).toBe("Detailer")
+    expect(readStoredImageSettings().activeLora).toBe("<lora:FilmGrain:0.4>")
+
+    expect(applyActiveLoraToPrompt("studio portrait, <lora:Detailer:0.95>", multi)).toBe(
+      "studio portrait, <lora:Detailer:0.95>, <lora:FilmGrain:0.4>",
+    )
+
+    expect(detectLocalImageGenerationRequest("нарисуй красивую кнопку в стиле стекла")?.prompt).toBe(
+      "красивую кнопку в стиле стекла",
+    )
+    expect(detectLocalImageGenerationRequest("нарисуй ```tsx\n<Button />\n```")).toBeUndefined()
+
+    const mods = parseImagePromptModifiers("neon cyber city --seed 424242 --strength 0.55")
+    expect(mods).toEqual({
+      prompt: "neon cyber city",
+      seed: 424242,
+      strength: 0.55,
+    })
+    expect(
+      formatImageReplayPrompt({
+        prompt: "neon cyber city --seed 111",
+        seed: 424242,
+        strength: 0.65,
+      }),
+    ).toBe("neon cyber city --seed 424242 --strength 0.65")
   })
 })

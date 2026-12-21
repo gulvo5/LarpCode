@@ -33,7 +33,9 @@ export type NotchBounds = {
 }
 
 let nextId = 1
+let nextTaskSeq = 1
 const timers = new Map<number, ReturnType<typeof setTimeout>>()
+const liveTasks = new Map<string, { readonly task: NotchLiveTask; readonly seq: number }>()
 
 const [currentNotification, setCurrentNotification] = createSignal<NotchNotificationItem | undefined>(undefined)
 const [notificationHistory, setNotificationHistory] = createSignal<readonly NotchNotificationItem[]>([])
@@ -115,12 +117,31 @@ export function clearNotchHistory() {
   setNotificationHistory([])
 }
 
+function pickLatestLiveTask(): NotchLiveTask | undefined {
+  let picked: { readonly task: NotchLiveTask; readonly seq: number } | undefined
+
+  for (const entry of liveTasks.values()) {
+    if (!picked || entry.seq > picked.seq) picked = entry
+  }
+
+  return picked?.task
+}
+
 export function setNotchLiveTask(task: NotchLiveTask | undefined) {
+  if (!task) {
+    liveTasks.clear()
+    setLiveTask(undefined)
+    return
+  }
+
+  liveTasks.set(task.id, { task, seq: nextTaskSeq++ })
   setLiveTask(task)
 }
 
 export function clearNotchLiveTask(id: string) {
-  setLiveTask((current) => (current?.id === id ? undefined : current))
+  if (!liveTasks.delete(id)) return
+
+  setLiveTask(pickLatestLiveTask())
 }
 
 export {

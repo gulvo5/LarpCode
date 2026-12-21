@@ -144,6 +144,10 @@ export type ImageModelSource = "huggingface" | "civitai" | "civitai_red"
 
 export type ImageModelKind = "checkpoint" | "lora" | "diffusion"
 
+export type ImageCatalogSort = "popular" | "downloads" | "rating"
+
+export type ImageBaseModelFilter = "all" | "sdxl" | "illustrious" | "pony" | "sd15" | "dit"
+
 export type LocalImageModel = {
   id: string
   source: ImageModelSource
@@ -165,11 +169,26 @@ export type LocalImageModel = {
   tags: string[]
 }
 
+export type ImageWeightArch = "sd15" | "sdxl" | "dit"
+
 export type LocalImageDownloadedFile = {
   name: string
   path: string
   sizeBytes: number
   kind: ImageModelKind
+  arch?: ImageWeightArch
+  external?: boolean
+  sourceLabel?: string
+}
+
+export type LocalImageLoraRecommendResult = {
+  loraName: string
+  baseModel?: string
+  arch?: ImageWeightArch
+  nsfw: boolean
+  localCheckpoint?: string
+  items: LocalImageModel[]
+  error?: string
 }
 
 export type LocalImageRuntimeProbe = {
@@ -223,9 +242,14 @@ export type LocalImageGenerateInput = {
   steps?: number
   cfgScale?: number
   seed?: number
+  initImagePath?: string
+  initImageDataUrl?: string
+  strength?: number
   forgeUrl?: string
   comfyUrl?: string
   ollamaUrl?: string
+  autoUnloadVram?: boolean
+  extraModelDirs?: readonly string[]
 }
 
 export type LocalVoicePhase =
@@ -265,6 +289,8 @@ export type LocalImageGenerateResult = {
   prompt?: string
   seed?: number
   savedPath?: string
+  model?: string
+  skippedLoras?: string[]
   error?: string
 }
 
@@ -332,6 +358,7 @@ export type GeneratedAlbumItem = {
   fileName: string
   filePath: string
   dataUrl: string
+  thumbDataUrl?: string
   prompt?: string
   engine: GeneratedAlbumEngine
   model?: string
@@ -614,6 +641,8 @@ type PlatformBase = {
     kind?: "all" | ImageModelKind
     search?: string
     allowAdult?: boolean
+    sort?: ImageCatalogSort
+    baseFilter?: ImageBaseModelFilter
     civitaiToken?: string
     limit?: number
   }): Promise<{ items: LocalImageModel[]; adultBlocked?: boolean; error?: string }>
@@ -624,6 +653,7 @@ type PlatformBase = {
     comfyUrl?: string
     ollamaUrl?: string
     modelsDir?: string
+    extraDirs?: string[]
   }): Promise<LocalImageRuntimeProbe>
 
   /** Download an image generation model file (.safetensors / .gguf) into the local models directory (desktop only) */
@@ -641,14 +671,37 @@ type PlatformBase = {
   /** Cancel active image model file download (desktop only) */
   cancelImageGenDownload?(): Promise<{ cancelled: boolean }>
 
+  /** Cancel active local image generation (desktop only) */
+  cancelImageGeneration?(): Promise<{ cancelled: boolean }>
+
+  /** Delete a downloaded local image weight inside the managed image-models folder (desktop only) */
+  deleteImageGenModel?(input: { filePath: string; modelsDir?: string }): Promise<{ ok: boolean; error?: string }>
+
+  /** Scan standard Forge / A1111 / ComfyUI / InvokeAI directories on PC for existing checkpoints & LoRAs (desktop only) */
+  discoverExternalImageModels?(input?: {
+    extraDirs?: string[]
+  }): Promise<{ dirs: string[]; files: LocalImageDownloadedFile[] }>
+
   /** Generate an image locally using Forge WebUI, ComfyUI, or an Ollama native image model (desktop only) */
   generateLocalImage?(input: LocalImageGenerateInput): Promise<LocalImageGenerateResult>
 
   /** Poll live image generation denoising / download step progress (desktop only) */
   getImageGenStatus?(): Promise<LocalImageGenStatusSnapshot>
 
+  /** Automatically finds compatible local or downloadable checkpoints for a downloaded LoRA (desktop only) */
+  recommendCheckpointsForLora?(input: {
+    loraFileName: string
+    baseModel?: string
+    arch?: ImageWeightArch
+    modelsDir?: string
+    extraModelDirs?: string[]
+    allowAdult?: boolean
+    civitaiToken?: string
+    limit?: number
+  }): Promise<LocalImageLoraRecommendResult>
+
   /** Inspect offline whisper.cpp runtime & GGML speech model readiness (desktop only) */
-  getLocalVoiceStatus?(): Promise<LocalVoiceStatus>
+  getLocalVoiceStatus?(input?: { model?: string }): Promise<LocalVoiceStatus>
 
   /** Auto-provision whisper.cpp + GGML model if missing and transcribe 16kHz WAV audio locally (desktop only) */
   transcribeLocalAudio?(input: LocalVoiceTranscribeInput): Promise<LocalVoiceTranscribeResult>

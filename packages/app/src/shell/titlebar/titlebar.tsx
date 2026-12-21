@@ -1058,7 +1058,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                       </Show>
                       <div class="flex-1" data-titlebar-tabs-spacer />
                       <Show when={!mobile() && settings.appearance.dynamicNotch()}>
-                        <div class="pointer-events-none fixed top-0 left-1/2 z-[60] flex h-9 -translate-x-1/2 items-start justify-center overflow-visible">
+                        <div class="pointer-events-none fixed top-0 left-1/2 z-[60] flex h-10 -translate-x-1/2 items-start justify-center overflow-visible">
                           <TitlebarDynamicNotch />
                         </div>
                       </Show>

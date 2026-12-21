@@ -15,7 +15,10 @@ import {
 } from "../local-ai"
 import {
   cancelImageGenDownload,
+  cancelImageGeneration,
   deleteGeneratedImage,
+  deleteImageGenModel,
+  discoverExternalImageModels,
   downloadImageGenModel,
   fetchImageGenModels,
   generateLocalImage,
@@ -23,6 +26,7 @@ import {
   getImageGenStatus,
   listGeneratedImages,
   probeImageGenRuntimes,
+  recommendCheckpointsForLora,
   setGeneratedImageNsfw,
 } from "../local-image"
 import { getLocalVoiceStatus, transcribeLocalAudio } from "../local-voice"
@@ -94,15 +98,19 @@ export const fileHandlers = FileRpcs.toLayer(
       FilesWriteDesktopBackup: (input) => writeDesktopBackup(input).pipe(Effect.orDie),
       FilesFetchImageGenModels: (input) => fetchImageGenModels(input),
       FilesProbeImageGenRuntimes: (input) => probeImageGenRuntimes(input),
+      FilesDeleteImageGenModel: (input) => deleteImageGenModel(input),
+      FilesDiscoverExternalImageModels: (input) => discoverExternalImageModels(input),
       FilesDownloadImageGenModel: (input) => downloadImageGenModel(input),
       FilesGetImageGenDownloadStatus: () => getImageGenDownloadStatus(),
       FilesCancelImageGenDownload: () => cancelImageGenDownload(),
+      FilesCancelImageGeneration: () => cancelImageGeneration(),
       FilesGenerateLocalImage: (input) => generateLocalImage(input),
       FilesGetImageGenStatus: () => getImageGenStatus(),
+      FilesRecommendCheckpointsForLora: (input) => recommendCheckpointsForLora(input),
       FilesListGeneratedImages: (input) => listGeneratedImages(input),
       FilesSetGeneratedImageNsfw: (input) => setGeneratedImageNsfw(input),
       FilesDeleteGeneratedImage: (input) => deleteGeneratedImage(input),
-      FilesGetLocalVoiceStatus: () => getLocalVoiceStatus(),
+      FilesGetLocalVoiceStatus: (input) => getLocalVoiceStatus(input),
       FilesTranscribeLocalAudio: (input) => transcribeLocalAudio(input),
     })
   }),

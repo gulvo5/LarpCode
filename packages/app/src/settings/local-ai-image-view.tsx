@@ -7,30 +7,43 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show }
 import { useLanguage } from "@/runtime/i18n/language"
 import { ExternalLink } from "@/runtime/platform/external-link"
 import {
+  type ImageBaseModelFilter,
+  type ImageCatalogSort,
   type ImageModelKind,
   type ImageModelSource,
+  type ImageWeightArch,
   type LocalHardwareProfile,
+  type LocalImageDownloadedFile,
   type LocalImageDownloadSnapshot,
+  type LocalImageLoraRecommendResult,
   type LocalImageModel,
   type LocalImageRuntimeProbe,
   usePlatform,
 } from "@/runtime/platform/platform"
+import { clearNotchLiveTask, setNotchLiveTask } from "@/shell/notifications/notch-store"
 import { showToast } from "@/shell/notifications/toast"
 import { formatDownloadCount } from "./local-ai"
 import {
+  type ActiveLoraEntry,
   DEFAULT_COMFYUI_ORIGIN,
   DEFAULT_FORGE_ORIGIN,
   estimateImageVramFit,
   FALLBACK_IMAGE_MODELS,
   filterImageModels,
+  formatActiveLoraEntries,
   formatImageFileSize,
-  formatLoraPromptTag,
   hasBlockedImageTerm,
+  IMAGE_SETTINGS_EVENT,
   IMAGE_SIZE_PRESETS,
   type ImageVramFit,
+  inferCheckpointArchFromName,
+  isLoraCompatibleWithCheckpoint,
   type LocalImageEngineChoice,
+  loraTagBaseName,
   OLLAMA_IMAGE_PRESETS,
+  parseActiveLoraEntries,
   readStoredImageSettings,
+  resolveAutoPresetForModel,
   saveStoredImageSettings,
 } from "./local-ai-image"
 
@@ -40,6 +53,13 @@ export type LocalAiImageSectionProps = {
   ollamaBusy: boolean
   onPullOllamaImage: (tag: string) => Promise<void>
   onOpenChatImageMode?: () => void
+}
+
+function archBadgeLabel(arch?: ImageWeightArch): string | undefined {
+  if (arch === "sd15") return "SD 1.5"
+  if (arch === "sdxl") return "SDXL"
+  if (arch === "dit") return "Z-Image / DiT"
+  return undefined
 }
 
 function sourceLabelKey(source: ImageModelSource) {
@@ -115,6 +135,11 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
   const [sizePresetId, setSizePresetId] = createSignal(stored.sizePresetId)
   const [steps, setSteps] = createSignal(stored.steps)
   const [cfgScale, setCfgScale] = createSignal(stored.cfgScale)
+  const [autoPreset, setAutoPreset] = createSignal(stored.autoPreset ?? true)
+  const [autoUnloadVram, setAutoUnloadVram] = createSignal(stored.autoUnloadVram ?? true)
+  const [externalDirs, setExternalDirs] = createSignal<string[]>([...(stored.externalDirs ?? [])])
+  const [scanningPc, setScanningPc] = createSignal(false)
+  const [deletingPath, setDeletingPath] = createSignal<string | undefined>(undefined)
 
   createEffect(() => {
     saveStoredImageSettings({
@@ -128,24 +153,41 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
       cfgScale: cfgScale(),
       civitaiToken: civitaiToken(),
       activeLora: activeLora(),
+      autoPreset: autoPreset(),
+      autoUnloadVram: autoUnloadVram(),
+      externalDirs: externalDirs(),
     })
   })
 
   const [source, setSource] = createSignal<"all" | ImageModelSource>("all")
   const [kind, setKind] = createSignal<"all" | ImageModelKind>("all")
+  const [baseFilter, setBaseFilter] = createSignal<ImageBaseModelFilter>("all")
+  const [sortBy, setSortBy] = createSignal<ImageCatalogSort>("popular")
+  const [fitOnly, setFitOnly] = createSignal(false)
+  const [sdCppReadyOnly, setSdCppReadyOnly] = createSignal(false)
+  const [hubLimit, setHubLimit] = createSignal(48)
   const [allowAdult, setAllowAdult] = createSignal(false)
   const [revealedIds, setRevealedIds] = createSignal<Set<string>>(new Set())
   const [searchQuery, setSearchQuery] = createSignal("")
+  const [fetchedSearch, setFetchedSearch] = createSignal("")
   const [loadingHub, setLoadingHub] = createSignal(false)
   const [hubError, setHubError] = createSignal<string | undefined>(undefined)
   const [liveItems, setLiveItems] = createSignal<LocalImageModel[]>([])
   const [hasFetchedLive, setHasFetchedLive] = createSignal(false)
+
+  type QueuedImageDownload = { readonly model: LocalImageModel; readonly pairWithLora?: string }
 
   const [downloadTask, setDownloadTask] = createSignal<LocalImageDownloadSnapshot>({
     taskId: "idle",
     phase: "idle",
     updatedAt: 0,
   })
+  const [downloadQueue, setDownloadQueue] = createSignal<QueuedImageDownload[]>([])
+  const [queueRunning, setQueueRunning] = createSignal(false)
+  const [batchLastCheckpoint, setBatchLastCheckpoint] = createSignal<string | undefined>(undefined)
+  const [batchPendingLora, setBatchPendingLora] = createSignal<string | undefined>(undefined)
+  const [findingLora, setFindingLora] = createSignal<string | undefined>(undefined)
+  const [loraRecs, setLoraRecs] = createSignal<LocalImageLoraRecommendResult | undefined>(undefined)
 
   let pollTimer: number | undefined
 
@@ -155,14 +197,24 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
     pollTimer = undefined
   }
 
+  const syncStoredLora = () => {
+    const nextLora = readStoredImageSettings().activeLora ?? ""
+    if (nextLora !== activeLora()) setActiveLora(nextLora)
+  }
+
   onCleanup(() => {
     stopDownloadPolling()
+    clearNotchLiveTask("local-image:download")
+    if (typeof window !== "undefined") {
+      window.removeEventListener(IMAGE_SETTINGS_EVENT, syncStoredLora)
+    }
   })
 
   const isDesktop = () => Boolean(platform.fetchImageGenModels && platform.probeImageGenRuntimes)
 
-  const refreshRuntimes = async () => {
+  const refreshRuntimes = async (overrideDirs?: readonly string[]) => {
     if (!platform.probeImageGenRuntimes) return
+    const nextDirs = overrideDirs ?? externalDirs()
     setProbing(true)
     try {
       const next = await platform.probeImageGenRuntimes({
@@ -170,6 +222,7 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
         comfyUrl: comfyUrl(),
         ollamaUrl: props.ollamaUrl,
         modelsDir: modelsDir() || undefined,
+        extraDirs: nextDirs.length > 0 ? [...nextDirs] : undefined,
       })
       setRuntimeProbe(next)
       if (!modelsDir() && next.modelsDir) {
@@ -185,6 +238,9 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
     nextKind = kind(),
     nextAdult = allowAdult(),
     nextSearch = searchQuery(),
+    nextSort = sortBy(),
+    nextBase = baseFilter(),
+    nextLimit = hubLimit(),
   ) => {
     const cleanSearch = nextSearch.trim()
 
@@ -207,10 +263,12 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
       const res = await platform.fetchImageGenModels({
         source: nextSource,
         kind: nextKind,
+        baseFilter: nextBase,
+        sort: nextSort,
         search: cleanSearch || undefined,
         allowAdult: nextAdult,
         civitaiToken: civitaiToken().trim() || undefined,
-        limit: 24,
+        limit: nextLimit,
       })
 
       if (res.error) {
@@ -218,6 +276,7 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
       }
 
       setLiveItems(res.items)
+      setFetchedSearch(cleanSearch)
       setHasFetchedLive(true)
     } finally {
       setLoadingHub(false)
@@ -225,6 +284,9 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
   }
 
   onMount(() => {
+    if (typeof window !== "undefined") {
+      window.addEventListener(IMAGE_SETTINGS_EVENT, syncStoredLora)
+    }
     void refreshRuntimes()
     void loadHubModels()
   })
@@ -258,26 +320,112 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
     return [...new Set([...engineList, ...downloadedCheckpoints])]
   })
 
+  const activeLoraEntries = createMemo<ActiveLoraEntry[]>(() => parseActiveLoraEntries(activeLora()))
+
+  const activeCheckpointArch = createMemo<ImageWeightArch | undefined>(() => {
+    const modelName = selectedModel().trim()
+    if (!modelName) return undefined
+    const probed = runtimeProbe()?.downloadedFiles.find(
+      (file) => file.kind !== "lora" && file.name.toLowerCase() === modelName.toLowerCase(),
+    )
+    return inferCheckpointArchFromName(modelName, probed?.arch)
+  })
+
+  const activePresetInfo = createMemo(() => resolveAutoPresetForModel(selectedModel(), activeCheckpointArch()))
+
+  const applyAutoPresetForSelection = (modelName: string, probedArch?: ImageWeightArch) => {
+    const clean = modelName.trim()
+    if (!clean) return
+    const probed =
+      probedArch ??
+      runtimeProbe()?.downloadedFiles.find(
+        (file) => file.kind !== "lora" && file.name.toLowerCase() === clean.toLowerCase(),
+      )?.arch
+    const next = resolveAutoPresetForModel(clean, probed)
+    setSizePresetId(next.sizePresetId)
+    setSteps(next.steps)
+    setCfgScale(next.cfgScale)
+  }
+
+  const handleSelectModel = (modelName: string, probedArch?: ImageWeightArch) => {
+    setSelectedModel(modelName)
+    if (autoPreset()) applyAutoPresetForSelection(modelName, probedArch)
+  }
+
+  const toggleLoraEntry = (fileName: string) => {
+    const stem = loraTagBaseName(fileName)
+    if (!stem) return
+    const entries = activeLoraEntries()
+    const exists = entries.some((entry) => entry.name.toLowerCase() === stem.toLowerCase())
+    const next = exists
+      ? entries.filter((entry) => entry.name.toLowerCase() !== stem.toLowerCase())
+      : [...entries, { name: stem, weight: 0.8 }]
+    setActiveLora(formatActiveLoraEntries(next))
+  }
+
+  const updateLoraEntryWeight = (stem: string, weight: number) => {
+    const next = activeLoraEntries().map((entry) =>
+      entry.name.toLowerCase() === stem.toLowerCase() ? { ...entry, weight } : entry,
+    )
+    setActiveLora(formatActiveLoraEntries(next))
+  }
+
+  const removeLoraEntry = (stem: string) => {
+    const next = activeLoraEntries().filter((entry) => entry.name.toLowerCase() !== stem.toLowerCase())
+    setActiveLora(formatActiveLoraEntries(next))
+  }
+
+  const downloadedNamesMap = createMemo(() => {
+    const map = new Map<string, LocalImageDownloadedFile>()
+    for (const file of runtimeProbe()?.downloadedFiles ?? []) {
+      map.set(file.name.toLowerCase(), file)
+    }
+    return map
+  })
+
+  const ollamaImageTagSet = createMemo(() => new Set((runtimeProbe()?.ollamaImageModels ?? []).map((m) => m.toLowerCase())))
+
   createEffect(() => {
     const options = runtimeModelOptions()
     if (options.length === 0) return
     const current = selectedModel().trim()
     if (!current || !options.includes(current)) {
-      setSelectedModel(options[0])
+      handleSelectModel(options[0])
     }
   })
 
   const visibleHubModels = createMemo(() => {
     const base = hasFetchedLive() ? liveItems() : FALLBACK_IMAGE_MODELS
+    const liveNeedle = hasFetchedLive() && searchQuery().trim() === fetchedSearch() ? "" : searchQuery()
     return filterImageModels(base, {
       source: source(),
       kind: kind(),
       allowAdult: allowAdult(),
-      search: hasFetchedLive() ? "" : searchQuery(),
+      search: liveNeedle,
+      sort: sortBy(),
+      baseFilter: baseFilter(),
+      fitOnly: fitOnly(),
+      sdCppReadyOnly: sdCppReadyOnly(),
+      hardware: props.hardware,
     })
   })
 
   const isDownloadBusy = createMemo(() => downloadTask().phase === "downloading")
+
+  createEffect(() => {
+    const snap = downloadTask()
+    if (snap.phase !== "downloading") {
+      clearNotchLiveTask("local-image:download")
+      return
+    }
+    setNotchLiveTask({
+      id: "local-image:download",
+      label: language.t("settings.localAi.image.download.active"),
+      detail: snap.fileName,
+      percent: typeof snap.percent === "number" ? snap.percent : undefined,
+      variant: "loading",
+    })
+  })
 
   const downloadProgressText = createMemo(() => {
     const snap = downloadTask()
@@ -289,43 +437,70 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
 
   const handleToggleAdult = (next: boolean) => {
     setAllowAdult(next)
+    setHubLimit(48)
 
     if (next) {
       setSource("civitai_red")
-      void loadHubModels("civitai_red", kind(), true, searchQuery())
+      void loadHubModels("civitai_red", kind(), true, searchQuery(), sortBy(), baseFilter(), 48)
       return
     }
 
     setRevealedIds(new Set<string>())
     setSource("all")
-    void loadHubModels("all", kind(), false, searchQuery())
+    void loadHubModels("all", kind(), false, searchQuery(), sortBy(), baseFilter(), 48)
   }
 
   const handleSelectSource = (next: "all" | ImageModelSource) => {
     setSource(next)
+    setHubLimit(48)
 
     if (next === "civitai_red") {
       if (!allowAdult()) return
-      void loadHubModels(next, kind(), true, searchQuery())
+      void loadHubModels(next, kind(), true, searchQuery(), sortBy(), baseFilter(), 48)
       return
     }
 
     if ((next === "huggingface" || next === "civitai") && allowAdult()) {
       setAllowAdult(false)
       setRevealedIds(new Set<string>())
-      void loadHubModels(next, kind(), false, searchQuery())
+      void loadHubModels(next, kind(), false, searchQuery(), sortBy(), baseFilter(), 48)
       return
     }
 
-    void loadHubModels(next, kind(), allowAdult(), searchQuery())
+    void loadHubModels(next, kind(), allowAdult(), searchQuery(), sortBy(), baseFilter(), 48)
   }
 
   const handleSelectKind = (next: "all" | ImageModelKind) => {
     setKind(next)
+    setHubLimit(48)
 
     if (source() === "civitai_red" && !allowAdult()) return
 
-    void loadHubModels(source(), next, allowAdult(), searchQuery())
+    void loadHubModels(source(), next, allowAdult(), searchQuery(), sortBy(), baseFilter(), 48)
+  }
+
+  const handleSelectBaseFilter = (next: ImageBaseModelFilter) => {
+    setBaseFilter(next)
+    setHubLimit(48)
+
+    if (source() === "civitai_red" && !allowAdult()) return
+
+    void loadHubModels(source(), kind(), allowAdult(), searchQuery(), sortBy(), next, 48)
+  }
+
+  const handleSelectSort = (next: ImageCatalogSort) => {
+    setSortBy(next)
+    setHubLimit(48)
+
+    if (source() === "civitai_red" && !allowAdult()) return
+
+    void loadHubModels(source(), kind(), allowAdult(), searchQuery(), next, baseFilter(), 48)
+  }
+
+  const handleLoadMore = () => {
+    const nextLimit = Math.min(120, hubLimit() + 48)
+    setHubLimit(nextLimit)
+    void loadHubModels(source(), kind(), allowAdult(), searchQuery(), sortBy(), baseFilter(), nextLimit)
   }
 
   const toggleRevealPreview = (modelId: string) => {
@@ -355,9 +530,125 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
     await refreshRuntimes()
   }
 
-  const handleDownloadModel = async (model: LocalImageModel) => {
-    if (!platform.downloadImageGenModel || isDownloadBusy()) return
-    if (!model.downloadUrl || !model.fileName) return
+  const handleScanPcModels = async () => {
+    if (!platform.discoverExternalImageModels || scanningPc()) return
+    setScanningPc(true)
+    try {
+      const res = await platform.discoverExternalImageModels({
+        extraDirs: externalDirs().length > 0 ? externalDirs() : undefined,
+      })
+      const merged = [...new Set([...externalDirs(), ...res.dirs])]
+      setExternalDirs(merged)
+      await refreshRuntimes(merged)
+      showToast({
+        variant: res.files.length > 0 ? "success" : "default",
+        title:
+          res.files.length > 0
+            ? language.t("settings.localAi.image.toast.pcScanned", { count: String(res.files.length) })
+            : language.t("settings.localAi.image.toast.pcScannedNone"),
+      })
+    } finally {
+      setScanningPc(false)
+    }
+  }
+
+  const handleUnlinkExternalDir = (dir: string) => {
+    const next = externalDirs().filter((item) => item !== dir)
+    setExternalDirs(next)
+    void refreshRuntimes(next)
+  }
+
+  const handleDeleteDownloadedFile = async (file: LocalImageDownloadedFile) => {
+    if (!platform.deleteImageGenModel || file.external || deletingPath()) return
+    setDeletingPath(file.path)
+    try {
+      const res = await platform.deleteImageGenModel({
+        filePath: file.path,
+        modelsDir: modelsDir() || undefined,
+      })
+      if (!res.ok) {
+        showToast({ variant: "error", title: language.t("common.requestFailed"), description: res.error })
+        return
+      }
+      if (file.kind === "lora") removeLoraEntry(loraTagBaseName(file.name))
+      if (file.kind !== "lora" && selectedModel() === file.name) setSelectedModel("")
+      await refreshRuntimes()
+      showToast({ variant: "default", title: language.t("settings.localAi.image.toast.deleted") })
+    } finally {
+      setDeletingPath(undefined)
+    }
+  }
+
+  const pairLoraWithCheckpoint = (loraFileName: string, checkpointFileName: string, displayName?: string) => {
+    handleSelectModel(checkpointFileName)
+    const stem = loraTagBaseName(loraFileName)
+    if (stem) {
+      const current = activeLoraEntries()
+      const has = current.some((entry) => entry.name.toLowerCase() === stem.toLowerCase())
+      if (!has) setActiveLora(formatActiveLoraEntries([...current, { name: stem, weight: 0.8 }]))
+    }
+    showToast({
+      variant: "success",
+      icon: "circle-check",
+      title: language.t("settings.localAi.image.loraRec.pairedToast", {
+        lora: displayName ?? stem,
+        checkpoint: checkpointFileName,
+      }),
+    })
+  }
+
+  const runAutoPickForLora = async (input: {
+    readonly fileName: string
+    readonly displayName?: string
+    readonly baseModel?: string
+    readonly arch?: ImageWeightArch
+    readonly allowAdultHint?: boolean
+    readonly keepPanelOpen?: boolean
+  }) => {
+    if (!platform.recommendCheckpointsForLora) return
+    setFindingLora(input.fileName)
+    try {
+      const rec = await platform.recommendCheckpointsForLora({
+        loraFileName: input.fileName,
+        baseModel: input.baseModel,
+        arch: input.arch,
+        modelsDir: modelsDir() || undefined,
+        extraModelDirs: externalDirs().length > 0 ? externalDirs() : undefined,
+        allowAdult: Boolean(allowAdult() || input.allowAdultHint),
+        civitaiToken: civitaiToken().trim() || undefined,
+        limit: 8,
+      })
+
+      if (rec.localCheckpoint) {
+        pairLoraWithCheckpoint(input.fileName, rec.localCheckpoint, input.displayName)
+        if (!input.keepPanelOpen) {
+          setLoraRecs(undefined)
+          return
+        }
+      }
+
+      setLoraRecs(rec)
+      if (!rec.localCheckpoint) {
+        const baseLabel = rec.baseModel || archBadgeLabel(rec.arch) || "Checkpoint"
+        showToast({
+          title: language.t("settings.localAi.toast.modelReady", {
+            model: input.displayName ?? loraTagBaseName(input.fileName),
+          }),
+          description: language.t("settings.localAi.image.toast.loraNeedsCheckpoint", {
+            lora: input.displayName ?? loraTagBaseName(input.fileName),
+            base: baseLabel,
+          }),
+        })
+      }
+    } finally {
+      setFindingLora(undefined)
+    }
+  }
+
+  const runSingleDownloadItem = async (entry: QueuedImageDownload): Promise<boolean> => {
+    const model = entry.model
+    if (!platform.downloadImageGenModel) return false
+    if (!model.downloadUrl || !model.fileName) return false
 
     stopDownloadPolling()
     setDownloadTask({
@@ -393,27 +684,123 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
           title: language.t("common.requestFailed"),
           description: is401 ? language.t("settings.localAi.image.error.http401") : result.error,
         })
-        return
+        return false
+      }
+
+      if (result.phase === "cancelled") {
+        return false
       }
 
       if (result.phase === "completed") {
+        const savedFileName = result.fileName || model.fileName
         await refreshRuntimes()
-        if (model.kind !== "lora" && result.savedPath) {
-          setSelectedModel(model.fileName)
+        if (model.kind !== "lora" && result.savedPath && savedFileName) {
+          if (entry.pairWithLora) {
+            pairLoraWithCheckpoint(entry.pairWithLora, savedFileName)
+            setLoraRecs(undefined)
+            return true
+          }
+          const pendingLora = batchPendingLora()
+          if (pendingLora) {
+            const ckptArch = inferCheckpointArchFromName(
+              savedFileName,
+              runtimeProbe()?.downloadedFiles.find((file) => file.name.toLowerCase() === savedFileName.toLowerCase())?.arch,
+            )
+            const loraArch = runtimeProbe()?.downloadedFiles.find(
+              (file) =>
+                file.kind === "lora" &&
+                loraTagBaseName(file.name).toLowerCase() === loraTagBaseName(pendingLora).toLowerCase(),
+            )?.arch
+            if (!loraArch || !ckptArch || isLoraCompatibleWithCheckpoint(loraArch, ckptArch)) {
+              setBatchPendingLora(undefined)
+              pairLoraWithCheckpoint(pendingLora, savedFileName)
+              return true
+            }
+          }
+          handleSelectModel(savedFileName)
+          setBatchLastCheckpoint(savedFileName)
+        }
+        if (model.kind === "lora" && result.savedPath && savedFileName) {
+          const batchCkpt = batchLastCheckpoint()
+          const downloadedLoraArch = runtimeProbe()?.downloadedFiles.find(
+            (file) => file.name.toLowerCase() === savedFileName.toLowerCase(),
+          )?.arch
+          const batchCkptArch = batchCkpt
+            ? inferCheckpointArchFromName(
+                batchCkpt,
+                runtimeProbe()?.downloadedFiles.find((file) => file.name.toLowerCase() === batchCkpt.toLowerCase())?.arch,
+              )
+            : undefined
+          if (batchCkpt && isLoraCompatibleWithCheckpoint(downloadedLoraArch, batchCkptArch)) {
+            pairLoraWithCheckpoint(savedFileName, batchCkpt, model.name)
+            return true
+          }
+          const hasQueuedCheckpoint = downloadQueue().some((queued) => queued.model.kind !== "lora")
+          if (hasQueuedCheckpoint) {
+            setBatchPendingLora(savedFileName)
+          } else if (platform.recommendCheckpointsForLora) {
+            await runAutoPickForLora({
+              fileName: savedFileName,
+              displayName: model.name,
+              baseModel: model.baseModel,
+              allowAdultHint: model.nsfw || model.source === "civitai_red",
+            })
+            return true
+          }
         }
         showToast({
           variant: "success",
           icon: "circle-check",
           title: language.t("settings.localAi.toast.modelReady", { model: model.name }),
         })
+        return true
       }
+
+      return false
     } finally {
       stopDownloadPolling()
     }
   }
 
+  const handleDownloadModel = async (model: LocalImageModel, pairWithLora?: string) => {
+    if (!platform.downloadImageGenModel) return
+    if (!model.downloadUrl || !model.fileName) return
+
+    if (queueRunning() || isDownloadBusy()) {
+      const alreadyQueued = downloadQueue().some((entry) => entry.model.id === model.id)
+      if (!alreadyQueued) {
+        setDownloadQueue((prev) => [...prev, { model, pairWithLora }])
+        showToast({
+          variant: "default",
+          title: language.t("settings.localAi.image.toast.queued", { name: model.name }),
+        })
+      }
+      return
+    }
+
+    setQueueRunning(true)
+    setBatchLastCheckpoint(undefined)
+    setBatchPendingLora(undefined)
+    try {
+      let ok = await runSingleDownloadItem({ model, pairWithLora })
+
+      while (ok && downloadQueue().length > 0) {
+        const next = downloadQueue()[0]
+        setDownloadQueue((prev) => prev.slice(1))
+        ok = await runSingleDownloadItem(next)
+      }
+    } finally {
+      setQueueRunning(false)
+    }
+  }
+
+  const handleRemoveQueuedDownload = (index: number) => {
+    setDownloadQueue((prev) => prev.filter((_, i) => i !== index))
+  }
+
   const handleCancelDownload = async () => {
     if (!platform.cancelImageGenDownload) return
+    setDownloadQueue([])
     await platform.cancelImageGenDownload()
     stopDownloadPolling()
     setDownloadTask((prev) => ({ ...prev, phase: "cancelled", updatedAt: Date.now() }))
@@ -498,7 +885,7 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
               <select
                 class="local-ai-image-select"
                 value={selectedModel()}
-                onChange={(event) => setSelectedModel(event.currentTarget.value)}
+                onChange={(event) => handleSelectModel(event.currentTarget.value)}
               >
                 <For each={runtimeModelOptions()}>{(name) => <option value={name}>{name}</option>}</For>
               </select>
@@ -547,6 +934,58 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
             />
           </label>
         </div>
+
+        <div class="local-ai-image-automation-row">
+          <label class="flex items-center gap-2 text-12-regular text-v2-text-text-muted">
+            <Switch
+              checked={autoPreset()}
+              onChange={(checked) => {
+                setAutoPreset(checked)
+                if (checked && selectedModel().trim()) applyAutoPresetForSelection(selectedModel())
+              }}
+              hideLabel
+            >
+              {language.t("settings.localAi.image.autoPreset", { profile: activePresetInfo().profile })}
+            </Switch>
+            <span>{language.t("settings.localAi.image.autoPreset", { profile: activePresetInfo().profile })}</span>
+          </label>
+
+          <label class="flex items-center gap-2 text-12-regular text-v2-text-text-muted">
+            <Switch checked={autoUnloadVram()} onChange={setAutoUnloadVram} hideLabel>
+              {language.t("settings.localAi.image.autoUnloadVram")}
+            </Switch>
+            <span>{language.t("settings.localAi.image.autoUnloadVram")}</span>
+          </label>
+        </div>
+
+        <Show when={activeLoraEntries().length > 0}>
+          <div class="local-ai-lora-stack">
+            <For each={activeLoraEntries()}>
+              {(entry) => (
+                <div class="local-ai-lora-chip">
+                  <span class="text-12-medium text-v2-text-text-strong truncate">{entry.name}</span>
+                  <div class="local-ai-lora-slider-wrap">
+                    <span class="text-11-regular text-v2-text-text-muted">
+                      {language.t("settings.localAi.image.loraWeight")}: {entry.weight.toFixed(2)}
+                    </span>
+                    <input
+                      class="local-ai-lora-slider"
+                      type="range"
+                      min={0.2}
+                      max={1.5}
+                      step={0.05}
+                      value={entry.weight}
+                      onInput={(event) => updateLoraEntryWeight(entry.name, Number(event.currentTarget.value))}
+                    />
+                  </div>
+                  <Button size="small" variant="ghost" icon="close" onClick={() => removeLoraEntry(entry.name)}>
+                    {language.t("common.clear")}
+                  </Button>
+                </div>
+              )}
+            </For>
+          </div>
+        </Show>
       </div>
 
       <div class="settings-section">
@@ -680,6 +1119,17 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
                   {language.t("settings.localAi.image.modelsDir.open")}
                 </Button>
               </Show>
+              <Show when={platform.discoverExternalImageModels}>
+                <Button
+                  size="small"
+                  variant="neutral"
+                  icon="magnifying-glass-menu"
+                  disabled={scanningPc()}
+                  onClick={() => void handleScanPcModels()}
+                >
+                  {language.t("settings.localAi.image.modelsDir.scanPc")}
+                </Button>
+              </Show>
             </div>
             <div class="local-ai-url-row" ref={tokenRowRef}>
               <TextInput
@@ -700,26 +1150,64 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
             </div>
           </div>
 
+          <Show when={externalDirs().length > 0}>
+            <div class="local-ai-badges pt-1">
+              <For each={externalDirs()}>
+                {(dir) => (
+                  <div class="local-ai-external-dir-pill">
+                    <span class="text-11-regular text-v2-text-text-muted truncate">{dir}</span>
+                    <button
+                      type="button"
+                      class="text-11-regular text-v2-text-text-muted hover:text-v2-text-text-strong"
+                      onClick={() => handleUnlinkExternalDir(dir)}
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
+              </For>
+            </div>
+          </Show>
+
           <Show when={(runtimeProbe()?.downloadedFiles.length ?? 0) > 0}>
             <div class="local-ai-installed-list">
               <For each={runtimeProbe()?.downloadedFiles ?? []}>
                 {(file) => {
-                  const loraTag = () => formatLoraPromptTag(file.name)
-                  const isActiveLora = () => file.kind === "lora" && Boolean(loraTag()) && activeLora() === loraTag()
+                  const stem = () => loraTagBaseName(file.name)
+                  const isActiveLora = () =>
+                    file.kind === "lora" &&
+                    Boolean(stem()) &&
+                    activeLoraEntries().some((entry) => entry.name.toLowerCase() === stem().toLowerCase())
                   const isActiveCheckpoint = () => file.kind !== "lora" && selectedModel() === file.name
+                  const archLabel = () => archBadgeLabel(file.arch)
+                  const loraMismatch = () =>
+                    file.kind === "lora" && !isLoraCompatibleWithCheckpoint(file.arch, activeCheckpointArch())
 
                   return (
                     <div class="local-ai-installed-item">
-                      <div class="flex min-w-0 items-center gap-2">
+                      <div class="flex min-w-0 flex-wrap items-center gap-1.5">
                         <Badge>{language.t(kindLabelKey(file.kind))}</Badge>
+                        <Show when={archLabel()}>{(label) => <Badge>{label()}</Badge>}</Show>
+                        <Show when={file.external}>
+                          <Badge>{file.sourceLabel || language.t("settings.localAi.image.badge.external")}</Badge>
+                        </Show>
+                        <Show when={loraMismatch() && activeCheckpointArch()}>
+                          {(ckptArch) => (
+                            <Badge variant="danger">
+                              {language.t("settings.localAi.image.badge.loraMismatch", {
+                                arch: archBadgeLabel(ckptArch()) ?? ckptArch().toUpperCase(),
+                              })}
+                            </Badge>
+                          )}
+                        </Show>
                         <span class="text-12-medium text-v2-text-text-strong truncate">{file.name}</span>
                       </div>
                       <div class="local-ai-model-actions">
-                        <Show when={file.kind === "lora" && loraTag()}>
+                        <Show when={file.kind === "lora" && stem()}>
                           <Button
                             size="small"
                             variant={isActiveLora() ? "contrast" : "neutral"}
-                            onClick={() => setActiveLora((prev) => (prev === loraTag() ? "" : loraTag()))}
+                            onClick={() => toggleLoraEntry(file.name)}
                           >
                             {language.t(
                               isActiveLora()
@@ -727,12 +1215,33 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
                                 : "settings.localAi.image.action.toggleLora",
                             )}
                           </Button>
+                          <Show when={platform.recommendCheckpointsForLora}>
+                            <Button
+                              size="small"
+                              variant="neutral"
+                              icon="magnifying-glass-menu"
+                              disabled={findingLora() === file.name}
+                              onClick={() =>
+                                void runAutoPickForLora({
+                                  fileName: file.name,
+                                  arch: file.arch,
+                                  keepPanelOpen: true,
+                                })
+                              }
+                            >
+                              {language.t(
+                                findingLora() === file.name
+                                  ? "settings.localAi.image.action.findingCheckpoint"
+                                  : "settings.localAi.image.action.findCheckpoint",
+                              )}
+                            </Button>
+                          </Show>
                         </Show>
                         <Show when={file.kind !== "lora"}>
                           <Button
                             size="small"
                             variant={isActiveCheckpoint() ? "contrast" : "neutral"}
-                            onClick={() => setSelectedModel(file.name)}
+                            onClick={() => handleSelectModel(file.name, file.arch)}
                           >
                             {language.t(
                               isActiveCheckpoint()
@@ -740,6 +1249,16 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
                                 : "settings.localAi.image.action.useModel",
                             )}
                           </Button>
+                        </Show>
+                        <Show when={!file.external && platform.deleteImageGenModel}>
+                          <Button
+                            size="small"
+                            variant="ghost"
+                            icon="trash"
+                            disabled={deletingPath() === file.path}
+                            aria-label={language.t("settings.localAi.image.action.deleteWeight")}
+                            onClick={() => void handleDeleteDownloadedFile(file)}
+                          />
                         </Show>
                         <span class="text-11-regular text-v2-text-text-muted">{formatImageFileSize(file.sizeBytes)}</span>
                       </div>
@@ -751,6 +1270,105 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
           </Show>
         </div>
       </div>
+
+      <Show when={loraRecs()}>
+        {(rec) => (
+          <div class="local-ai-card local-ai-card--featured">
+            <div class="local-ai-card-header">
+              <div class="flex min-w-0 flex-1 flex-col gap-1">
+                <div class="local-ai-card-title-row">
+                  <Icon name="magnifying-glass-menu" size="small" />
+                  <span class="local-ai-card-title">
+                    {language.t("settings.localAi.image.loraRec.title", { lora: loraTagBaseName(rec().loraName) })}
+                  </span>
+                  <Show when={rec().baseModel || archBadgeLabel(rec().arch)}>
+                    {(base) => <Badge>{base()}</Badge>}
+                  </Show>
+                </div>
+                <p class="local-ai-card-desc">
+                  {language.t("settings.localAi.image.loraRec.baseModel", {
+                    base: rec().baseModel || archBadgeLabel(rec().arch) || "Checkpoint",
+                  })}
+                </p>
+              </div>
+              <div class="local-ai-model-actions">
+                <Show when={rec().localCheckpoint}>
+                  {(localName) => (
+                    <Button
+                      size="small"
+                      variant="contrast"
+                      onClick={() => {
+                        pairLoraWithCheckpoint(rec().loraName, localName())
+                        setLoraRecs(undefined)
+                      }}
+                    >
+                      {language.t("settings.localAi.image.loraRec.useAndPair", { checkpoint: localName() })}
+                    </Button>
+                  )}
+                </Show>
+                <Button size="small" variant="ghost" icon="close" onClick={() => setLoraRecs(undefined)}>
+                  {language.t("common.close")}
+                </Button>
+              </div>
+            </div>
+
+            <Show when={rec().error}>
+              {(err) => <div class="text-12-regular text-[var(--v2-state-fg-error)]">{err()}</div>}
+            </Show>
+
+            <Show
+              when={rec().items.length > 0}
+              fallback={
+                <p class="local-ai-card-desc">
+                  {language.t("settings.localAi.image.loraRec.empty", {
+                    base: rec().baseModel || archBadgeLabel(rec().arch) || "Checkpoint",
+                  })}
+                </p>
+              }
+            >
+              <div class="local-ai-installed-list">
+                <For each={rec().items}>
+                  {(item) => {
+                    const fit = () => estimateImageVramFit(props.hardware, item.sizeBytes, item.baseModel)
+
+                    return (
+                      <div class="local-ai-installed-item">
+                        <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <div class="flex min-w-0 items-center gap-2">
+                            <span class="text-12-medium text-v2-text-text-strong truncate">{item.name}</span>
+                            <Show when={item.baseModel}>{(base) => <Badge>{base()}</Badge>}</Show>
+                            <Badge>{language.t(imageFitLabelKey(fit()))}</Badge>
+                            <Show when={item.sizeBytes}>{(bytes) => <Badge>{formatImageFileSize(bytes())}</Badge>}</Show>
+                          </div>
+                          <Show when={item.fileName}>
+                            {(fn) => <span class="text-11-regular text-v2-text-text-muted truncate">{fn()}</span>}
+                          </Show>
+                        </div>
+                        <div class="local-ai-model-actions">
+                          <ExternalLink class="text-11-regular text-v2-text-text-muted hover:underline" href={item.pageUrl}>
+                            <Icon name="arrow-up-right" size="small" />
+                          </ExternalLink>
+                          <Show when={item.downloadUrl && item.fileName}>
+                            <Button
+                              size="small"
+                              variant="contrast"
+                              icon="download"
+                              disabled={loadingHub() || !isDesktop()}
+                              onClick={() => void handleDownloadModel(item, rec().loraName)}
+                            >
+                              {language.t("settings.localAi.image.loraRec.downloadAndPair")}
+                            </Button>
+                          </Show>
+                        </div>
+                      </div>
+                    )
+                  }}
+                </For>
+              </div>
+            </Show>
+          </div>
+        )}
+      </Show>
 
       <Show when={downloadTask().phase !== "idle"}>
         <div class="local-ai-progress-card">
@@ -796,13 +1414,37 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
               </Show>
             </div>
           </Show>
+          <Show when={downloadQueue().length > 0}>
+            <div class="local-ai-queue-list">
+              <span class="text-11-regular text-v2-text-text-muted">
+                {language.t("settings.localAi.image.queue.title", { count: String(downloadQueue().length) })}:
+              </span>
+              <For each={downloadQueue()}>
+                {(queued, idx) => (
+                  <div class="local-ai-external-dir-pill">
+                    <span class="text-11-regular text-v2-text-text-strong truncate">{queued.model.name}</span>
+                    <button
+                      type="button"
+                      class="text-11-regular text-v2-text-text-muted hover:text-v2-text-text-strong"
+                      onClick={() => handleRemoveQueuedDownload(idx())}
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
+              </For>
+            </div>
+          </Show>
         </div>
       </Show>
 
       <div class="settings-section" data-settings-target="settings-local-ai-image-hub">
         <div class="local-ai-section-head">
           <div>
-            <h3 class="settings-section-title">{language.t("settings.localAi.image.hub.title")}</h3>
+            <div class="local-ai-card-title-row">
+              <h3 class="settings-section-title">{language.t("settings.localAi.image.hub.title")}</h3>
+              <Badge>{language.t("settings.localAi.image.hub.count", { count: String(visibleHubModels().length) })}</Badge>
+            </div>
             <p class="local-ai-card-desc">{language.t("settings.localAi.image.hub.description")}</p>
           </div>
           <Button
@@ -895,13 +1537,97 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
               Diffusion
             </button>
           </div>
+
+          <div class="local-ai-tabs" role="tablist">
+            <button
+              type="button"
+              class={`local-ai-tab ${baseFilter() === "all" ? "local-ai-tab--active" : ""}`}
+              onClick={() => handleSelectBaseFilter("all")}
+            >
+              {language.t("settings.localAi.image.base.all")}
+            </button>
+            <button
+              type="button"
+              class={`local-ai-tab ${baseFilter() === "sdxl" ? "local-ai-tab--active" : ""}`}
+              onClick={() => handleSelectBaseFilter("sdxl")}
+            >
+              {language.t("settings.localAi.image.base.sdxl")}
+            </button>
+            <button
+              type="button"
+              class={`local-ai-tab ${baseFilter() === "illustrious" ? "local-ai-tab--active" : ""}`}
+              onClick={() => handleSelectBaseFilter("illustrious")}
+            >
+              {language.t("settings.localAi.image.base.illustrious")}
+            </button>
+            <button
+              type="button"
+              class={`local-ai-tab ${baseFilter() === "pony" ? "local-ai-tab--active" : ""}`}
+              onClick={() => handleSelectBaseFilter("pony")}
+            >
+              {language.t("settings.localAi.image.base.pony")}
+            </button>
+            <button
+              type="button"
+              class={`local-ai-tab ${baseFilter() === "sd15" ? "local-ai-tab--active" : ""}`}
+              onClick={() => handleSelectBaseFilter("sd15")}
+            >
+              {language.t("settings.localAi.image.base.sd15")}
+            </button>
+            <button
+              type="button"
+              class={`local-ai-tab ${baseFilter() === "dit" ? "local-ai-tab--active" : ""}`}
+              onClick={() => handleSelectBaseFilter("dit")}
+            >
+              {language.t("settings.localAi.image.base.dit")}
+            </button>
+          </div>
+
+          <div class="local-ai-tabs" role="tablist">
+            <button
+              type="button"
+              class={`local-ai-tab ${sortBy() === "popular" ? "local-ai-tab--active" : ""}`}
+              onClick={() => handleSelectSort("popular")}
+            >
+              {language.t("settings.localAi.image.sort.popular")}
+            </button>
+            <button
+              type="button"
+              class={`local-ai-tab ${sortBy() === "downloads" ? "local-ai-tab--active" : ""}`}
+              onClick={() => handleSelectSort("downloads")}
+            >
+              {language.t("settings.localAi.image.sort.downloads")}
+            </button>
+            <button
+              type="button"
+              class={`local-ai-tab ${sortBy() === "rating" ? "local-ai-tab--active" : ""}`}
+              onClick={() => handleSelectSort("rating")}
+            >
+              {language.t("settings.localAi.image.sort.rating")}
+            </button>
+            <button
+              type="button"
+              class={`local-ai-tab ${fitOnly() ? "local-ai-tab--active" : ""}`}
+              onClick={() => setFitOnly(!fitOnly())}
+            >
+              {language.t("settings.localAi.image.filter.fitGpu")}
+            </button>
+            <button
+              type="button"
+              class={`local-ai-tab ${sdCppReadyOnly() ? "local-ai-tab--active" : ""}`}
+              onClick={() => setSdCppReadyOnly(!sdCppReadyOnly())}
+            >
+              {language.t("settings.localAi.image.filter.sdCppReady")}
+            </button>
+          </div>
         </div>
 
         <form
           class="local-ai-url-row"
           onSubmit={(event) => {
             event.preventDefault()
-            void loadHubModels()
+            setHubLimit(48)
+            void loadHubModels(source(), kind(), allowAdult(), searchQuery(), sortBy(), baseFilter(), 48)
           }}
         >
           <TextInput
@@ -949,6 +1675,10 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
                 const isAdultCard = () => item.nsfw || item.source === "civitai_red"
                 const isRevealed = () => !isAdultCard() || revealedIds().has(item.id)
                 const fit = () => estimateImageVramFit(props.hardware, item.sizeBytes, item.baseModel)
+                const installedWeight = () =>
+                  item.fileName ? downloadedNamesMap().get(item.fileName.toLowerCase()) : undefined
+                const isOllamaInstalled = () =>
+                  Boolean(item.ollamaTag && ollamaImageTagSet().has(item.ollamaTag.toLowerCase()))
 
                 return (
                   <div class="local-ai-card local-ai-image-hub-card">
@@ -998,6 +1728,9 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
 
                     <div class="local-ai-badges">
                       <Badge>{language.t(sourceLabelKey(item.source))}</Badge>
+                      <Show when={installedWeight() || isOllamaInstalled()}>
+                        <Badge variant="accent">{language.t("settings.localAi.image.badge.downloaded")}</Badge>
+                      </Show>
                       <Show when={isAdultCard()}>
                         <Badge>18+</Badge>
                       </Show>
@@ -1027,12 +1760,33 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
                           </Button>
                         )}
                       </Show>
+                      <Show when={installedWeight()}>
+                        {(weight) => (
+                          <Button
+                            size="small"
+                            variant="contrast"
+                            onClick={() => {
+                              if (weight().kind === "lora") {
+                                toggleLoraEntry(weight().name)
+                                return
+                              }
+                              handleSelectModel(weight().name, weight().arch)
+                            }}
+                          >
+                            {language.t(
+                              weight().kind === "lora"
+                                ? "settings.localAi.image.action.toggleLora"
+                                : "settings.localAi.image.action.useDownloaded",
+                            )}
+                          </Button>
+                        )}
+                      </Show>
                       <Show when={item.downloadUrl && item.fileName}>
                         <Button
                           size="small"
                           variant="neutral"
                           icon="download"
-                          disabled={isDownloadBusy() || !isDesktop()}
+                          disabled={!isDesktop()}
                           onClick={() => void handleDownloadModel(item)}
                         >
                           {language.t("settings.localAi.image.action.download")}
@@ -1044,6 +1798,14 @@ export function LocalAiImageSection(props: LocalAiImageSectionProps) {
               }}
             </For>
           </div>
+
+          <Show when={hasFetchedLive() && liveItems().length >= hubLimit() && hubLimit() < 120}>
+            <div class="flex justify-center pt-2">
+              <Button size="small" variant="neutral" disabled={loadingHub() || !isDesktop()} onClick={handleLoadMore}>
+                {language.t("settings.localAi.image.hub.loadMore")}
+              </Button>
+            </div>
+          </Show>
 
           <Show when={!loadingHub() && visibleHubModels().length === 0}>
             <div class="local-ai-card">

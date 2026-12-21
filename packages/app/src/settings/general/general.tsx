@@ -16,6 +16,7 @@ import {
   useSettings,
 } from "@/settings/model"
 import { formatKeybind } from "@/shell/commands/command"
+import { VOICE_LANGUAGE_CODES, VOICE_MODEL_PRESETS, type VoiceLanguagePreference, type VoiceModelPreset } from "@/composer/voice-language"
 import { SettingsList } from "@/settings/list"
 import { SettingsRow } from "@/settings/row"
 import { createShellOptions } from "./behavior"
@@ -227,6 +228,69 @@ const LanguageSetting = () => {
   )
 }
 
+const VoiceLanguageSetting = () => {
+  const language = useLanguage()
+  const settings = useSettings()
+
+  const options = createMemo((): { value: VoiceLanguagePreference; label: string }[] =>
+    VOICE_LANGUAGE_CODES.map((code) => ({
+      value: code,
+      label:
+        code === "app"
+          ? language.t("settings.general.row.voiceLanguage.app", { language: language.label(language.locale()) })
+          : language.t(`settings.general.row.voiceLanguage.${code}`),
+    })),
+  )
+
+  return (
+    <SettingsRow
+      title={language.t("settings.general.row.voiceLanguage.title")}
+      description={language.t("settings.general.row.voiceLanguage.description")}
+    >
+      <Select
+        data-action="settings-voice-language"
+        options={options()}
+        placement="bottom-end"
+        gutter={6}
+        current={options().find((option) => option.value === settings.general.voiceLanguage()) ?? options()[0]}
+        value={(option) => option.value}
+        label={(option) => option.label}
+        onSelect={(option) => option && settings.general.setVoiceLanguage(option.value)}
+      />
+    </SettingsRow>
+  )
+}
+
+const VoiceModelSetting = () => {
+  const language = useLanguage()
+  const settings = useSettings()
+
+  const options = createMemo((): { value: VoiceModelPreset; label: string }[] =>
+    VOICE_MODEL_PRESETS.map((preset) => ({
+      value: preset,
+      label: language.t(`settings.general.row.voiceModel.${preset}`),
+    })),
+  )
+
+  return (
+    <SettingsRow
+      title={language.t("settings.general.row.voiceModel.title")}
+      description={language.t("settings.general.row.voiceModel.description")}
+    >
+      <Select
+        data-action="settings-voice-model"
+        options={options()}
+        placement="bottom-end"
+        gutter={6}
+        current={options().find((option) => option.value === settings.general.voiceModel()) ?? options()[0]}
+        value={(option) => option.value}
+        label={(option) => option.label}
+        onSelect={(option) => option && settings.general.setVoiceModel(option.value)}
+      />
+    </SettingsRow>
+  )
+}
+
 export const SettingsGeneral: Component = () => {
   const language = useLanguage()
   const platform = usePlatform()
@@ -267,6 +331,10 @@ export const SettingsGeneral: Component = () => {
           </div>
         </SettingsRow>
         <LanguageSetting />
+        <Show when={desktop()}>
+          <VoiceLanguageSetting />
+          <VoiceModelSetting />
+        </Show>
 
         <WorkspaceDestinationSetting />
         <AutoApprovePermissionsSetting />

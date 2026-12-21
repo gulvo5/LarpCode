@@ -24,6 +24,7 @@ import { WorkspaceLocationContext } from "@/workspaces/location"
 import { formatKeybind, useCommand } from "@/shell/commands/command"
 import { permissionModes, useSettings, type PermissionMode } from "@/settings/model"
 import { resolveMatchingVariant, type WorkflowProfile } from "@/settings/workflow-profiles"
+import { clearNotchLiveTask, setNotchLiveTask } from "@/shell/notifications/notch-store"
 import { showToast } from "@/shell/notifications/toast"
 import { useLanguage } from "@/runtime/i18n/language"
 import type { ComposerModel } from "./model"
@@ -37,6 +38,15 @@ import {
 } from "./voice-machine"
 import { startVoiceCapture, type ActiveVoiceCapture } from "./voice-recorder"
 import { formatVoiceTranscript } from "./voice-wav"
+import {
+  formatVoiceLanguageBadge,
+  resolveWhisperLanguage,
+  VOICE_LANGUAGE_CODES,
+  VOICE_MODEL_PRESETS,
+  whisperModelFile,
+  type VoiceLanguagePreference,
+  type VoiceModelPreset,
+} from "./voice-language"
 import {
   createModelChipState,
   selectModelChipPending,
@@ -104,7 +114,50 @@ export function Composer(props: {
     Boolean(navigator.mediaDevices?.getUserMedia) &&
     platform.transcribeLocalAudio !== undefined
 
+  const voiceLangPref = () => settings.general.voiceLanguage()
+  const voiceModelPreset = () => settings.general.voiceModel()
+  const resolvedVoiceLanguage = () => resolveWhisperLanguage(voiceLangPref(), language.locale())
+  const resolvedVoiceModelFile = () => whisperModelFile(voiceModelPreset())
+  const voiceLangBadge = () => formatVoiceLanguageBadge(voiceLangPref(), language.locale())
+
   let activeCapture: ActiveVoiceCapture | undefined
+  const [voiceNotchStatus, setVoiceNotchStatus] = createSignal<
+    { readonly phase: string; readonly percent?: number; readonly detail?: string } | undefined
+  >(undefined)
+
+  createEffect(() => {
+    const view = voiceView()
+    if (view.recording) {
+      setNotchLiveTask({
+        id: "voice:input",
+        label: language.t("notch.voice.recording"),
+        detail: voiceLangBadge(),
+        variant: "loading",
+      })
+      return
+    }
+    if (view.requesting) {
+      setNotchLiveTask({
+        id: "voice:input",
+        label: language.t("composer.voice.requesting"),
+        variant: "loading",
+      })
+      return
+    }
+    if (view.transcribing) {
+      const live = voiceNotchStatus()
+      const downloading = live?.phase === "downloading-runtime" || live?.phase === "downloading-model"
+      setNotchLiveTask({
+        id: "voice:input",
+        label: downloading ? language.t("notch.voice.downloading") : language.t("notch.voice.transcribing"),
+        detail: live?.detail || resolvedVoiceModelFile(),
+        percent: typeof live?.percent === "number" ? live.percent : undefined,
+        variant: "loading",
+      })
+      return
+    }
+    clearNotchLiveTask("voice:input")
+  })
 
   const performVoiceEffect = (effect: VoiceInputEffect) => {
     if (effect.type === "notify.error") {
@@ -175,8 +228,18 @@ export function Composer(props: {
           })
           return
         }
-        const status = await platform.getLocalVoiceStatus?.().catch(() => undefined)
-        if (status && (!status.runtimeReady || !status.modelReady)) {
+        if (wavBytes === "no-speech") {
+          showToast({
+            variant: "default",
+            icon: "microphone",
+            title: language.t("composer.voice.empty"),
+          })
+          dispatchVoice({ type: "transcribe.succeeded", attempt: effect.attempt, text: "" })
+          return
+        }
+        const targetModel = resolvedVoiceModelFile()
+        const status = await platform.getLocalVoiceStatus?.({ model: targetModel }).catch(() => undefined)
+        if (status && (!status.runtimeReady || !status.modelReady || status.activeModel !== targetModel)) {
           showToast({
             variant: "default",
             icon: "microphone",
@@ -192,7 +255,24 @@ export function Composer(props: {
           })
           return
         }
-        const result = await transcribe({ wavBytes, language: "auto" })
+        const voicePoll = platform.getLocalVoiceStatus
+          ? window.setInterval(() => {
+              void platform
+                .getLocalVoiceStatus?.({ model: targetModel })
+                .then((snap) => {
+                  if (snap) setVoiceNotchStatus({ phase: snap.phase, percent: snap.percent, detail: snap.detail })
+                })
+                .catch(() => undefined)
+            }, 350)
+          : undefined
+        const result = await transcribe({
+          wavBytes,
+          language: resolvedVoiceLanguage(),
+          model: targetModel,
+        }).finally(() => {
+          if (voicePoll !== undefined) window.clearInterval(voicePoll)
+          setVoiceNotchStatus(undefined)
+        })
         if (!result.ok) {
           dispatchVoice({
             type: "transcribe.failed",
@@ -241,7 +321,10 @@ export function Composer(props: {
     },
   ])
 
-  onCleanup(() => dispatchVoice({ type: "disposed" }))
+  onCleanup(() => {
+    clearNotchLiveTask("voice:input")
+    dispatchVoice({ type: "disposed" })
+  })
 
   createEffect(
     on(
@@ -429,7 +512,13 @@ export function Composer(props: {
               onClose={props.model.restoreFocus}
               onUnpaidClick={() => dialog.show(() => <DialogSelectModelUnpaid model={props.model.model.selection} />)}
             />
-            <Show when={providerAccountList().length > 1 || Boolean(activeAccount()?.status)}>
+            <Show
+              when={
+                providerAccountList().length > 1 ||
+                Boolean(activeAccount()?.status) ||
+                (activeProvider()?.id === "gemini-cli" && providerAccountList().length > 0)
+              }
+            >
               <ComposerAccountControl
                 providerName={activeProvider()?.name ?? modelLabel().provider ?? ""}
                 integrationID={activeIntegration()?.id}
@@ -485,6 +574,64 @@ export function Composer(props: {
                     </span>
                   </Show>
                 </Button>
+              </Tooltip>
+              <Tooltip
+                placement="top"
+                value={language.t("composer.voice.languageTooltip", { language: voiceLangBadge() })}
+              >
+                <Menu appearance="standard" gutter={6} modal={false} placement="top-start">
+                  <Menu.Trigger
+                    as={Button}
+                    type="button"
+                    data-slot="composer-voice-language"
+                    variant="ghost-muted"
+                    size="normal"
+                    aria-label={language.t("composer.voice.languageTooltip", { language: voiceLangBadge() })}
+                    class="!px-1.5 font-mono text-[11px] leading-5 tracking-wide"
+                    disabled={props.readOnly || voiceView().requesting || voiceView().transcribing}
+                  >
+                    {voiceLangBadge()}
+                  </Menu.Trigger>
+                  <Menu.Portal>
+                    <Menu.Content class="min-w-[220px]">
+                      <Menu.Group>
+                        <Menu.GroupLabel>{language.t("composer.voice.languageSection")}</Menu.GroupLabel>
+                        <Menu.RadioGroup
+                          value={voiceLangPref()}
+                          onChange={(value) => settings.general.setVoiceLanguage(value as VoiceLanguagePreference)}
+                        >
+                          <For each={[...VOICE_LANGUAGE_CODES]}>
+                            {(code) => (
+                              <Menu.RadioItem value={code} closeOnSelect>
+                                {code === "app"
+                                  ? language.t("settings.general.row.voiceLanguage.app", {
+                                      language: language.label(language.locale()),
+                                    })
+                                  : language.t(`settings.general.row.voiceLanguage.${code}`)}
+                              </Menu.RadioItem>
+                            )}
+                          </For>
+                        </Menu.RadioGroup>
+                      </Menu.Group>
+                      <Menu.Separator />
+                      <Menu.Group>
+                        <Menu.GroupLabel>{language.t("composer.voice.modelSection")}</Menu.GroupLabel>
+                        <Menu.RadioGroup
+                          value={voiceModelPreset()}
+                          onChange={(value) => settings.general.setVoiceModel(value as VoiceModelPreset)}
+                        >
+                          <For each={[...VOICE_MODEL_PRESETS]}>
+                            {(preset) => (
+                              <Menu.RadioItem value={preset} closeOnSelect>
+                                {language.t(`settings.general.row.voiceModel.${preset}`)}
+                              </Menu.RadioItem>
+                            )}
+                          </For>
+                        </Menu.RadioGroup>
+                      </Menu.Group>
+                    </Menu.Content>
+                  </Menu.Portal>
+                </Menu>
               </Tooltip>
             </Show>
             <Tooltip placement="top" value={language.t("settings.rules.description")}>

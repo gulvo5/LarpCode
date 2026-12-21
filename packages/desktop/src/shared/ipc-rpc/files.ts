@@ -389,6 +389,9 @@ const LocalImageDownloadedFileSchema = Schema.Struct({
   path: Schema.String,
   sizeBytes: Schema.Number,
   kind: ImageModelKindSchema,
+  arch: Schema.optional(Schema.Literals(["sd15", "sdxl", "dit"])),
+  external: Schema.optional(Schema.Boolean),
+  sourceLabel: Schema.optional(Schema.String),
 })
 
 const LocalImageRuntimeProbeSchema = Schema.Struct({
@@ -426,6 +429,8 @@ export const FilesFetchImageGenModels = Rpc.make("FilesFetchImageGenModels", {
     kind: Schema.optional(Schema.Literals(["all", "checkpoint", "lora", "diffusion"])),
     search: Schema.optional(Schema.String),
     allowAdult: Schema.optional(Schema.Boolean),
+    sort: Schema.optional(Schema.Literals(["popular", "downloads", "rating"])),
+    baseFilter: Schema.optional(Schema.Literals(["all", "sdxl", "illustrious", "pony", "sd15", "dit"])),
     civitaiToken: Schema.optional(Schema.String),
     limit: Schema.optional(Schema.Number),
   },
@@ -442,8 +447,30 @@ export const FilesProbeImageGenRuntimes = Rpc.make("FilesProbeImageGenRuntimes",
     comfyUrl: Schema.optional(Schema.String),
     ollamaUrl: Schema.optional(Schema.String),
     modelsDir: Schema.optional(Schema.String),
+    extraDirs: Schema.optional(Schema.Array(Schema.String)),
   },
   success: LocalImageRuntimeProbeSchema,
+})
+
+export const FilesDeleteImageGenModel = Rpc.make("FilesDeleteImageGenModel", {
+  payload: {
+    filePath: Schema.String,
+    modelsDir: Schema.optional(Schema.String),
+  },
+  success: Schema.Struct({
+    ok: Schema.Boolean,
+    error: Schema.optional(Schema.String),
+  }),
+})
+
+export const FilesDiscoverExternalImageModels = Rpc.make("FilesDiscoverExternalImageModels", {
+  payload: {
+    extraDirs: Schema.optional(Schema.Array(Schema.String)),
+  },
+  success: Schema.Struct({
+    dirs: Schema.Array(Schema.String),
+    files: Schema.Array(LocalImageDownloadedFileSchema),
+  }),
 })
 
 export const FilesDownloadImageGenModel = Rpc.make("FilesDownloadImageGenModel", {
@@ -462,6 +489,10 @@ export const FilesGetImageGenDownloadStatus = Rpc.make("FilesGetImageGenDownload
 })
 
 export const FilesCancelImageGenDownload = Rpc.make("FilesCancelImageGenDownload", {
+  success: Schema.Struct({ cancelled: Schema.Boolean }),
+})
+
+export const FilesCancelImageGeneration = Rpc.make("FilesCancelImageGeneration", {
   success: Schema.Struct({ cancelled: Schema.Boolean }),
 })
 
@@ -492,9 +523,14 @@ export const FilesGenerateLocalImage = Rpc.make("FilesGenerateLocalImage", {
     steps: Schema.optional(Schema.Number),
     cfgScale: Schema.optional(Schema.Number),
     seed: Schema.optional(Schema.Number),
+    initImagePath: Schema.optional(Schema.String),
+    initImageDataUrl: Schema.optional(Schema.String),
+    strength: Schema.optional(Schema.Number),
     forgeUrl: Schema.optional(Schema.String),
     comfyUrl: Schema.optional(Schema.String),
     ollamaUrl: Schema.optional(Schema.String),
+    autoUnloadVram: Schema.optional(Schema.Boolean),
+    extraModelDirs: Schema.optional(Schema.Array(Schema.String)),
   },
   success: Schema.Struct({
     ok: Schema.Boolean,
@@ -503,6 +539,30 @@ export const FilesGenerateLocalImage = Rpc.make("FilesGenerateLocalImage", {
     prompt: Schema.optional(Schema.String),
     seed: Schema.optional(Schema.Number),
     savedPath: Schema.optional(Schema.String),
+    model: Schema.optional(Schema.String),
+    skippedLoras: Schema.optional(Schema.Array(Schema.String)),
+    error: Schema.optional(Schema.String),
+  }),
+})
+
+export const FilesRecommendCheckpointsForLora = Rpc.make("FilesRecommendCheckpointsForLora", {
+  payload: {
+    loraFileName: Schema.String,
+    baseModel: Schema.optional(Schema.String),
+    arch: Schema.optional(Schema.Literals(["sd15", "sdxl", "dit"])),
+    modelsDir: Schema.optional(Schema.String),
+    extraModelDirs: Schema.optional(Schema.Array(Schema.String)),
+    allowAdult: Schema.optional(Schema.Boolean),
+    civitaiToken: Schema.optional(Schema.String),
+    limit: Schema.optional(Schema.Number),
+  },
+  success: Schema.Struct({
+    loraName: Schema.String,
+    baseModel: Schema.optional(Schema.String),
+    arch: Schema.optional(Schema.Literals(["sd15", "sdxl", "dit"])),
+    nsfw: Schema.Boolean,
+    localCheckpoint: Schema.optional(Schema.String),
+    items: Schema.Array(LocalImageModelSchema),
     error: Schema.optional(Schema.String),
   }),
 })
@@ -517,6 +577,9 @@ const LocalVoiceStatusSchema = Schema.Struct({
 })
 
 export const FilesGetLocalVoiceStatus = Rpc.make("FilesGetLocalVoiceStatus", {
+  payload: {
+    model: Schema.optional(Schema.String),
+  },
   success: LocalVoiceStatusSchema,
 })
 
@@ -549,6 +612,7 @@ const GeneratedAlbumItemSchema = Schema.Struct({
   fileName: Schema.String,
   filePath: Schema.String,
   dataUrl: Schema.String,
+  thumbDataUrl: Schema.optional(Schema.String),
   prompt: Schema.optional(Schema.String),
   engine: Schema.Literals(["sdcpp", "forge", "comfyui", "ollama", "unknown"]),
   model: Schema.optional(Schema.String),
@@ -673,10 +737,14 @@ export const FileRpcs = RpcGroup.make(
   FilesWriteDesktopBackup,
   FilesFetchImageGenModels,
   FilesProbeImageGenRuntimes,
+  FilesDeleteImageGenModel,
+  FilesDiscoverExternalImageModels,
   FilesDownloadImageGenModel,
   FilesGetImageGenDownloadStatus,
   FilesCancelImageGenDownload,
+  FilesCancelImageGeneration,
   FilesGenerateLocalImage,
+  FilesRecommendCheckpointsForLora,
   FilesGetImageGenStatus,
   FilesListGeneratedImages,
   FilesSetGeneratedImageNsfw,

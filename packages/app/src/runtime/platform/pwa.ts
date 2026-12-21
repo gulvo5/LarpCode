@@ -4,11 +4,22 @@ import { stripBasePath, withBasePath } from "./base-path"
 
 const LAST_ROUTE_KEY = "opencode.pwa.last-route"
 
+export function isStandaloneEnvironment(input: {
+  displayModeStandalone: boolean
+  navigatorStandalone: boolean
+  protocol: string
+}) {
+  if (input.protocol === "capacitor:" || input.protocol === "ionic:") return true
+
+  return input.displayModeStandalone || input.navigatorStandalone
+}
+
 export function isStandalone() {
-  return (
-    window.matchMedia("(display-mode: standalone)").matches ||
-    ("standalone" in navigator && navigator.standalone === true)
-  )
+  return isStandaloneEnvironment({
+    displayModeStandalone: window.matchMedia("(display-mode: standalone)").matches,
+    navigatorStandalone: "standalone" in navigator && navigator.standalone === true,
+    protocol: location.protocol,
+  })
 }
 
 export function restorePwaRoute() {

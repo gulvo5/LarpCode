@@ -113,7 +113,16 @@ type ComposerSubmitInput = {
    */
   localImage?: (
     text: string,
-    context?: { readonly sessionID?: string; readonly messageID?: string },
+    context?: {
+      readonly sessionID?: string
+      readonly messageID?: string
+      readonly images?: readonly {
+        readonly mime: string
+        readonly filename: string
+        readonly sourcePath?: string
+        readonly dataUrl?: string
+      }[]
+    },
   ) => Promise<
     | {
         readonly path: string
@@ -977,9 +986,24 @@ async function admitPrompt(
   localImage?: ComposerSubmitInput["localImage"],
 ) {
   const request = await buildSubmissionRequest(session, value)
+  const localImageAttachments =
+    localImage && request.text.trim() && value.images.length > 0
+      ? await Promise.all(
+          value.images.slice(0, 1).map(async (image) => ({
+            mime: image.mime,
+            filename: image.filename,
+            sourcePath: image.sourcePath,
+            dataUrl: image.sourcePath ? undefined : await blobDataUrl(image.blob, image.mime).catch(() => undefined),
+          })),
+        )
+      : undefined
   const generatedImage =
     localImage && request.text.trim()
-      ? await localImage(request.text, { sessionID: session.id, messageID: value.id })
+      ? await localImage(request.text, {
+          sessionID: session.id,
+          messageID: value.id,
+          ...(localImageAttachments ? { images: localImageAttachments } : {}),
+        })
       : undefined
 
   // Switching agent or model reconfigures the session immediately, and with it

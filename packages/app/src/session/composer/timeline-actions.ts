@@ -19,6 +19,7 @@ export function createTimelineActions(
   view: TimelineActionsView,
   actions: Required<Pick<SessionUserActions, "revert" | "fork" | "chooseModel" | "openAttachment">> & {
     pending: TimelinePendingActions
+    replayGeneratedImage?: SessionUserActions["replayGeneratedImage"]
   },
 ): SessionUserActions {
   const pending: PendingActions = {
@@ -43,6 +44,9 @@ export function createTimelineActions(
     },
     get chooseModel() {
       return view.isChild() ? undefined : actions.chooseModel
+    },
+    get replayGeneratedImage() {
+      return view.isChild() ? undefined : actions.replayGeneratedImage
     },
     openAttachment: actions.openAttachment,
   }

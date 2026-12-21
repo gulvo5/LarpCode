@@ -29,6 +29,7 @@ import {
 import { formatServerError } from "@/runtime/server/errors"
 import {
   CHAT_IMAGE_MODE_EVENT,
+  disableIncompatibleActiveLora,
   IMAGE_SIZE_PRESETS,
   readChatImageMode,
   readStoredImageSettings,
@@ -37,8 +38,12 @@ import {
 } from "@/settings/local-ai-image"
 import {
   applyActiveLoraToPrompt,
+  clearPendingLocalImageReplay,
   detectLocalImageGenerationRequest,
+  formatImageReplayPrompt,
   isBlockedChatImagePrompt,
+  parseImagePromptModifiers,
+  pendingLocalImageReplay,
 } from "./local-image-intent"
 import { Skill } from "@opencode/schema/skill"
 import { Session } from "@opencode/schema/session"
@@ -107,9 +112,12 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
   // A path attachment's image is read through the server, which can see both local and uploaded paths.
   const pathImages = new Map<string, Promise<string | undefined>>()
   const pathImageReads = new AbortController()
+  const activeImagePolls = new Set<number>()
   onCleanup(() => {
     abort(pathImageReads)
     pathImages.forEach((url) => void url.then((value) => value && URL.revokeObjectURL(value)))
+    for (const timer of activeImagePolls) window.clearInterval(timer)
+    activeImagePolls.clear()
   })
 
   const mode = () => prompt.mode.current()
@@ -381,24 +389,27 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
       if (!platform.generateLocalImage) return undefined
       const intent = detectLocalImageGenerationRequest(rawText, { force: localImageMode() })
       if (!intent) return undefined
-      if (isBlockedChatImagePrompt(intent.prompt)) {
+      const mods = parseImagePromptModifiers(intent.prompt)
+      const basePrompt = mods.prompt || intent.prompt
+      if (isBlockedChatImagePrompt(basePrompt)) {
         throw new Error(language.t("settings.localAi.image.error.safetyBlocked"))
       }
 
       const stored = readStoredImageSettings()
-      const fullPrompt = applyActiveLoraToPrompt(intent.prompt, stored.activeLora)
+      const fullPrompt = applyActiveLoraToPrompt(basePrompt, stored.activeLora)
+      const refImage = context?.images?.[0]
       const sessionID = context?.sessionID
       const jobId = context?.messageID ?? `img-${Date.now()}`
 
       startChatImageGeneration({
         sessionID,
         id: jobId,
-        prompt: intent.prompt,
+        prompt: basePrompt,
         engine: stored.engine === "auto" ? undefined : stored.engine,
         label: language.t("notch.image.generating"),
       })
 
-      let warmupPercent = 2
+      let warmupPercent = 1
       let lastStamp = ""
       const statusPoll = window.setInterval(() => {
         if (platform.getImageGenStatus) {
@@ -406,7 +417,7 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
             .getImageGenStatus()
             .then((snap) => {
               if (snap.phase === "idle") {
-                warmupPercent = Math.min(28, warmupPercent + 1.2)
+                warmupPercent = Math.min(12, warmupPercent + 0.8)
                 updateChatImageGeneration({
                   sessionID,
                   id: jobId,
@@ -472,6 +483,7 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
             .catch(() => undefined)
         }
       }, 240)
+      activeImagePolls.add(statusPoll)
 
       try {
         const preset =
@@ -485,12 +497,27 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
           height: preset.height,
           steps: stored.steps,
           cfgScale: stored.cfgScale,
+          ...(mods.seed !== undefined ? { seed: mods.seed } : {}),
+          ...(refImage?.sourcePath ? { initImagePath: refImage.sourcePath } : {}),
+          ...(refImage?.dataUrl ? { initImageDataUrl: refImage.dataUrl } : {}),
+          ...(mods.strength !== undefined ? { strength: mods.strength } : {}),
           forgeUrl: stored.forgeUrl,
           comfyUrl: stored.comfyUrl,
           ollamaUrl: readStoredOllamaUrl(),
+          autoUnloadVram: stored.autoUnloadVram,
+          extraModelDirs: stored.externalDirs && stored.externalDirs.length > 0 ? [...stored.externalDirs] : undefined,
         })
         if (!res.ok || !res.savedPath) {
           throw new Error(res.error || language.t("settings.localAi.image.chat.failed"))
+        }
+        if (res.skippedLoras && res.skippedLoras.length > 0) {
+          disableIncompatibleActiveLora(res.skippedLoras)
+          showToast({
+            title: language.t("settings.localAi.image.action.loraActive"),
+            description: language.t("settings.localAi.image.toast.loraSkipped", {
+              loras: res.skippedLoras.join(", "),
+            }),
+          })
         }
         return {
           path: res.savedPath,
@@ -500,6 +527,7 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
         }
       } finally {
         window.clearInterval(statusPoll)
+        activeImagePolls.delete(statusPoll)
         finishChatImageGeneration(sessionID, jobId)
       }
     },
@@ -822,6 +850,41 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
       set: setLocalImageMode,
       activeModel: () => readStoredImageSettings().model.trim(),
     },
+  })
+
+  createEffect(() => {
+    const req = pendingLocalImageReplay()
+    if (!req) return
+    clearPendingLocalImageReplay(req.id)
+    setLocalImageMode(true)
+    const content = formatImageReplayPrompt({
+      prompt: req.prompt,
+      seed: req.seed,
+      strength: req.strength,
+    })
+    prompt.set([{ type: "text", content, start: 0, end: content.length }], content.length)
+
+    if (req.initImageDataUrl || req.initImagePath) {
+      const targetDir = sdk().directory
+      void (async () => {
+        const fileName = req.initImageName || "reference.png"
+        let blob: Blob | undefined
+        if (req.initImageDataUrl) {
+          blob = await fetch(req.initImageDataUrl)
+            .then((res) => (res.ok ? res.blob() : undefined))
+            .catch(() => undefined)
+        } else if (req.initImagePath && targetDir) {
+          blob = await readLocalImage(serverSDK.api, targetDir, req.initImagePath, pathImageReads.signal).catch(
+            () => undefined,
+          )
+        }
+        if (blob) {
+          controller.addAttachments([new File([blob], fileName, { type: blob.type || "image/png" })])
+        }
+      })()
+    }
+
+    requestAnimationFrame(() => controller.restoreFocus())
   })
 
   command.register("composer-editor", () => [

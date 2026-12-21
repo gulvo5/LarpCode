@@ -2635,6 +2635,14 @@ export type ExperimentalEgressSelectOutput = {
   readonly hostPacingMs: number
   readonly circuitThreshold: number
   readonly circuitCooldownMs: number
+  readonly rateLimits: ReadonlyArray<{
+    readonly host: string
+    readonly pacingMs: number
+    readonly limit: number
+    readonly remaining: number | null
+    readonly resetAt: number | null
+    readonly at: number
+  }>
   readonly accountTokens: number
   readonly accounts: ReadonlyArray<{
     readonly index: number
@@ -2701,6 +2709,14 @@ export type ExperimentalEgressRefreshOutput = {
     readonly hostPacingMs: number
     readonly circuitThreshold: number
     readonly circuitCooldownMs: number
+    readonly rateLimits: ReadonlyArray<{
+      readonly host: string
+      readonly pacingMs: number
+      readonly limit: number
+      readonly remaining: number | null
+      readonly resetAt: number | null
+      readonly at: number
+    }>
     readonly accountTokens: number
     readonly accounts: ReadonlyArray<{
       readonly index: number
@@ -2774,6 +2790,14 @@ export type ExperimentalEgressGetOutput = {
   readonly hostPacingMs: number
   readonly circuitThreshold: number
   readonly circuitCooldownMs: number
+  readonly rateLimits: ReadonlyArray<{
+    readonly host: string
+    readonly pacingMs: number
+    readonly limit: number
+    readonly remaining: number | null
+    readonly resetAt: number | null
+    readonly at: number
+  }>
   readonly accountTokens: number
   readonly accounts: ReadonlyArray<{
     readonly index: number
@@ -2837,6 +2861,14 @@ export type ExperimentalEgressResetOutput = {
   readonly hostPacingMs: number
   readonly circuitThreshold: number
   readonly circuitCooldownMs: number
+  readonly rateLimits: ReadonlyArray<{
+    readonly host: string
+    readonly pacingMs: number
+    readonly limit: number
+    readonly remaining: number | null
+    readonly resetAt: number | null
+    readonly at: number
+  }>
   readonly accountTokens: number
   readonly accounts: ReadonlyArray<{
     readonly index: number
@@ -2937,6 +2969,14 @@ export type ExperimentalEgressUpdateOutput = {
   readonly hostPacingMs: number
   readonly circuitThreshold: number
   readonly circuitCooldownMs: number
+  readonly rateLimits: ReadonlyArray<{
+    readonly host: string
+    readonly pacingMs: number
+    readonly limit: number
+    readonly remaining: number | null
+    readonly resetAt: number | null
+    readonly at: number
+  }>
   readonly accountTokens: number
   readonly accounts: ReadonlyArray<{
     readonly index: number
@@ -3003,6 +3043,14 @@ export type ExperimentalEgressProxyOutput = {
   readonly hostPacingMs: number
   readonly circuitThreshold: number
   readonly circuitCooldownMs: number
+  readonly rateLimits: ReadonlyArray<{
+    readonly host: string
+    readonly pacingMs: number
+    readonly limit: number
+    readonly remaining: number | null
+    readonly resetAt: number | null
+    readonly at: number
+  }>
   readonly accountTokens: number
   readonly accounts: ReadonlyArray<{
     readonly index: number
@@ -3069,6 +3117,14 @@ export type ExperimentalEgressDisconnectOutput = {
   readonly hostPacingMs: number
   readonly circuitThreshold: number
   readonly circuitCooldownMs: number
+  readonly rateLimits: ReadonlyArray<{
+    readonly host: string
+    readonly pacingMs: number
+    readonly limit: number
+    readonly remaining: number | null
+    readonly resetAt: number | null
+    readonly at: number
+  }>
   readonly accountTokens: number
   readonly accounts: ReadonlyArray<{
     readonly index: number
@@ -3138,6 +3194,14 @@ export type ExperimentalEgressPublicFeedOutput = {
   readonly hostPacingMs: number
   readonly circuitThreshold: number
   readonly circuitCooldownMs: number
+  readonly rateLimits: ReadonlyArray<{
+    readonly host: string
+    readonly pacingMs: number
+    readonly limit: number
+    readonly remaining: number | null
+    readonly resetAt: number | null
+    readonly at: number
+  }>
   readonly accountTokens: number
   readonly accounts: ReadonlyArray<{
     readonly index: number

@@ -21,6 +21,16 @@ export interface LocalAuthState {
   readonly expires: number
 }
 
+export interface SaveLocalAuthInput {
+  readonly accessToken: string
+  readonly refreshToken?: string
+  readonly expires: number
+  readonly scope?: string
+  readonly tokenType?: string
+  readonly idToken?: string
+  readonly email?: string
+}
+
 const OAuthCredsSchema = Schema.fromJsonString(
   Schema.Struct({
     access_token: Schema.optional(Schema.String),
@@ -32,6 +42,7 @@ const OAuthCredsSchema = Schema.fromJsonString(
 const GoogleAccountsSchema = Schema.fromJsonString(
   Schema.Struct({
     active: Schema.optional(Schema.NullOr(Schema.String)),
+    old: Schema.optional(Schema.Array(Schema.String)),
   }),
 )
 
@@ -120,6 +131,8 @@ export function geminiEnv(): NodeJS.ProcessEnv {
   // Force file-backed oauth_creds.json instead of headless OS keychain backends
   // so credentials stay detectable and reusable across LarpCode restarts.
   delete env.GEMINI_FORCE_ENCRYPTED_FILE_STORAGE
+  // Avoid double-spawning a relaunched Node wrapper that pauses piped stdin in ACP mode.
+  env.GEMINI_CLI_NO_RELAUNCH = "1"
   return env
 }
 
@@ -154,7 +167,7 @@ export async function readLocalAuthState(): Promise<LocalAuthState> {
   const refreshToken = typeof creds.refresh_token === "string" ? creds.refresh_token.trim() : ""
   const accessToken = typeof creds.access_token === "string" ? creds.access_token.trim() : ""
   const expiryRaw = typeof creds.expiry_date === "number" && Number.isFinite(creds.expiry_date) ? creds.expiry_date : 0
-  const validAccess = Boolean(accessToken) && (expiryRaw === 0 || expiryRaw > Date.now() - 60_000)
+  const validAccess = Boolean(accessToken) && (expiryRaw === 0 || expiryRaw > Date.now() + 60_000)
   const authenticated = Boolean(refreshToken) || validAccess
 
   return {
@@ -185,6 +198,42 @@ export async function ensureOAuthPersonalSettings(): Promise<void> {
   security.auth = auth
   const next = { ...existing, security }
   await writeFile(file, JSON.stringify(next, null, 2) + "\n", "utf8")
+}
+
+export async function saveLocalAuth(input: SaveLocalAuthInput): Promise<void> {
+  const dir = configDir()
+  await mkdir(dir, { recursive: true })
+
+  const existingRaw = await readFile(oauthCredsPath(), "utf8").catch(() => undefined)
+  const existingParsed = existingRaw
+    ? Option.getOrUndefined(Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))(existingRaw))
+    : undefined
+
+  const creds = {
+    ...(existingParsed ?? {}),
+    access_token: input.accessToken,
+    ...(input.refreshToken ? { refresh_token: input.refreshToken } : {}),
+    expiry_date: Math.max(0, Math.floor(input.expires)),
+    ...(input.scope ? { scope: input.scope } : {}),
+    ...(input.tokenType ? { token_type: input.tokenType } : {}),
+    ...(input.idToken ? { id_token: input.idToken } : {}),
+  }
+  await writeFile(oauthCredsPath(), JSON.stringify(creds, null, 2) + "\n", "utf8")
+
+  const cleanEmail = input.email?.trim()
+  if (cleanEmail) {
+    const accountsRaw = await readFile(accountsPath(), "utf8").catch(() => undefined)
+    const accountsParsed = accountsRaw ? Option.getOrUndefined(Schema.decodeUnknownOption(GoogleAccountsSchema)(accountsRaw)) : undefined
+    const previousActive = accountsParsed?.active?.trim()
+    const existingOld = accountsParsed?.old ? [...accountsParsed.old] : []
+    const old =
+      previousActive && previousActive !== cleanEmail && !existingOld.includes(previousActive)
+        ? [...existingOld, previousActive]
+        : existingOld
+    await writeFile(accountsPath(), JSON.stringify({ active: cleanEmail, old }, null, 2) + "\n", "utf8")
+  }
+
+  await ensureOAuthPersonalSettings()
 }
 
 export async function clearLocalAuth(): Promise<void> {

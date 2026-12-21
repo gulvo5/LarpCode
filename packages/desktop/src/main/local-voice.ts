@@ -4,11 +4,37 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Option, Schema } from "effect"
-import { extractZipArchive, runChildCommand } from "./local-image"
+import { closeStreamAndRemove, extractZipArchive, runChildCommand, writeStreamChunk } from "./local-image"
 
 const WHISPER_RELEASES_API = "https://api.github.com/repos/ggml-org/whisper.cpp/releases?per_page=10"
 const DEFAULT_WHISPER_MODEL_NAME = "ggml-base.bin"
 const DEFAULT_WHISPER_MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin"
+const WHISPER_MODELS: Record<string, { readonly fileName: string; readonly url: string }> = {
+  base: {
+    fileName: "ggml-base.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
+  },
+  "ggml-base.bin": {
+    fileName: "ggml-base.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
+  },
+  "small-q5": {
+    fileName: "ggml-small-q5_1.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin",
+  },
+  "ggml-small-q5_1.bin": {
+    fileName: "ggml-small-q5_1.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin",
+  },
+  "large-v3-turbo-q5": {
+    fileName: "ggml-large-v3-turbo-q5_0.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
+  },
+  "ggml-large-v3-turbo-q5_0.bin": {
+    fileName: "ggml-large-v3-turbo-q5_0.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
+  },
+}
 const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000
 const TRANSCRIBE_TIMEOUT_MS = 90_000
 
@@ -43,8 +69,10 @@ type InternalVoiceState = {
   detail?: string
 }
 
+type WhisperProvisionResult = { readonly binPath?: string; readonly modelPath?: string; readonly error?: string }
+
 let voiceState: InternalVoiceState = { phase: "idle" }
-let activeProvision: Promise<{ readonly binPath?: string; readonly modelPath?: string; readonly error?: string }> | undefined
+let activeProvision: { readonly key: string; readonly promise: Promise<WhisperProvisionResult> } | undefined
 
 function defaultWhisperBinDir() {
   return path.join(os.homedir(), ".larpcode", "bin", "whisper")
@@ -142,10 +170,10 @@ async function streamDownloadFile(input: {
         if (chunk.done) break
         if (streamError) throw streamError
 
-        stream.write(Buffer.from(chunk.value))
+        await writeStreamChunk(stream, chunk.value)
         downloadedBytes += chunk.value.byteLength
         const percent =
-          totalBytes && totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : undefined
+          totalBytes && totalBytes > 0 ? Math.min(99, Math.round((downloadedBytes / totalBytes) * 100)) : undefined
 
         voiceState = { phase: input.phase, percent, detail: input.detail }
       }
@@ -166,8 +194,8 @@ async function streamDownloadFile(input: {
     })().catch((error) => (error instanceof Error ? error : new Error(String(error))))
 
     if (writeResult instanceof Error) {
-      stream.destroy()
-      await fs.rm(partPath, { force: true }).catch(() => undefined)
+      await reader.cancel().catch(() => undefined)
+      await closeStreamAndRemove(stream, partPath)
       return { ok: false, error: writeResult.message }
     }
     return { ok: true }
@@ -176,19 +204,50 @@ async function streamDownloadFile(input: {
   }
 }
 
-async function findLocalWhisperBinary(rootDir: string): Promise<string | undefined> {
+const WHISPER_BIN_PRIORITY_WIN32 = ["whisper-cli.exe", "whisper-cli", "whisper-cpp.exe", "whisper-cpp", "main.exe"]
+const WHISPER_BIN_PRIORITY_POSIX = ["whisper-cli", "whisper-cpp", "main"]
+
+/** Picks the modern non-deprecated whisper executable when multiple binaries sit in the same release folder. */
+export function pickPreferredWhisperExecutable(
+  candidates: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  const order = platform === "win32" ? WHISPER_BIN_PRIORITY_WIN32 : WHISPER_BIN_PRIORITY_POSIX
+  let bestPath: string | undefined
+  let bestRank = Number.POSITIVE_INFINITY
+
+  for (const candidate of candidates) {
+    const base = path.basename(candidate).toLowerCase()
+    const rank = order.indexOf(base)
+    if (rank === -1) continue
+    if (rank < bestRank) {
+      bestRank = rank
+      bestPath = candidate
+    }
+  }
+
+  return bestPath
+}
+
+async function collectWhisperBinaries(rootDir: string, out: string[]): Promise<void> {
   const exeNames =
-    process.platform === "win32" ? new Set(["whisper-cli.exe", "main.exe"]) : new Set(["whisper-cli", "whisper-cpp", "main"])
+    process.platform === "win32"
+      ? new Set(WHISPER_BIN_PRIORITY_WIN32)
+      : new Set(WHISPER_BIN_PRIORITY_POSIX)
   const entries = await fs.readdir(rootDir, { withFileTypes: true }).catch(() => [])
   for (const entry of entries) {
     const full = path.join(rootDir, entry.name)
-    if (entry.isFile() && exeNames.has(entry.name.toLowerCase())) return full
+    if (entry.isFile() && exeNames.has(entry.name.toLowerCase())) out.push(full)
     if (entry.isDirectory()) {
-      const nested = await findLocalWhisperBinary(full)
-      if (nested) return nested
+      await collectWhisperBinaries(full, out)
     }
   }
-  return undefined
+}
+
+async function findLocalWhisperBinary(rootDir: string): Promise<string | undefined> {
+  const found: string[] = []
+  await collectWhisperBinaries(rootDir, found)
+  return pickPreferredWhisperExecutable(found)
 }
 
 async function findSystemWhisperBinary(): Promise<string | undefined> {
@@ -212,13 +271,45 @@ async function resolveInstalledWhisperBinary(): Promise<string | undefined> {
   return findSystemWhisperBinary()
 }
 
+function resolveRequestedWhisperModel(requestedModel?: string): {
+  readonly fileName: string
+  readonly url?: string
+  readonly explicit: boolean
+  readonly absolutePath?: string
+} {
+  const cleanReq = requestedModel?.trim()
+  if (!cleanReq) {
+    return { fileName: DEFAULT_WHISPER_MODEL_NAME, url: DEFAULT_WHISPER_MODEL_URL, explicit: false }
+  }
+  const known = WHISPER_MODELS[cleanReq.toLowerCase()]
+  if (known) {
+    return { fileName: known.fileName, url: known.url, explicit: true }
+  }
+  if (path.isAbsolute(cleanReq)) {
+    return { fileName: path.basename(cleanReq), explicit: true, absolutePath: cleanReq }
+  }
+  return { fileName: path.basename(cleanReq), explicit: true }
+}
+
+/** Normalizes whisper `-l` language tag (`ru-RU` -> `ru`, `zht` -> `zh`, default `auto`). */
+export function normalizeWhisperLanguage(input?: string): string {
+  const raw = input?.trim().toLowerCase()
+  if (!raw || raw === "app") return "auto"
+  if (raw === "auto") return "auto"
+  const aliases: Record<string, string> = { br: "pt", nb: "no", zht: "zh" }
+  const aliased = aliases[raw] ?? raw
+  const base = aliased.split(/[-_]/)[0]?.trim() ?? ""
+  if (/^[a-z]{2,5}$/.test(base)) return aliases[base] ?? base
+  return "auto"
+}
+
 async function findInstalledWhisperModel(requestedModel?: string): Promise<string | undefined> {
   const dir = defaultWhisperModelsDir()
-  const cleanReq = requestedModel?.trim()
-  if (cleanReq) {
-    if (path.isAbsolute(cleanReq) && fsSync.existsSync(cleanReq)) return cleanReq
-    const direct = path.join(dir, path.basename(cleanReq))
-    if (fsSync.existsSync(direct)) return direct
+  const req = resolveRequestedWhisperModel(requestedModel)
+  if (req.explicit) {
+    if (req.absolutePath && fsSync.existsSync(req.absolutePath)) return req.absolutePath
+    const direct = path.join(dir, req.fileName)
+    return fsSync.existsSync(direct) ? direct : undefined
   }
   const preferred = path.join(dir, DEFAULT_WHISPER_MODEL_NAME)
   if (fsSync.existsSync(preferred)) return preferred
@@ -307,22 +398,30 @@ async function ensureWhisperModel(requestedModel?: string): Promise<{ readonly m
   const existing = await findInstalledWhisperModel(requestedModel)
   if (existing) return { modelPath: existing }
 
-  const destPath = path.join(defaultWhisperModelsDir(), DEFAULT_WHISPER_MODEL_NAME)
+  const req = resolveRequestedWhisperModel(requestedModel)
+  if (!req.url) {
+    return { error: `Requested whisper model is not installed: ${req.fileName}` }
+  }
+
+  const destPath = path.join(defaultWhisperModelsDir(), req.fileName)
   const dl = await streamDownloadFile({
-    url: DEFAULT_WHISPER_MODEL_URL,
+    url: req.url,
     destPath,
     phase: "downloading-model",
-    detail: DEFAULT_WHISPER_MODEL_NAME,
+    detail: req.fileName,
   })
-  if (!dl.ok) return { error: dl.error || `Failed to download ${DEFAULT_WHISPER_MODEL_NAME}` }
+  if (!dl.ok) return { error: dl.error || `Failed to download ${req.fileName}` }
   return { modelPath: destPath }
 }
 
-async function ensureWhisperReady(
-  requestedModel?: string,
-): Promise<{ readonly binPath?: string; readonly modelPath?: string; readonly error?: string }> {
-  if (activeProvision) return activeProvision
-  activeProvision = (async () => {
+async function ensureWhisperReady(requestedModel?: string): Promise<WhisperProvisionResult> {
+  const key = resolveRequestedWhisperModel(requestedModel).fileName
+  while (activeProvision && activeProvision.key !== key) {
+    await activeProvision.promise.catch(() => undefined)
+  }
+  if (activeProvision?.key === key) return activeProvision.promise
+
+  const promise = (async () => {
     const binary = await ensureWhisperBinary()
     if (!binary.binPath) {
       voiceState = { phase: "error", detail: binary.error }
@@ -336,9 +435,10 @@ async function ensureWhisperReady(
     voiceState = { phase: "ready", detail: path.basename(model.modelPath) }
     return { binPath: binary.binPath, modelPath: model.modelPath }
   })().finally(() => {
-    activeProvision = undefined
+    if (activeProvision?.promise === promise) activeProvision = undefined
   })
-  return activeProvision
+  activeProvision = { key, promise }
+  return promise
 }
 
 /** Validates that raw WAV payload starts with a RIFF/WAVE header and carries PCM audio frames. */
@@ -349,22 +449,28 @@ export function isValidWavBuffer(bytes: Uint8Array): boolean {
   return riff === "RIFF" && wave === "WAVE"
 }
 
-/** Normalizes raw whisper-cli transcript output by dropping empty or non-speech placeholder tags. */
+const HALLUCINATION_LINE_RE =
+  /^(?:\[(?:BLANK_AUDIO|MUSIC|APPLAUSE|LAUGHTER|SILENCE|Музыка|Тишина)\]|\((?:Музыка|Тишина|Music)\)|Редактор субтитров\s+А\.?\s*Синецкая(?:\s+Корректор\s+А\.?\s*Егорова)?|Субтитры\s+(?:создавал|добавил)\s+.+|Продолжение следует\.{0,3})$/i
+
+/** Normalizes raw whisper-cli transcript output by dropping empty or non-speech hallucination tags. */
 export function normalizeWhisperTranscript(raw: string): string {
   const cleaned = raw
     .replace(/\r\n/g, "\n")
     .split("\n")
     .map((line) => line.trim())
-    .filter((line) => line.length > 0 && line !== "[BLANK_AUDIO]" && !/^\[(?:MUSIC|APPLAUSE|LAUGHTER|SILENCE)\]$/i.test(line))
+    .filter((line) => line.length > 0 && !HALLUCINATION_LINE_RE.test(line))
     .join(" ")
     .trim()
   return cleaned
 }
 
 /** Inspects local whisper.cpp executable and speech model readiness. */
-export const getLocalVoiceStatus = (): Effect.Effect<LocalVoiceStatus> =>
+export const getLocalVoiceStatus = (input?: { readonly model?: string }): Effect.Effect<LocalVoiceStatus> =>
   Effect.promise(async () => {
-    const [binPath, modelPath] = await Promise.all([resolveInstalledWhisperBinary(), findInstalledWhisperModel()])
+    const [binPath, modelPath] = await Promise.all([
+      resolveInstalledWhisperBinary(),
+      findInstalledWhisperModel(input?.model),
+    ])
     const ready = Boolean(binPath && modelPath)
     return {
       phase: voiceState.phase === "idle" && ready ? "ready" : voiceState.phase,
@@ -375,6 +481,34 @@ export const getLocalVoiceStatus = (): Effect.Effect<LocalVoiceStatus> =>
       detail: voiceState.detail,
     }
   })
+
+async function runWhisperTranscribeOnce(
+  binPath: string,
+  modelPath: string,
+  wavPath: string,
+  lang: string,
+  outBase: string,
+) {
+  const threads = String(Math.max(2, Math.min(8, os.cpus().length || 4)))
+  const args = ["-t", threads, "-m", modelPath, "-f", wavPath, "-l", lang, "-nt", "-np", "-sns", "-otxt", "-of", outBase]
+  const firstRun = await runChildCommand(binPath, args, {
+    cwd: path.dirname(binPath),
+    timeoutMs: TRANSCRIBE_TIMEOUT_MS,
+  })
+
+  if (!firstRun.ok && /^main(?:\.exe)?$/i.test(path.basename(binPath))) {
+    const siblingName = process.platform === "win32" ? "whisper-cli.exe" : "whisper-cli"
+    const sibling = path.join(path.dirname(binPath), siblingName)
+    if (fsSync.existsSync(sibling)) {
+      return runChildCommand(sibling, args, {
+        cwd: path.dirname(sibling),
+        timeoutMs: TRANSCRIBE_TIMEOUT_MS,
+      })
+    }
+  }
+
+  return firstRun
+}
 
 /** Auto-provisions whisper.cpp + base speech model on demand and transcribes 16kHz WAV audio locally. */
 export const transcribeLocalAudio = (input: LocalVoiceTranscribeInput): Effect.Effect<LocalVoiceTranscribeResult> =>
@@ -393,21 +527,19 @@ export const transcribeLocalAudio = (input: LocalVoiceTranscribeInput): Effect.E
     const wavPath = path.join(os.tmpdir(), `larpcode-voice-${token}.wav`)
     const outBase = path.join(os.tmpdir(), `larpcode-voice-${token}-out`)
     const outTxt = `${outBase}.txt`
-    const lang = input.language?.trim() || "auto"
+    const lang = normalizeWhisperLanguage(input.language)
 
     voiceState = { phase: "transcribing", detail: path.basename(ready.modelPath) }
     try {
       await fs.writeFile(wavPath, Buffer.from(input.wavBytes.buffer, input.wavBytes.byteOffset, input.wavBytes.byteLength))
-      const run = await runChildCommand(
-        ready.binPath,
-        ["-m", ready.modelPath, "-f", wavPath, "-l", lang, "-nt", "-np", "-sns", "-otxt", "-of", outBase],
-        { cwd: path.dirname(ready.binPath), timeoutMs: TRANSCRIBE_TIMEOUT_MS },
-      )
+      const run = await runWhisperTranscribeOnce(ready.binPath, ready.modelPath, wavPath, lang, outBase)
+
       if (!run.ok) {
-        voiceState = { phase: "error", detail: run.stderr.trim() }
+        const rawErr = run.stderr.trim() || run.stdout.trim()
+        voiceState = { phase: "error", detail: rawErr }
         return {
           ok: false,
-          error: run.stderr.trim().split(/\r?\n/).slice(-3).join(" ") || "whisper-cli transcription failed",
+          error: rawErr.split(/\r?\n/).slice(-3).join(" ") || "whisper-cli transcription failed",
         }
       }
 

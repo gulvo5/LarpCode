@@ -4,11 +4,16 @@ import { Icon } from "@opencode/ui/icon"
 import { IconButton } from "@opencode/ui/icon-button"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import type { GeneratedAlbumItem } from "@/runtime/platform/platform"
+import { requestLocalImageReplay } from "@/composer/local-image-intent"
 import { useLanguage } from "@/runtime/i18n/language"
 import { usePlatform } from "@/runtime/platform/platform"
+import { useServerSDK } from "@/runtime/server/client"
+import { useData } from "@/runtime/server/current"
+import { ServerConnection } from "@/runtime/server/registry"
 import { AccordionGallery, type AccordionGalleryItem } from "@/settings/accordion-gallery"
 import { useSettingsSurface } from "@/settings/surface"
 import { showToast } from "@/shell/notifications/toast"
+import { useTabs } from "@/shell/tabs/tabs"
 
 type AlbumFilter = "all" | "sfw" | "nsfw"
 
@@ -17,6 +22,9 @@ export function ProfileAlbumSection() {
   const language = useLanguage()
   const platform = usePlatform()
   const surface = useSettingsSurface()
+  const tabs = useTabs()
+  const serverSdk = useServerSDK()
+  const data = useData()
 
   const [items, setItems] = createSignal<GeneratedAlbumItem[]>([])
   const [albumDir, setAlbumDir] = createSignal<string>("")
@@ -33,9 +41,13 @@ export function ProfileAlbumSection() {
     setLoading(true)
     const res = await platform.listGeneratedImages({ limit: 24 }).catch(() => undefined)
     setLoading(false)
-    if (!res) return
+    if (!res) {
+      showToast({ variant: "error", title: language.t("common.requestFailed") })
+      return
+    }
     setItems(res.items)
     setAlbumDir(res.dir)
+    setActiveIndex((prev) => Math.max(0, Math.min(prev, Math.max(0, filteredItems().length - 1))))
   }
 
   createEffect(() => {
@@ -63,7 +75,7 @@ export function ProfileAlbumSection() {
           : item.prompt?.trim() || item.fileName
       return {
         id: item.id,
-        src: item.dataUrl,
+        src: item.thumbDataUrl ?? item.dataUrl,
         label,
         alt: label,
         badge: item.engine !== "unknown" ? item.engine : undefined,
@@ -112,7 +124,9 @@ export function ProfileAlbumSection() {
   }
 
   const toggleItemNsfwTag = async (item: GeneratedAlbumItem) => {
-    const nextNsfw = !item.nsfw
+    const prevNsfw = item.nsfw
+    const wasRevealed = revealedIds().has(item.id)
+    const nextNsfw = !prevNsfw
     setItems((prev) => prev.map((entry) => (entry.id === item.id ? { ...entry, nsfw: nextNsfw } : entry)))
     if (nextNsfw) {
       setRevealedIds((prev) => {
@@ -121,7 +135,19 @@ export function ProfileAlbumSection() {
         return next
       })
     }
-    await platform.setGeneratedImageNsfw?.({ filePath: item.filePath, nsfw: nextNsfw }).catch(() => undefined)
+    if (!platform.setGeneratedImageNsfw) return
+    const res = await platform.setGeneratedImageNsfw({ filePath: item.filePath, nsfw: nextNsfw }).catch(() => ({ ok: false }))
+    if (!res.ok) {
+      setItems((prev) => prev.map((entry) => (entry.id === item.id ? { ...entry, nsfw: prevNsfw } : entry)))
+      if (wasRevealed) {
+        setRevealedIds((prev) => {
+          const next = new Set(prev)
+          next.add(item.id)
+          return next
+        })
+      }
+      showToast({ variant: "error", title: language.t("common.requestFailed") })
+    }
   }
 
   const copyPrompt = async (prompt: string) => {
@@ -137,10 +163,14 @@ export function ProfileAlbumSection() {
   const deleteItem = async (item: GeneratedAlbumItem) => {
     if (!platform.deleteGeneratedImage || deletingId()) return
     setDeletingId(item.id)
-    const res = await platform.deleteGeneratedImage({ filePath: item.filePath }).catch(() => ({ ok: false }))
+    const res = await platform.deleteGeneratedImage({ filePath: item.filePath }).catch(() => ({ ok: false, error: undefined }))
     setDeletingId(undefined)
-    if (!res.ok) return
+    if (!res.ok) {
+      showToast({ variant: "error", title: language.t("common.requestFailed"), description: res.error })
+      return
+    }
     setItems((prev) => prev.filter((entry) => entry.id !== item.id))
+    setActiveIndex((prev) => Math.max(0, Math.min(prev, Math.max(0, filteredItems().length - 1))))
     if (inspectedId() === item.id) setInspectedId(undefined)
     showToast({ variant: "default", title: language.t("settings.profile.album.toast.deleted") })
   }
@@ -150,6 +180,33 @@ export function ProfileAlbumSection() {
     link.href = item.dataUrl
     link.download = item.fileName
     link.click()
+  }
+
+  const sendToComposer = async (item: GeneratedAlbumItem, mode: "repeat" | "variation" | "img2img") => {
+    requestLocalImageReplay({
+      prompt: item.prompt || item.fileName,
+      seed: mode === "repeat" ? item.seed : undefined,
+      initImagePath: mode === "img2img" ? item.filePath : undefined,
+      initImageDataUrl: mode === "img2img" ? item.dataUrl : undefined,
+      initImageName: mode === "img2img" ? item.fileName : undefined,
+      strength: mode === "img2img" ? 0.65 : undefined,
+    })
+    setInspectedId(undefined)
+    surface.close()
+
+    const pathName = typeof window !== "undefined" ? window.location.pathname : ""
+    const inSession = pathName.includes("/session") || pathName.includes("/new-session")
+    const dir = data.location.default()?.directory
+    if (!inSession && dir) {
+      await tabs.newDraft({ server: ServerConnection.key(serverSdk.server), directory: dir })
+    }
+    if (mode === "img2img") {
+      showToast({
+        variant: "success",
+        icon: "photo",
+        title: language.t("settings.localAi.image.replay.img2imgReady"),
+      })
+    }
   }
 
   return (
@@ -196,7 +253,7 @@ export function ProfileAlbumSection() {
             <IconButton
               size="small"
               variant="ghost"
-              icon={orientation() === "horizontal" ? "sliders" : "expand"}
+              icon={<Icon name={orientation() === "horizontal" ? "sliders" : "expand"} size="small" />}
               aria-label={language.t("settings.profile.album.toggleLayout")}
               onClick={() => setOrientation((prev) => (prev === "horizontal" ? "vertical" : "horizontal"))}
             />
@@ -205,9 +262,11 @@ export function ProfileAlbumSection() {
               <IconButton
                 size="small"
                 variant="ghost"
-                icon="folder"
+                icon={<Icon name="folder" size="small" />}
                 aria-label={language.t("settings.profile.album.openFolder")}
-                onClick={() => void platform.revealPath?.(items()[0]?.filePath ?? albumDir())}
+                onClick={() =>
+                  void platform.revealPath?.(activeItem()?.filePath ?? filteredItems()[0]?.filePath ?? items()[0]?.filePath ?? albumDir())
+                }
               />
             </Show>
 
@@ -261,8 +320,11 @@ export function ProfileAlbumSection() {
               expandRatio={0.54}
               gap={10}
               radius={14}
+              duration={0.22}
+              parallax={0.14}
+              tilt={0}
               trigger="hover"
-              grayscale={true}
+              grayscale={false}
               accentColor="var(--v2-text-text-accent, #38bdf8)"
               overlayColor="#060010"
               nsfwRevealLabel={language.t("settings.localAi.image.adult.revealPreview")}
@@ -335,10 +397,40 @@ export function ProfileAlbumSection() {
                         </Button>
                       </Show>
 
+                      <Show when={item().seed !== undefined && isRevealed()}>
+                        <Button
+                          size="small"
+                          variant="outline"
+                          icon="refresh"
+                          onClick={() => void sendToComposer(item(), "repeat")}
+                        >
+                          {language.t("settings.profile.album.repeatSeed")}
+                        </Button>
+                      </Show>
+
+                      <Show when={isRevealed()}>
+                        <Button
+                          size="small"
+                          variant="outline"
+                          icon="bolt"
+                          onClick={() => void sendToComposer(item(), "variation")}
+                        >
+                          {language.t("settings.profile.album.variation")}
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="outline"
+                          icon="photo"
+                          onClick={() => void sendToComposer(item(), "img2img")}
+                        >
+                          {language.t("settings.profile.album.remixImg2Img")}
+                        </Button>
+                      </Show>
+
                       <IconButton
                         size="small"
                         variant="ghost"
-                        icon="download"
+                        icon={<Icon name="download" size="small" />}
                         aria-label={language.t("settings.profile.album.download")}
                         onClick={() => downloadImage(item())}
                       />
@@ -346,7 +438,7 @@ export function ProfileAlbumSection() {
                       <IconButton
                         size="small"
                         variant="ghost"
-                        icon="trash"
+                        icon={<Icon name="trash" size="small" />}
                         disabled={deletingId() === item().id}
                         aria-label={language.t("common.delete")}
                         onClick={() => void deleteItem(item())}
@@ -393,6 +485,34 @@ export function ProfileAlbumSection() {
                       {!isBlurred() ? item().prompt || item().fileName : language.t("settings.profile.album.adultMaskedPrompt")}
                     </span>
                     <div class="profile-hero-actions">
+                      <Show when={item().seed !== undefined && !isBlurred()}>
+                        <Button
+                          size="small"
+                          variant="outline"
+                          icon="refresh"
+                          onClick={() => void sendToComposer(item(), "repeat")}
+                        >
+                          {language.t("settings.profile.album.repeatSeed")}
+                        </Button>
+                      </Show>
+                      <Show when={!isBlurred()}>
+                        <Button
+                          size="small"
+                          variant="outline"
+                          icon="bolt"
+                          onClick={() => void sendToComposer(item(), "variation")}
+                        >
+                          {language.t("settings.profile.album.variation")}
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="outline"
+                          icon="photo"
+                          onClick={() => void sendToComposer(item(), "img2img")}
+                        >
+                          {language.t("settings.profile.album.remixImg2Img")}
+                        </Button>
+                      </Show>
                       <Button size="small" variant="outline" icon="download" onClick={() => downloadImage(item())}>
                         {language.t("settings.profile.album.download")}
                       </Button>
