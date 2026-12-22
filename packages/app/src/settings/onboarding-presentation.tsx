@@ -91,100 +91,6 @@ const PANEL_DENSITY_PRESETS: readonly {
   { value: 0.55, labelKey: "onboarding.presentation.feature.background.opacityAiry" },
 ]
 
-const GLASS_INTENSITY_PRESETS: readonly {
-  readonly id: "light" | "balanced" | "deep"
-  readonly labelKey:
-    | "onboarding.presentation.feature.liquidGlass.presetLight"
-    | "onboarding.presentation.feature.liquidGlass.presetBalanced"
-    | "onboarding.presentation.feature.liquidGlass.presetDeep"
-  readonly blur: number
-  readonly refraction: number
-  readonly vibrancy: number
-  readonly highlight: number
-  readonly dispersion: number
-  readonly tintOpacity: number
-}[] = [
-  {
-    id: "light",
-    labelKey: "onboarding.presentation.feature.liquidGlass.presetLight",
-    blur: 1,
-    refraction: 24,
-    vibrancy: 1.5,
-    highlight: 0.48,
-    dispersion: 0.25,
-    tintOpacity: 0.14,
-  },
-  {
-    id: "balanced",
-    labelKey: "onboarding.presentation.feature.liquidGlass.presetBalanced",
-    blur: 1.5,
-    refraction: 36,
-    vibrancy: 1.65,
-    highlight: 0.62,
-    dispersion: 0.55,
-    tintOpacity: 0.11,
-  },
-  {
-    id: "deep",
-    labelKey: "onboarding.presentation.feature.liquidGlass.presetDeep",
-    blur: 2.5,
-    refraction: 52,
-    vibrancy: 1.9,
-    highlight: 0.78,
-    dispersion: 0.85,
-    tintOpacity: 0.08,
-  },
-]
-
-type GlassBackdropTone = "display" | "code" | "accent" | "github" | "base"
-
-type GlassBackdropLine = {
-  readonly text: string
-  readonly tone: GlassBackdropTone
-}
-
-function buildGlassScrollLines(input: {
-  readonly locale: string
-  readonly displayName: string
-  readonly githubLogin?: string
-  readonly version?: string
-  readonly blur: number
-  readonly refraction: number
-}): readonly GlassBackdropLine[] {
-  const isRu = input.locale.startsWith("ru")
-  const handle = (input.githubLogin ?? input.displayName).trim().slice(0, 18) || "operator"
-  const versionLabel = input.version?.trim() || "dev"
-
-  const githubLine = input.githubLogin
-    ? isRu
-      ? `GitHub @${handle} · общий MCP и коммиты`
-      : `GitHub @${handle} · shared MCP & commits`
-    : isRu
-      ? `${handle} -> подключи GitHub для всех сессий`
-      : `${handle} -> connect GitHub across sessions`
-
-  return [
-    { text: "LARPCODE // AI WORKSPACE", tone: "display" },
-    { text: "github.com/gulvo5/LarpCode · @gulvo5", tone: "github" },
-    { text: githubLine, tone: "code" },
-    {
-      text: isRu
-        ? "llmfit · Ollama · Фото в чате · Память"
-        : "llmfit · Local AI · Images · Memory",
-      tone: "accent",
-    },
-    { text: "git clone github.com/gulvo5/LarpCode.git", tone: "code" },
-    { text: "GITHUB · LIQUID GLASS · UI", tone: "display" },
-    {
-      text: isRu
-        ? "Dynamic Notch · Свои шрифты · Чистый чёрный"
-        : "Dynamic Notch · Custom Fonts · Pure Dark UI",
-      tone: "base",
-    },
-    { text: `build:${versionLabel} · blur(${input.blur}px) · ior(${input.refraction})`, tone: "github" },
-  ]
-}
-
 const [presentationSignal, setPresentationSignal] = createSignal<PresentationState>(INITIAL_PRESENTATION_STATE)
 
 function dispatchPresentation(event: PresentationEvent) {
@@ -375,22 +281,7 @@ function FullscreenOnboardingPresentation() {
   const memoryEnabled = () => settings.memory.enabled()
   const memoryAutoCapture = () => settings.memory.autoCapture()
   const shareProfileWithAi = () => settings.profile.includeInPrompt()
-  const liquidGlassState = () => settings.appearance.liquidGlass()
-  const liquidGlassEnabled = () => liquidGlassState().enabled
   const dynamicNotchEnabled = () => settings.appearance.dynamicNotch()
-
-  const glassScrollLines = createMemo(() => {
-    const glass = liquidGlassState()
-
-    return buildGlassScrollLines({
-      locale: language.locale(),
-      displayName: displayName(),
-      githubLogin: githubAccount()?.login,
-      version: platform.version,
-      blur: glass.blur,
-      refraction: glass.refraction,
-    })
-  })
 
   const backgroundState = () => settings.appearance.background()
   const backgroundKind = () => backgroundState().kind
@@ -402,33 +293,9 @@ function FullscreenOnboardingPresentation() {
     settings.memory.answerOnboarding(value)
   }
 
-  const toggleLiquidGlass = (value: boolean) => {
-    settings.appearance.setLiquidGlass({ enabled: value })
-  }
-
   const toggleDynamicNotch = (value: boolean) => {
     settings.appearance.setDynamicNotch(value)
   }
-
-  const applyGlassPreset = (preset: (typeof GLASS_INTENSITY_PRESETS)[number]) => {
-    settings.appearance.setLiquidGlass({
-      enabled: true,
-      blur: preset.blur,
-      refraction: preset.refraction,
-      vibrancy: preset.vibrancy,
-      highlight: preset.highlight,
-      dispersion: preset.dispersion,
-      tintOpacity: preset.tintOpacity,
-    })
-  }
-
-  const activeGlassPresetId = createMemo(() => {
-    const state = liquidGlassState()
-
-    if (!state.enabled) return undefined
-
-    return GLASS_INTENSITY_PRESETS.find((preset) => Math.abs(preset.refraction - state.refraction) <= 4)?.id
-  })
 
   const setQuickBackground = (kind: AppearanceBackgroundKind) => {
     settings.appearance.setBackground({ kind })
@@ -456,7 +323,6 @@ function FullscreenOnboardingPresentation() {
     toggleMemory(true)
     settings.memory.setAutoCapture(true)
     settings.profile.setIncludeInPrompt(true)
-    toggleLiquidGlass(true)
     toggleDynamicNotch(true)
 
     if (backgroundKind() === "none") setQuickBackground("aurora")
@@ -468,7 +334,7 @@ function FullscreenOnboardingPresentation() {
   const quickFeatureRows = createMemo<
     readonly {
       readonly id: QuickFeatureId
-      readonly icon: "brain" | "appearance" | "waveform" | "sliders" | "comment" | "arrow-right" | "notifications"
+      readonly icon: "brain" | "waveform" | "sliders" | "comment" | "arrow-right" | "notifications"
       readonly title: string
       readonly description: string
       readonly checked: () => boolean
@@ -482,14 +348,6 @@ function FullscreenOnboardingPresentation() {
       description: language.t("onboarding.presentation.feature.memory.description"),
       checked: memoryEnabled,
       onToggle: toggleMemory,
-    },
-    {
-      id: "liquidGlass",
-      icon: "appearance",
-      title: language.t("onboarding.presentation.feature.liquidGlass.title"),
-      description: language.t("onboarding.presentation.feature.liquidGlass.description"),
-      checked: liquidGlassEnabled,
-      onToggle: toggleLiquidGlass,
     },
     {
       id: "dynamicNotch",
@@ -1011,91 +869,6 @@ function FullscreenOnboardingPresentation() {
                                   onChange={(checked) => settings.profile.setIncludeInPrompt(checked)}
                                 />
                               </label>
-                            </div>
-                          </div>
-                        </Match>
-
-                        <Match when={activeFeature() === "liquidGlass"}>
-                          <div class="flex flex-col gap-3">
-                            <div class="welcome-glass-demo-stage">
-                              <div class="welcome-glass-scroll-viewport" aria-hidden="true">
-                                <div class="welcome-glass-scroll-track">
-                                  <For each={[0, 1]}>
-                                    {() => (
-                                      <div class="welcome-glass-scroll-block">
-                                        <For each={glassScrollLines()}>
-                                          {(line) => (
-                                            <span class="welcome-glass-scroll-line" data-tone={line.tone}>
-                                              {line.text}
-                                            </span>
-                                          )}
-                                        </For>
-                                      </div>
-                                    )}
-                                  </For>
-                                </div>
-                              </div>
-
-                              <button
-                                type="button"
-                                class="welcome-glass-square"
-                                data-glass={liquidGlassEnabled() ? "true" : undefined}
-                                style={{
-                                  "--welcome-lg-blur": `${Number(Math.max(0, liquidGlassState().blur).toFixed(1))}px`,
-                                  "--welcome-lg-tint": `${Number(liquidGlassState().tintOpacity.toFixed(2))}`,
-                                }}
-                                onClick={() => toggleLiquidGlass(!liquidGlassEnabled())}
-                              >
-                                <Icon name="appearance" size="large" />
-                                <span class="text-14-semibold text-v2-text-text-strong">
-                                  {language.t("onboarding.presentation.feature.liquidGlass.cardTitle")}
-                                </span>
-                                <Badge appearance="compact" variant={liquidGlassEnabled() ? "accent" : "subtle"}>
-                                  {liquidGlassEnabled()
-                                    ? language.t("onboarding.presentation.features.enabled")
-                                    : language.t("onboarding.presentation.features.disabled")}
-                                </Badge>
-                              </button>
-                            </div>
-
-                            <div class="welcome-subcontrols">
-                              <div class="welcome-preset-strip">
-                                <div class="welcome-bg-preset-row">
-                                  <For each={GLASS_INTENSITY_PRESETS}>
-                                    {(preset) => (
-                                      <button
-                                        type="button"
-                                        class="profile-chip"
-                                        data-active={activeGlassPresetId() === preset.id ? "true" : undefined}
-                                        onClick={() => applyGlassPreset(preset)}
-                                      >
-                                        {language.t(preset.labelKey)}
-                                      </button>
-                                    )}
-                                  </For>
-                                  <button
-                                    type="button"
-                                    class="profile-chip"
-                                    data-active={
-                                      liquidGlassEnabled() && liquidGlassState().dispersion > 0.25 ? "true" : undefined
-                                    }
-                                    onClick={() =>
-                                      settings.appearance.setLiquidGlass({
-                                        enabled: true,
-                                        dispersion: liquidGlassState().dispersion > 0.25 ? 0 : 0.65,
-                                      })
-                                    }
-                                  >
-                                    {language.t("onboarding.presentation.feature.liquidGlass.chromatic")}
-                                  </button>
-                                </div>
-                                <span class="text-11-regular text-v2-text-text-faint">
-                                  {language.t("onboarding.presentation.feature.liquidGlass.metrics", {
-                                    blur: String(Number(liquidGlassState().blur.toFixed(1))),
-                                    refraction: String(Math.round(liquidGlassState().refraction)),
-                                  })}
-                                </span>
-                              </div>
                             </div>
                           </div>
                         </Match>

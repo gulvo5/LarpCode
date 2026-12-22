@@ -9,7 +9,6 @@ import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
 import { usePlatform } from "@/runtime/platform/platform"
 import { CUSTOM_THEME_PRESETS, parseHexColor } from "@/settings/custom-appearance"
-import { isLiquidGlassEnabled } from "@/settings/liquid-glass"
 import { downloadTextFile, resizeImageFileToDataUrl } from "@/settings/profile"
 import { parseThemeBundle, serializeThemeBundle } from "@/settings/custom-theme-bundle"
 import { buildTuiCustomThemeJson } from "@/settings/custom-theme-tui"
@@ -199,7 +198,6 @@ export function CustomAppearanceSection() {
   const [importDraft, setImportDraft] = createSignal("")
 
   const sendButtonImage = createMemo(() => settings.appearance.sendButtonImage())
-  const liquidGlass = createMemo(() => settings.appearance.liquidGlass())
   const chatStyle = createMemo(() => settings.appearance.chatStyle())
   const background = createMemo(() => settings.appearance.background())
   const customTheme = createMemo(() => settings.appearance.customTheme())
@@ -450,8 +448,6 @@ export function CustomAppearanceSection() {
       () => settings.appearance.sendButtonImage(),
       "settings.appearance.sendButton.updated",
     )
-
-  const liquidGlassActive = createMemo(() => isLiquidGlassEnabled(liquidGlass()))
 
   const hasCustomChatStyle = createMemo(() => {
     const current = chatStyle()
@@ -775,170 +771,11 @@ export function CustomAppearanceSection() {
           >
             <div data-action="settings-liquid-glass">
               <Switch
-                checked={liquidGlassActive()}
-                onChange={(checked) => settings.appearance.setLiquidGlass({ enabled: checked })}
+                checked={settings.appearance.liquidGlass()}
+                onChange={(checked) => settings.appearance.setLiquidGlass(checked)}
               />
             </div>
           </SettingsRow>
-
-          <Show when={liquidGlassActive()}>
-            <SettingsRow
-              title={language.t("settings.appearance.liquidGlass.refractionHeight.title")}
-              description={language.t("settings.appearance.liquidGlass.refractionHeight.description")}
-            >
-              <div class="settings-slider-control" data-action="settings-liquid-glass-refraction-height">
-                <input
-                  type="range"
-                  class="settings-range-input"
-                  min="4"
-                  max="48"
-                  step="1"
-                  value={liquidGlass().refractionHeight ?? 16}
-                  onInput={(event) =>
-                    settings.appearance.setLiquidGlass({ refractionHeight: Number(event.currentTarget.value) })
-                  }
-                />
-                <span class="settings-slider-value">{Math.round(liquidGlass().refractionHeight ?? 16)}px</span>
-              </div>
-            </SettingsRow>
-
-            <SettingsRow
-              title={language.t("settings.appearance.liquidGlass.refraction.title")}
-              description={language.t("settings.appearance.liquidGlass.refraction.description")}
-            >
-              <div class="settings-slider-control" data-action="settings-liquid-glass-refraction">
-                <input
-                  type="range"
-                  class="settings-range-input"
-                  min="0"
-                  max="64"
-                  step="1"
-                  value={liquidGlass().refraction}
-                  onInput={(event) =>
-                    settings.appearance.setLiquidGlass({ refraction: Number(event.currentTarget.value) })
-                  }
-                />
-                <span class="settings-slider-value">{Math.round(liquidGlass().refraction)}px</span>
-              </div>
-            </SettingsRow>
-
-            <SettingsRow
-              title={language.t("settings.appearance.liquidGlass.depthEffect.title")}
-              description={language.t("settings.appearance.liquidGlass.depthEffect.description")}
-            >
-              <div data-action="settings-liquid-glass-depth">
-                <Switch
-                  checked={Boolean(liquidGlass().depthEffect)}
-                  onChange={(checked) => settings.appearance.setLiquidGlass({ depthEffect: checked })}
-                />
-              </div>
-            </SettingsRow>
-
-            <SettingsRow
-              title={language.t("settings.appearance.liquidGlass.dispersion.title")}
-              description={language.t("settings.appearance.liquidGlass.dispersion.description")}
-            >
-              <div class="settings-slider-control" data-action="settings-liquid-glass-dispersion">
-                <input
-                  type="range"
-                  class="settings-range-input"
-                  min="0"
-                  max="1"
-                  step="0.02"
-                  value={liquidGlass().dispersion}
-                  onInput={(event) =>
-                    settings.appearance.setLiquidGlass({ dispersion: Number(event.currentTarget.value) })
-                  }
-                />
-                <span class="settings-slider-value">{Math.round(liquidGlass().dispersion * 100)}%</span>
-              </div>
-            </SettingsRow>
-
-            <SettingsRow
-              title={language.t("settings.appearance.liquidGlass.blur.title")}
-              description={language.t("settings.appearance.liquidGlass.blur.description")}
-            >
-              <div class="settings-slider-control" data-action="settings-liquid-glass-blur">
-                <input
-                  type="range"
-                  class="settings-range-input"
-                  min="0"
-                  max="32"
-                  step="0.5"
-                  value={liquidGlass().blur}
-                  onInput={(event) => settings.appearance.setLiquidGlass({ blur: Number(event.currentTarget.value) })}
-                />
-                <span class="settings-slider-value">{Number(liquidGlass().blur.toFixed(1))}px</span>
-              </div>
-            </SettingsRow>
-
-            <SettingsRow
-              title={language.t("settings.appearance.liquidGlass.vibrancy.title")}
-              description={language.t("settings.appearance.liquidGlass.vibrancy.description")}
-            >
-              <div class="settings-slider-control" data-action="settings-liquid-glass-vibrancy">
-                <input
-                  type="range"
-                  class="settings-range-input"
-                  min="1"
-                  max="2.4"
-                  step="0.05"
-                  value={liquidGlass().vibrancy}
-                  onInput={(event) => settings.appearance.setLiquidGlass({ vibrancy: Number(event.currentTarget.value) })}
-                />
-                <span class="settings-slider-value">{Math.round(liquidGlass().vibrancy * 100)}%</span>
-              </div>
-            </SettingsRow>
-
-            <SettingsRow
-              title={language.t("settings.appearance.liquidGlass.highlight.title")}
-              description={language.t("settings.appearance.liquidGlass.highlight.description")}
-            >
-              <div class="settings-slider-control" data-action="settings-liquid-glass-highlight">
-                <input
-                  type="range"
-                  class="settings-range-input"
-                  min="0"
-                  max="1"
-                  step="0.02"
-                  value={liquidGlass().highlight}
-                  onInput={(event) =>
-                    settings.appearance.setLiquidGlass({ highlight: Number(event.currentTarget.value) })
-                  }
-                />
-                <span class="settings-slider-value">{Math.round(liquidGlass().highlight * 100)}%</span>
-              </div>
-            </SettingsRow>
-
-            <SettingsRow
-              title={language.t("settings.appearance.liquidGlass.tintOpacity.title")}
-              description={language.t("settings.appearance.liquidGlass.tintOpacity.description")}
-            >
-              <div class="settings-slider-control" data-action="settings-liquid-glass-opacity">
-                <input
-                  type="range"
-                  class="settings-range-input"
-                  min="0.02"
-                  max="0.65"
-                  step="0.02"
-                  value={liquidGlass().tintOpacity}
-                  onInput={(event) =>
-                    settings.appearance.setLiquidGlass({ tintOpacity: Number(event.currentTarget.value) })
-                  }
-                />
-                <span class="settings-slider-value">{Math.round(liquidGlass().tintOpacity * 100)}%</span>
-              </div>
-            </SettingsRow>
-
-            <SettingsRow
-              title={language.t("settings.appearance.liquidGlass.reset.title")}
-              description={language.t("settings.appearance.liquidGlass.reset.description")}
-            >
-              <Button size="small" variant="neutral" onClick={() => settings.appearance.resetLiquidGlass()}>
-                {language.t("settings.appearance.liquidGlass.reset.action")}
-              </Button>
-            </SettingsRow>
-          </Show>
         </SettingsList>
       </div>
 

@@ -52,12 +52,8 @@
 /* Focus scrolls a control clear of the 16px fade instead of under it. */
 [data-slot="composer-controls"] {
   scroll-padding-inline: 16px;
-}
-
-@media (max-width: 767px) {
-  [data-slot="composer-controls"] {
-    mask-image: none !important;
-  }
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
 }
 
 [data-slot="composer-controls"]:dir(rtl) {

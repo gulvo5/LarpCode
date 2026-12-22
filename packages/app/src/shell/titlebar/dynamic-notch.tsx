@@ -37,7 +37,7 @@ function formatNotchTime(ts: number): string {
 
 /**
  * Top-center macOS DynamicNotch surface ported from jackson-storm/dynamicnotch,
- * styled dynamically with LarpCode's semantic theme and Liquid Glass tokens.
+ * styled dynamically with LarpCode's semantic theme tokens.
  */
 export function TitlebarDynamicNotch() {
   const language = useLanguage()

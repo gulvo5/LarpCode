@@ -69,7 +69,9 @@ function normalizeHttpRoot(raw: string | undefined, fallback: string) {
 
   if (!cleaned) return fallback
 
-  return /^https?:\/\//i.test(cleaned) ? cleaned : fallback
+  const candidate = /^https?:\/\//i.test(cleaned) ? cleaned : `http://${cleaned}`
+
+  return URL.canParse(candidate) ? candidate : fallback
 }
 
 function safeFileBaseName(raw: string, fallback = "model.bin") {
@@ -1008,33 +1010,33 @@ export async function writeMobileLocalProviderConfig(input: {
   readonly baseURL?: string
   readonly defaultModel?: string
 }) {
-  const baseUrl = input.baseURL?.trim()
+  const rawBaseUrl = input.baseURL?.trim()
+  const fallback = input.providerID === "lmstudio" ? DEFAULT_LMSTUDIO_URL : DEFAULT_OLLAMA_URL
+  const normalizedRoot = rawBaseUrl ? normalizeHttpRoot(rawBaseUrl, fallback) : undefined
   let discovered: string[] = []
 
-  if (baseUrl) {
-    const normalized = normalizeHttpRoot(baseUrl, input.providerID === "lmstudio" ? DEFAULT_LMSTUDIO_URL : DEFAULT_OLLAMA_URL)
+  if (normalizedRoot && input.providerID === "ollama") {
+    const raw = await fetchTextWithTimeout(`${normalizedRoot}/api/tags`)
+    const parsed = raw ? Option.getOrUndefined(decodeOllamaTags(raw)) : undefined
+    discovered = (parsed?.models ?? []).flatMap((item) => {
+      const name = (item.name || item.model || "").trim()
 
-    if (input.providerID === "ollama") {
-      const raw = await fetchTextWithTimeout(`${normalized}/api/tags`)
-      const parsed = raw ? Option.getOrUndefined(decodeOllamaTags(raw)) : undefined
-      discovered = (parsed?.models ?? []).flatMap((item) => {
-        const name = (item.name || item.model || "").trim()
+      return name ? [name] : []
+    })
+  }
 
-        return name ? [name] : []
-      })
-    } else if (input.providerID === "lmstudio") {
-      const raw = (await fetchTextWithTimeout(`${normalized}/api/v1/models`)) ?? (await fetchTextWithTimeout(`${normalized}/v1/models`))
-      const parsed = raw ? Option.getOrUndefined(decodeLmStudioModels(raw)) : undefined
-      discovered = [
-        ...(parsed?.models ?? []).map((item) => (item.key || item.id || "").trim()),
-        ...(parsed?.data ?? []).map((item) => item.id.trim()),
-      ].filter(Boolean)
-    }
+  if (normalizedRoot && input.providerID === "lmstudio") {
+    const raw = (await fetchTextWithTimeout(`${normalizedRoot}/api/v1/models`)) ?? (await fetchTextWithTimeout(`${normalizedRoot}/v1/models`))
+    const parsed = raw ? Option.getOrUndefined(decodeLmStudioModels(raw)) : undefined
+    discovered = [
+      ...(parsed?.models ?? []).map((item) => (item.key || item.id || "").trim()),
+      ...(parsed?.data ?? []).map((item) => item.id.trim()),
+    ].filter(Boolean)
   }
 
   return syncMobileLocalProvider({
     providerID: input.providerID,
-    baseURL: input.baseURL,
+    baseURL: normalizedRoot ? `${normalizedRoot}/v1` : undefined,
     models: discovered,
     defaultModel: input.defaultModel,
   })

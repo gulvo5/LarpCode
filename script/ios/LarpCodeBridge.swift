@@ -509,14 +509,14 @@ public class LarpCodeNativePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPicker
         }
     }
 
-    private func buildRequest(_ call: CAPPluginCall) -> URLRequest? {
+    private func buildRequest(_ call: CAPPluginCall, timeout: TimeInterval = 30) -> URLRequest? {
         guard let urlStr = call.getString("url"), let url = URL(string: urlStr) else {
             return nil
         }
         var request = URLRequest(url: url)
         let method = (call.getString("method") ?? "GET").uppercased()
         request.httpMethod = method
-        request.timeoutInterval = 30
+        request.timeoutInterval = timeout
         if let headers = call.getObject("headers") {
             for (key, value) in headers {
                 if let str = value as? String {
@@ -564,7 +564,7 @@ public class LarpCodeNativePlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPicker
     }
 
     @objc func httpStreamStart(_ call: CAPPluginCall) {
-        guard let id = call.getString("id"), let request = buildRequest(call) else {
+        guard let id = call.getString("id"), let request = buildRequest(call, timeout: 120) else {
             call.reject("Invalid stream id or URL")
             return
         }

@@ -1,7 +1,15 @@
 import { describe, expect, test } from "bun:test"
-import { MOBILE_LOCAL_SERVER_URL, base64ToBytes, bytesToBase64, type MobileNativeBridge } from "./bridge"
+import { MOBILE_LOCAL_SERVER_URL, base64ToBytes, bytesToBase64, isJsonObject, readJsonString, type MobileNativeBridge } from "./bridge"
 import { applyTextEdit, buildFileDiffStats } from "./diff"
-import { MOBILE_PROVIDERS, buildMobileProvidersAndModels } from "./providers"
+import {
+  MOBILE_PROVIDERS,
+  applyLiveMobileCatalogUpdate,
+  buildMobileProvidersAndModels,
+  clearLiveMobileCatalogOverrides,
+  findMobileProviderSpec,
+  formatMobileProviderErrorText,
+  streamMobileLlmStep,
+} from "./providers"
 import { createMobileServerHandler } from "./server"
 import { executeMobileTool, mobileToolDeclarations, type MobileToolMutationBackup } from "./tools"
 
@@ -454,6 +462,11 @@ describe("mobile standalone server", () => {
     const keylessCatalog = buildMobileProvidersAndModels([])
     expect(keylessCatalog.providers.some((item) => item.id === "opencode")).toBe(true)
     expect(keylessCatalog.models.some((item) => item.providerID === "opencode" && item.id === "big-pickle")).toBe(true)
+    expect(keylessCatalog.models.some((item) => item.providerID === "opencode" && item.id === "deepseek-v4-flash-free")).toBe(false)
+
+    const opencodeSpec = findMobileProviderSpec("opencode")!
+    const subqModel = opencodeSpec.models.find((item) => item.id === "subq-savant-1.4-free")
+    expect(subqModel?.protocol ?? opencodeSpec.protocol).toBe("openai-responses")
 
     const catalog = buildMobileProvidersAndModels([
       {
@@ -491,5 +504,152 @@ describe("mobile standalone server", () => {
     expect(catalog.providers.some((item) => item.id === "lmstudio")).toBe(true)
     expect(catalog.models.some((item) => item.providerID === "ollama" && item.id === "qwen3.5:4b")).toBe(true)
     expect(catalog.models.some((item) => item.providerID === "lmstudio" && item.id === "qwen3.5-9b-mlx")).toBe(true)
+  })
+
+  test("normalizes custom local endpoints, handles SSE/HTTP errors, and updates live catalog safely", async () => {
+    expect(
+      formatMobileProviderErrorText(
+        JSON.stringify({ type: "error", error: { type: "FreeUsageLimitError", message: "Free usage limit reached" } }),
+        429,
+      ),
+    ).toContain("Достигнут бесплатный лимит OpenCode")
+    expect(formatMobileProviderErrorText(JSON.stringify([{ error: { message: "API key not valid." } }]), 400)).toBe(
+      "API key not valid.",
+    )
+
+    const prevFetch = globalThis.fetch
+    let capturedHeaders: Headers | undefined
+
+    globalThis.fetch = Object.assign(
+      async (_input: RequestInfo | URL, init?: RequestInit) => {
+        capturedHeaders = new Headers(init?.headers)
+
+        return new Response(
+          `data: ${JSON.stringify({ type: "error", error: { type: "server_error", message: "Model boom" } })}\n\n`,
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        )
+      },
+      { preconnect: prevFetch.preconnect },
+    )
+
+    try {
+      const opencodeSpec = findMobileProviderSpec("opencode")!
+      await expect(
+        streamMobileLlmStep({
+          spec: opencodeSpec,
+          credentials: [],
+          modelID: "big-pickle",
+          sessionID: "ses_test_1",
+          projectID: "prj_test_1",
+          messages: [{ role: "user", text: "hi" }],
+          tools: [],
+          signal: new AbortController().signal,
+          callbacks: {
+            onFirstToken: () => undefined,
+            onTextStart: () => undefined,
+            onTextDelta: () => undefined,
+            onTextEnd: () => undefined,
+            onReasoningStart: () => undefined,
+            onReasoningDelta: () => undefined,
+            onReasoningEnd: () => undefined,
+            onToolInputStart: () => undefined,
+            onToolInputDelta: () => undefined,
+            onToolInputEnd: () => undefined,
+          },
+        }),
+      ).rejects.toThrow("server_error: Model boom")
+
+      expect(capturedHeaders?.get("user-agent")).toBe("opencode/latest/2.4.1/desktop")
+      expect(capturedHeaders?.get("x-opencode-client")).toBe("desktop")
+      expect(capturedHeaders?.get("x-opencode-session-id")).toBe("ses_test_1")
+
+      let lastUrl = ""
+
+      globalThis.fetch = Object.assign(
+        async (input: RequestInfo | URL) => {
+          lastUrl = String(input)
+          throw new Error("Could not connect to the server.")
+        },
+        { preconnect: prevFetch.preconnect },
+      )
+
+      const bridge = createMemoryBridge()
+      const handle = createMobileServerHandler(bridge)
+      await handle(
+        new Request(`${MOBILE_LOCAL_SERVER_URL}/api/integration/lmstudio/connect/key`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ key: "local", answer: { baseUrl: "127.0.0.1:1234", models: "qwen3-30b" } }),
+        }),
+      )
+
+      const sesRes = await handle(
+        new Request(`${MOBILE_LOCAL_SERVER_URL}/api/session`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({}),
+        }),
+      )
+
+      const sesBody = await sesRes.json()
+      const sesData = isJsonObject(sesBody) && isJsonObject(sesBody.data) ? sesBody.data : undefined
+      const sesId = sesData ? (readJsonString(sesData, "id") ?? "") : ""
+      expect(sesId).toBeTruthy()
+
+      await handle(
+        new Request(`${MOBILE_LOCAL_SERVER_URL}/api/session/${sesId}/prompt`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ text: "hello" }),
+        }),
+      )
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      expect(lastUrl).toBe("http://127.0.0.1:1234/v1/chat/completions")
+
+      const msgsRes = await handle(new Request(`${MOBILE_LOCAL_SERVER_URL}/api/session/${sesId}/message`))
+      const msgsBody = await msgsRes.json()
+      const msgsList = isJsonObject(msgsBody) && Array.isArray(msgsBody.data) ? msgsBody.data : []
+
+      const errMsg =
+        msgsList
+          .map((item) => (isJsonObject(item) && isJsonObject(item.error) ? readJsonString(item.error, "message") : undefined))
+          .find((text): text is string => Boolean(text)) ?? ""
+
+      expect(errMsg).toContain("LAN IP")
+
+      const liveApplied = applyLiveMobileCatalogUpdate({
+        opencode: {
+          models: {
+            "fresh-free": {
+              id: "fresh-free",
+              name: "Fresh Free",
+              type: "chat",
+              status: "active",
+              release_date: "2026-12-21",
+              cost: { text: { input: { price: 0 } } },
+              api: { "chat-completions": { base_url: "https://opencode.ai/inference/openai/v1" } },
+            },
+            "dead-free": {
+              id: "dead-free",
+              name: "Dead Free",
+              type: "chat",
+              status: "deprecated",
+              release_date: "2026-01-01",
+              cost: { text: { input: { price: 0 } } },
+              api: { "chat-completions": { base_url: "https://opencode.ai/inference/openai/v1" } },
+            },
+          },
+        },
+      })
+
+      expect(liveApplied).toBe(1)
+
+      const afterLive = buildMobileProvidersAndModels([])
+      expect(afterLive.models.some((item) => item.providerID === "opencode" && item.id === "fresh-free")).toBe(true)
+      expect(afterLive.models.some((item) => item.providerID === "opencode" && item.id === "dead-free")).toBe(false)
+    } finally {
+      clearLiveMobileCatalogOverrides()
+      globalThis.fetch = prevFetch
+    }
   })
 })

@@ -433,7 +433,7 @@ export const clientSettings: Entry<SettingsRootTab>[] = [
     description: "settings.appearance.liquidGlass.enable.description",
     target: "settings-liquid-glass",
     section: "settings.appearance.liquidGlass.section",
-    keywords: "liquid glass blur vibrancy dispersion lens refraction android",
+    keywords: "liquid glass android refraction dispersion blur vibrancy highlight",
   },
   {
     tab: "appearance",

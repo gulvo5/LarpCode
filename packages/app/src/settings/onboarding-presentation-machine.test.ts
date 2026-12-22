@@ -41,14 +41,14 @@ describe("onboarding presentation machine", () => {
       { type: "step.select", step: "features" },
       { type: "feature.select", feature: "workflow" },
       { type: "feature.select", feature: "dynamicNotch" },
-      { type: "feature.select", feature: "liquidGlass" },
+      { type: "feature.select", feature: "background" },
     ])
 
     expect(jumped).toEqual({
       phase: "open",
       step: "features",
       direction: "forward",
-      activeFeature: "liquidGlass",
+      activeFeature: "background",
     })
 
     const returned = transitionPresentation(jumped, { type: "step.select", step: "intro" })

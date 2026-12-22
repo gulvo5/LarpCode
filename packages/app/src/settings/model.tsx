@@ -466,43 +466,6 @@ function sanitizeThemeHex(value: string | undefined): string | undefined {
   return undefined
 }
 
-const liquidGlassSchema = Persistence.struct({
-  enabled: Persistence.optional(Schema.Boolean),
-  preset: Persistence.optional(Schema.String),
-  blur: Schema.Number,
-  refraction: Persistence.optional(Schema.Number),
-  refractionHeight: Persistence.optional(Schema.Number),
-  depthEffect: Persistence.optional(Schema.Boolean),
-  vibrancy: Schema.Number,
-  highlight: Schema.Number,
-  dispersion: Schema.Number,
-  tintOpacity: Schema.Number,
-})
-
-export type LiquidGlassSetting = {
-  enabled: boolean
-  blur: number
-  refraction: number
-  refractionHeight?: number
-  depthEffect?: boolean
-  vibrancy: number
-  highlight: number
-  dispersion: number
-  tintOpacity: number
-}
-
-export const DEFAULT_LIQUID_GLASS: LiquidGlassSetting = {
-  enabled: false,
-  blur: 2,
-  refraction: 34,
-  refractionHeight: 20,
-  depthEffect: true,
-  vibrancy: 1.65,
-  highlight: 0.62,
-  dispersion: 0.55,
-  tintOpacity: 0.14,
-}
-
 const chatBubbleStyleSchema = Schema.Literals(["default", "bubbles", "cards", "minimal"])
 export type ChatBubbleStyle = typeof chatBubbleStyleSchema.Type
 
@@ -545,7 +508,7 @@ const appearanceSchema = Persistence.struct({
   sessionHud: Persistence.optional(Schema.Boolean),
   dynamicNotch: Persistence.optional(Schema.Boolean),
   sendButtonImage: Persistence.optional(Schema.String),
-  liquidGlass: Persistence.optional(liquidGlassSchema),
+  liquidGlass: Persistence.optional(Schema.Boolean),
   chatStyle: Persistence.optional(chatStyleSchema),
 })
 
@@ -1836,47 +1799,9 @@ export const {
         resetSendButtonImage() {
           setStore("appearance", "sendButtonImage", undefined)
         },
-        liquidGlass: (): LiquidGlassSetting => {
-          const current = store.appearance?.liquidGlass
-          const legacyEnabled = current?.preset !== undefined ? current.preset !== "off" : DEFAULT_LIQUID_GLASS.enabled
-
-          return {
-            enabled: current?.enabled ?? legacyEnabled,
-            blur: clampRange(current?.blur, 0, 32, DEFAULT_LIQUID_GLASS.blur),
-            refraction: clampRange(current?.refraction, 0, 64, DEFAULT_LIQUID_GLASS.refraction),
-            refractionHeight: clampRange(current?.refractionHeight, 4, 48, DEFAULT_LIQUID_GLASS.refractionHeight ?? 16),
-            depthEffect: current?.depthEffect ?? DEFAULT_LIQUID_GLASS.depthEffect,
-            vibrancy: clampRange(current?.vibrancy, 1, 2.4, DEFAULT_LIQUID_GLASS.vibrancy),
-            highlight: clampRange(current?.highlight, 0, 1, DEFAULT_LIQUID_GLASS.highlight),
-            dispersion: clampRange(current?.dispersion, 0, 1, DEFAULT_LIQUID_GLASS.dispersion),
-            tintOpacity: clampRange(current?.tintOpacity, 0.02, 0.65, DEFAULT_LIQUID_GLASS.tintOpacity),
-          }
-        },
-        setLiquidGlass(patch: Partial<LiquidGlassSetting>) {
-          const prev = store.appearance?.liquidGlass
-          const prevEnabled =
-            prev?.enabled ?? (prev?.preset !== undefined ? prev.preset !== "off" : DEFAULT_LIQUID_GLASS.enabled)
-          const next: LiquidGlassSetting = {
-            enabled: patch.enabled ?? prevEnabled,
-            blur: clampRange(patch.blur ?? prev?.blur, 0, 32, DEFAULT_LIQUID_GLASS.blur),
-            refraction: clampRange(patch.refraction ?? prev?.refraction, 0, 64, DEFAULT_LIQUID_GLASS.refraction),
-            refractionHeight: clampRange(
-              patch.refractionHeight ?? prev?.refractionHeight,
-              4,
-              48,
-              DEFAULT_LIQUID_GLASS.refractionHeight ?? 16,
-            ),
-            depthEffect: patch.depthEffect ?? prev?.depthEffect ?? DEFAULT_LIQUID_GLASS.depthEffect,
-            vibrancy: clampRange(patch.vibrancy ?? prev?.vibrancy, 1, 2.4, DEFAULT_LIQUID_GLASS.vibrancy),
-            highlight: clampRange(patch.highlight ?? prev?.highlight, 0, 1, DEFAULT_LIQUID_GLASS.highlight),
-            dispersion: clampRange(patch.dispersion ?? prev?.dispersion, 0, 1, DEFAULT_LIQUID_GLASS.dispersion),
-            tintOpacity: clampRange(patch.tintOpacity ?? prev?.tintOpacity, 0.02, 0.65, DEFAULT_LIQUID_GLASS.tintOpacity),
-          }
-
-          setStore("appearance", "liquidGlass", next)
-        },
-        resetLiquidGlass() {
-          setStore("appearance", "liquidGlass", undefined)
+        liquidGlass: () => Boolean(store.appearance?.liquidGlass),
+        setLiquidGlass(value: boolean) {
+          setStore("appearance", "liquidGlass", value ? true : undefined)
         },
         chatStyle: (): ChatStyleSetting => {
           const current = store.appearance?.chatStyle

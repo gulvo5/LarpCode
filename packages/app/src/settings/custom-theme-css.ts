@@ -9,8 +9,7 @@ import {
   type ThemeSeedColors,
   type ThemeVariant,
 } from "@opencode/ui/theme"
-import type { ChatStyleSetting, CustomThemeSetting, LiquidGlassSetting } from "./model"
-import { computeLiquidGlassCssVars, isLiquidGlassEnabled } from "./liquid-glass"
+import type { ChatStyleSetting, CustomThemeSetting } from "./model"
 
 export type CustomThemePreset = {
   id: string
@@ -132,7 +131,6 @@ export type CustomAppearanceCssInput = {
   hasBackground: boolean
   panelOpacity: number
   statusAccentColor?: HexColor
-  liquidGlass?: LiquidGlassSetting
   chatStyle?: ChatStyleSetting
 }
 
@@ -204,13 +202,12 @@ export function computeCustomAppearanceCss(input: CustomAppearanceCssInput): str
   const border = parseHexColor(input.customTheme.border)
   const radius = input.customTheme.radius
   const effectiveAccent = input.statusAccentColor ?? accent
-  const liquidGlassActive = Boolean(input.liquidGlass && isLiquidGlassEnabled(input.liquidGlass))
   const userBubbleBg = parseHexColor(input.chatStyle?.userBubbleColor)
   const assistantBubbleBg = parseHexColor(input.chatStyle?.assistantBubbleColor)
   const hasChatColors = Boolean(userBubbleBg || assistantBubbleBg)
 
   const hasColorOverrides = Boolean(surface || text || effectiveAccent || secondary || border || radius !== undefined)
-  if (!hasColorOverrides && !input.hasBackground && !liquidGlassActive && !hasChatColors) return ""
+  if (!hasColorOverrides && !input.hasBackground && !hasChatColors) return ""
 
   const effectiveIsDark = surface ? isDarkHex(surface) : input.isDark
   const effectiveVariant = hasColorOverrides
@@ -324,10 +321,6 @@ export function computeCustomAppearanceCss(input: CustomAppearanceCssInput): str
     lines.push(
       `--surface-raised-stronger-non-alpha: color-mix(in srgb, ${v1Tokens["surface-raised-stronger-non-alpha"]} ${layerOpacity}%, transparent);`,
     )
-  }
-
-  if (liquidGlassActive && input.liquidGlass) {
-    lines.push(...computeLiquidGlassCssVars({ setting: input.liquidGlass, isDark: effectiveIsDark }))
   }
 
   if (userBubbleBg) {

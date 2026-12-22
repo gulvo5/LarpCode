@@ -3,7 +3,7 @@ import { isActiveAsciiBackgroundPieceId } from "@opencode/ui/ascii-background"
 import { useTheme } from "@opencode/ui/theme/context"
 import { useGlobalActivity } from "@/shell/global-activity"
 import { computeCustomAppearanceCss, isScheduledDaytime } from "./custom-theme-css"
-import { isLiquidGlassEnabled, removeLiquidGlassSvgFilter, syncLiquidGlassSvgFilter } from "./liquid-glass"
+import { disposeLiquidGlassEffect, syncLiquidGlassEffect } from "./liquid-glass"
 import { useSettings } from "./model"
 
 export {
@@ -76,9 +76,8 @@ export function CustomAppearanceEffect() {
         (bg.kind === "image" && bg.image.trim().length > 0))
 
     const statusAccentColor = settings.appearance.statusAccent() ? activity().accentColor : undefined
-    const liquidGlass = settings.appearance.liquidGlass()
     const chatStyle = settings.appearance.chatStyle()
-    const liquidGlassActive = isLiquidGlassEnabled(liquidGlass)
+    const liquidGlassEnabled = settings.appearance.liquidGlass()
 
     const css = computeCustomAppearanceCss({
       baseVariant,
@@ -87,7 +86,6 @@ export function CustomAppearanceEffect() {
       hasBackground,
       panelOpacity: bg.panelOpacity,
       statusAccentColor,
-      liquidGlass,
       chatStyle,
     })
 
@@ -98,16 +96,17 @@ export function CustomAppearanceEffect() {
       delete document.documentElement.dataset.customBg
     }
 
-    if (liquidGlassActive) {
+    if (liquidGlassEnabled) {
       document.documentElement.dataset.liquidGlass = "active"
-      document.documentElement.dataset.liquidGlassLens = liquidGlass.refraction > 0 ? "on" : "off"
     }
-    if (!liquidGlassActive) {
+    if (!liquidGlassEnabled) {
       delete document.documentElement.dataset.liquidGlass
-      delete document.documentElement.dataset.liquidGlassLens
     }
 
-    syncLiquidGlassSvgFilter(liquidGlass)
+    syncLiquidGlassEffect({
+      enabled: liquidGlassEnabled,
+      background: bg,
+    })
 
     if (chatStyle.bubbleStyle !== "default") {
       document.documentElement.dataset.chatStyle = chatStyle.bubbleStyle
@@ -131,10 +130,9 @@ export function CustomAppearanceEffect() {
     if (typeof document === "undefined") return
     delete document.documentElement.dataset.customBg
     delete document.documentElement.dataset.liquidGlass
-    delete document.documentElement.dataset.liquidGlassLens
     delete document.documentElement.dataset.chatStyle
     delete document.documentElement.dataset.zen
-    removeLiquidGlassSvgFilter()
+    disposeLiquidGlassEffect()
     const existing = document.getElementById(CUSTOM_STYLE_ID)
     if (existing) existing.textContent = ""
   })

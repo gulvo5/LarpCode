@@ -13,8 +13,12 @@ import {
   type CompactMobileProviderRow,
 } from "./catalog.generated"
 import {
+  isJsonObject,
   mobileNativeHttpFetch,
+  parseJson,
   parseJsonObject,
+  readJsonNumber,
+  readJsonString,
   type JsonObject,
 } from "./bridge"
 
@@ -44,16 +48,24 @@ export type MobileProviderSpec = {
   readonly optionalKey?: boolean
 }
 
-const PREFERRED_OPENCODE_FREE = [
-  "big-pickle",
+export const PREFERRED_OPENCODE_FREE = [
   "deepseek-v4.1-flash-free",
-  "muse-spark-1.3-contributor-free",
-  "glm-5-free",
-  "mimo-v2-flash-free",
-  "minimax-m3.1-flash-free",
+  "flint-v1.1-free",
+  "big-pickle",
+  "mimo-v2.6-flash-free",
+  "hy4-flash-free",
+  "nemotron-3.5-super-vl-free",
+  "nemotron-3.5-lightning-free",
+  "iceman-free",
+  "subq-savant-1.4-free",
+  "muse-ember-1.1-free",
 ] as const
 
 const PREFERRED_OPENCODE_FREE_SET = new Set<string>(PREFERRED_OPENCODE_FREE)
+
+const liveProviderModels = new Map<string, readonly MobileModelSpec[]>()
+
+const OPENCODE_USER_AGENT = "opencode/latest/2.4.1/desktop"
 
 function decodeProtocol(code: CompactMobileProto): MobileProviderProtocol {
   if (code === "a") return "anthropic"
@@ -204,6 +216,136 @@ export function buildMobileIntegrations(credentials: readonly CredentialEntry[])
   })
 }
 
+function effectiveModelsForSpec(spec: MobileProviderSpec) {
+  return liveProviderModels.get(spec.id) ?? spec.models
+}
+
+function mapLiveProtocol(protoKey: string, apiObj: JsonObject | undefined): MobileProviderProtocol | undefined {
+  const sdkObj = apiObj && isJsonObject(apiObj.sdk) ? apiObj.sdk : undefined
+  const opencodeai = sdkObj ? (readJsonString(sdkObj, "opencodeai") ?? "") : ""
+  const aisdk = sdkObj ? (readJsonString(sdkObj, "aisdk") ?? "") : ""
+  const sdk = `${opencodeai} ${aisdk}`.toLowerCase()
+
+  if (protoKey === "messages" || sdk.includes("anthropic")) return "anthropic"
+
+  if (protoKey === "gemini" || protoKey === "google" || sdk.includes("google-generative") || sdk.includes("@opencode/ai/providers/google")) {
+    return "gemini"
+  }
+
+  if (protoKey === "responses" || sdk.includes("responses")) return "openai-responses"
+
+  if (protoKey === "chat-completions" || sdk.includes("openai")) return "openai-compatible"
+
+  return undefined
+}
+
+/** Clears live catalog overrides (primarily used for test isolation). */
+export function clearLiveMobileCatalogOverrides() {
+  liveProviderModels.clear()
+}
+
+/** Updates active non-deprecated chat models from live models.opencode.ai JSON without mutating static defaults. */
+export function applyLiveMobileCatalogUpdate(rawCatalog: JsonObject) {
+  let updated = 0
+
+  for (const spec of MOBILE_PROVIDERS) {
+    const providerRaw = rawCatalog[spec.id]
+
+    if (!isJsonObject(providerRaw) || !isJsonObject(providerRaw.models)) continue
+
+    const parsed: Array<{ readonly spec: MobileModelSpec; readonly releaseDate: string }> = []
+
+    for (const modelRaw of Object.values(providerRaw.models)) {
+      if (!isJsonObject(modelRaw)) continue
+
+      if (readJsonString(modelRaw, "status") === "deprecated") continue
+
+      const modelType = readJsonString(modelRaw, "type")
+
+      if (modelType && modelType !== "chat") continue
+
+      const modelId = readJsonString(modelRaw, "id")?.trim()
+      const modelName = readJsonString(modelRaw, "name")?.trim()
+
+      if (!modelId || !modelName) continue
+
+      const apiMap = isJsonObject(modelRaw.api) ? modelRaw.api : undefined
+      const recommended = readJsonString(modelRaw, "recommended_api")
+      const apiEntries = apiMap ? Object.entries(apiMap) : []
+      const preferredEntry = recommended ? apiEntries.find(([key]) => key === recommended) : undefined
+
+      let chosenProto: MobileProviderProtocol | undefined
+      let chosenUrl: string | undefined
+
+      if (preferredEntry && isJsonObject(preferredEntry[1])) {
+        chosenProto = mapLiveProtocol(preferredEntry[0], preferredEntry[1])
+        chosenUrl = readJsonString(preferredEntry[1], "base_url")?.trim().replace(/\/+$/, "")
+      }
+
+      if (!chosenProto) {
+        for (const [protoKey, protoVal] of apiEntries) {
+          if (!isJsonObject(protoVal)) continue
+
+          const proto = mapLiveProtocol(protoKey, protoVal)
+
+          if (!proto) continue
+
+          chosenProto = proto
+          chosenUrl = readJsonString(protoVal, "base_url")?.trim().replace(/\/+$/, "")
+          break
+        }
+      }
+
+      const costObj =
+        isJsonObject(modelRaw.cost) && isJsonObject(modelRaw.cost.text) && isJsonObject(modelRaw.cost.text.input)
+          ? modelRaw.cost.text.input
+          : undefined
+
+      const inputPrice = costObj ? readJsonNumber(costObj, "price") : undefined
+      const isFree = inputPrice === 0 || (spec.id === "opencode" && (modelId.endsWith("-free") || modelId === "big-pickle"))
+      const caps = isJsonObject(modelRaw.capabilities) ? modelRaw.capabilities : undefined
+      const reasoningObj = caps && isJsonObject(caps.reasoning) ? caps.reasoning : undefined
+      const reasoning = reasoningObj ? Boolean(reasoningObj.supported) : Boolean(caps?.reasoning)
+      const modalities = isJsonObject(modelRaw.modalities) ? modelRaw.modalities : undefined
+
+      const inputMods = Array.isArray(modalities?.input)
+        ? modalities.input.filter((item): item is string => Predicate.isString(item))
+        : ["text"]
+
+      const limitObj = isJsonObject(modelRaw.limit) ? modelRaw.limit : undefined
+      const context = (limitObj ? readJsonNumber(limitObj, "context") : undefined) ?? 128_000
+      const output = (limitObj ? readJsonNumber(limitObj, "output") : undefined) ?? 16_384
+
+      parsed.push({
+        releaseDate: readJsonString(modelRaw, "release_date") ?? "",
+        spec: {
+          id: modelId,
+          name: modelName,
+          family: readJsonString(modelRaw, "family") ?? modelId,
+          context,
+          output,
+          input: inputMods.some((item) => item === "image" || item.startsWith("image/")) ? ["text", "image"] : ["text"],
+          reasoning: reasoning ? true : undefined,
+          free: isFree ? true : undefined,
+          protocol: chosenProto && chosenProto !== spec.protocol ? chosenProto : undefined,
+          baseUrl: chosenUrl && chosenUrl !== spec.defaultBaseUrl ? chosenUrl : undefined,
+        },
+      })
+    }
+
+    if (parsed.length === 0) continue
+
+    parsed.sort((left, right) => right.releaseDate.localeCompare(left.releaseDate))
+    liveProviderModels.set(
+      spec.id,
+      parsed.map((item) => item.spec),
+    )
+    updated += 1
+  }
+
+  return updated
+}
+
 export function buildMobileProvidersAndModels(credentials: readonly CredentialEntry[]) {
   const providers: ProviderInfo[] = []
   const models: ModelInfo[] = []
@@ -271,17 +413,19 @@ export function buildMobileProvidersAndModels(credentials: readonly CredentialEn
       }
     }
 
+    const specModels = effectiveModelsForSpec(spec)
+
     const orderedModels =
       isOpencode && !hasExplicitOpencodeKey
         ? [
             ...PREFERRED_OPENCODE_FREE.flatMap((id) => {
-              const found = spec.models.find((m) => m.id === id)
+              const found = specModels.find((m) => m.id === id)
 
               return found ? [found] : []
             }),
-            ...spec.models.filter((m) => !PREFERRED_OPENCODE_FREE_SET.has(m.id)),
+            ...specModels.filter((m) => !PREFERRED_OPENCODE_FREE_SET.has(m.id)),
           ]
-        : spec.models
+        : specModels
 
     for (const model of orderedModels) {
       if (isOpencode && !hasExplicitOpencodeKey && !model.free) continue
@@ -456,17 +600,157 @@ async function* iterateSseJsonPayloads(response: Response) {
   }
 }
 
+function extractErrorFromObject(obj: JsonObject): { readonly type?: string; readonly message: string } | undefined {
+  const nested = isJsonObject(obj.error)
+    ? obj.error
+    : isJsonObject(obj.response) && isJsonObject(obj.response.error)
+      ? obj.response.error
+      : undefined
+
+  const target = nested ?? (readJsonString(obj, "type") === "error" || readJsonString(obj, "type") === "response.failed" ? obj : undefined)
+
+  if (!target) return undefined
+
+  const errType = readJsonString(target, "type") ?? readJsonString(target, "code") ?? readJsonString(target, "status")
+  const message = readJsonString(target, "message")
+
+  if (!message && !errType) return undefined
+
+  return {
+    type: errType,
+    message: message ?? errType ?? "Provider request failed",
+  }
+}
+
+function formatProviderErrorDetail(detail: { readonly type?: string; readonly message: string }, status: number) {
+  if (detail.type === "FreeUsageLimitError" || /FreeUsageLimitError|Free usage limit reached/i.test(detail.message)) {
+    return "Достигнут бесплатный лимит OpenCode. Подключите API-ключ провайдера в Настройках → Провайдеры (OpenAI, Anthropic, Gemini, OpenRouter и др.), OpenCode Go или локальный сервер (Ollama / LM Studio)."
+  }
+
+  if (detail.type && !detail.message.startsWith(detail.type)) {
+    return `${detail.type}: ${detail.message}`
+  }
+
+  return detail.message || `Provider returned HTTP ${status}`
+}
+
+export function formatMobileProviderErrorText(bodyText: string, status: number) {
+  const trimmed = bodyText.trim()
+
+  if (!trimmed) return `Provider returned HTTP ${status}`
+
+  const parsed = parseJson(trimmed)
+
+  if (Array.isArray(parsed)) {
+    for (const item of parsed) {
+      if (!isJsonObject(item)) continue
+
+      const extracted = extractErrorFromObject(item)
+
+      if (extracted) return formatProviderErrorDetail(extracted, status)
+    }
+  }
+
+  if (isJsonObject(parsed)) {
+    const extracted = extractErrorFromObject(parsed)
+
+    if (extracted) return formatProviderErrorDetail(extracted, status)
+
+    const topMessage = readJsonString(parsed, "message")
+
+    if (topMessage) return topMessage
+  }
+
+  return trimmed
+}
+
+function throwIfSseStreamError(rawPayload: string, fallbackStatus = 400) {
+  const parsed = parseJson(rawPayload)
+
+  if (!isJsonObject(parsed)) return
+
+  const eventType = readJsonString(parsed, "type")
+  const isFailureEvent = eventType === "error" || eventType === "response.failed" || isJsonObject(parsed.error)
+
+  if (!isFailureEvent) return
+
+  const detail = extractErrorFromObject(parsed)
+
+  if (!detail) return
+
+  const status = detail.type === "FreeUsageLimitError" ? 429 : fallbackStatus
+  throw new MobileProviderHttpError(formatProviderErrorDetail(detail, status), status)
+}
+
+function isOpencodeHostedUrl(url: string) {
+  if (!URL.canParse(url)) return false
+
+  const host = new URL(url).hostname.toLowerCase()
+
+  return host === "opencode.ai" || host.endsWith(".opencode.ai")
+}
+
+function applyOpencodeInferenceHeaders(
+  headers: Headers,
+  baseUrl: string,
+  sessionID?: string,
+  projectID?: string,
+) {
+  if (!isOpencodeHostedUrl(baseUrl)) return
+
+  const affinity = sessionID || "ses_mobile"
+
+  if (!headers.has("user-agent")) headers.set("user-agent", OPENCODE_USER_AGENT)
+
+  headers.set("x-opencode-client", "desktop")
+  headers.set("x-opencode-project", projectID || "global")
+  headers.set("x-opencode-session", affinity)
+  headers.set("x-opencode-session-id", affinity)
+  headers.set("x-session-affinity", affinity)
+  headers.set("X-Session-Id", affinity)
+}
+
+function resolveProviderBaseUrl(
+  spec: MobileProviderSpec,
+  modelSpec: MobileModelSpec | undefined,
+  credential: CredentialEntry,
+) {
+  const custom = credentialMetadataString(credential, "baseUrl")
+
+  if (custom) {
+    const clean = custom.replace(/\/+$/, "")
+    const withScheme = /^https?:\/\//i.test(clean) ? clean : `http://${clean}`
+
+    if (URL.canParse(withScheme)) {
+      const parsed = new URL(withScheme)
+
+      if ((parsed.pathname === "" || parsed.pathname === "/") && spec.defaultBaseUrl.endsWith("/v1")) {
+        return `${withScheme}/v1`
+      }
+    }
+
+    return withScheme
+  }
+
+  return (modelSpec?.baseUrl ?? spec.defaultBaseUrl).replace(/\/+$/, "")
+}
+
 export async function streamMobileLlmStep(options: {
   readonly spec: MobileProviderSpec
   readonly credentials: readonly CredentialEntry[]
   readonly modelID: string
+  readonly sessionID?: string
+  readonly projectID?: string
   readonly messages: readonly MobileTurnMessage[]
   readonly tools: readonly MobileToolDeclaration[]
   readonly signal: AbortSignal
   readonly callbacks: MobileStreamCallbacks
 }) {
-  const modelSpec = options.spec.models.find((item) => item.id === options.modelID)
-  const stored = options.credentials.filter((entry) => entry.integrationID === options.spec.id)
+  const specModels = effectiveModelsForSpec(options.spec)
+  const modelSpec = specModels.find((item) => item.id === options.modelID)
+  const matching = options.credentials.filter((entry) => entry.integrationID === options.spec.id)
+  const activeOnly = matching.filter((entry) => entry.active)
+  const stored = activeOnly.length > 0 ? activeOnly : matching
 
   const isOpencodeFreeFallback =
     options.spec.id === "opencode" &&
@@ -513,6 +797,8 @@ async function runSingleCredentialStream(options: {
   readonly modelSpec?: MobileModelSpec
   readonly credential: CredentialEntry
   readonly modelID: string
+  readonly sessionID?: string
+  readonly projectID?: string
   readonly messages: readonly MobileTurnMessage[]
   readonly tools: readonly MobileToolDeclaration[]
   readonly signal: AbortSignal
@@ -520,12 +806,7 @@ async function runSingleCredentialStream(options: {
 }): Promise<MobileStepStreamResult> {
   const apiKey = options.credential.value.type === "key" ? options.credential.value.key : ""
   const protocol = options.modelSpec?.protocol ?? options.spec.protocol
-
-  const baseUrl = (
-    credentialMetadataString(options.credential, "baseUrl") ??
-    options.modelSpec?.baseUrl ??
-    options.spec.defaultBaseUrl
-  ).replace(/\/+$/, "")
+  const baseUrl = resolveProviderBaseUrl(options.spec, options.modelSpec, options.credential)
 
   if (protocol === "gemini") {
     return streamGemini({ ...options, apiKey, baseUrl })
@@ -550,6 +831,7 @@ const OpenAiChunkSchema = Schema.Struct({
         delta: Schema.optional(
           Schema.Struct({
             content: Schema.optional(Schema.NullOr(Schema.String)),
+            reasoning: Schema.optional(Schema.NullOr(Schema.String)),
             reasoning_content: Schema.optional(Schema.NullOr(Schema.String)),
             tool_calls: Schema.optional(
               Schema.Array(
@@ -598,7 +880,7 @@ type OpenAiRequestBody = {
     | OpenAiAssistantMessage
   >
   stream: true
-  stream_options: { include_usage: true }
+  stream_options?: { include_usage: true }
   tools?: Array<{
     type: "function"
     function: {
@@ -658,6 +940,8 @@ async function streamOpenAICompatible(options: {
   readonly baseUrl: string
   readonly apiKey: string
   readonly modelID: string
+  readonly sessionID?: string
+  readonly projectID?: string
   readonly messages: readonly MobileTurnMessage[]
   readonly tools: readonly MobileToolDeclaration[]
   readonly signal: AbortSignal
@@ -701,11 +985,16 @@ async function streamOpenAICompatible(options: {
     headers.set("authorization", `Bearer ${options.apiKey}`)
   }
 
+  applyOpencodeInferenceHeaders(headers, options.baseUrl, options.sessionID, options.projectID)
+
   const requestBody: OpenAiRequestBody = {
     model: options.modelID,
     messages: mappedMessages,
     stream: true,
-    stream_options: { include_usage: true },
+  }
+
+  if (options.apiKey !== "local") {
+    requestBody.stream_options = { include_usage: true }
   }
 
   if (options.tools.length > 0) {
@@ -734,7 +1023,7 @@ async function streamOpenAICompatible(options: {
     const bodyText = await response.text().catch(() => "")
 
     throw new MobileProviderHttpError(
-      bodyText || `Provider returned HTTP ${response.status}`,
+      formatMobileProviderErrorText(bodyText, response.status),
       response.status,
       parseRetryAfterMs(response.headers),
     )
@@ -751,6 +1040,7 @@ async function streamOpenAICompatible(options: {
   const toolCalls = new Map<number, { id: string; name: string; inputText: string }>()
 
   for await (const raw of iterateSseJsonPayloads(response)) {
+    throwIfSseStreamError(raw)
     const parsed = Option.getOrUndefined(decodeOpenAiChunk(raw))
 
     if (!parsed) continue
@@ -776,7 +1066,9 @@ async function streamOpenAICompatible(options: {
 
     if (!delta) continue
 
-    if (delta.reasoning_content) {
+    const reasoningDelta = delta.reasoning_content || delta.reasoning
+
+    if (reasoningDelta) {
       if (!firstToken) {
         firstToken = true
         options.callbacks.onFirstToken()
@@ -787,8 +1079,8 @@ async function streamOpenAICompatible(options: {
         options.callbacks.onReasoningStart()
       }
 
-      reasoning += delta.reasoning_content
-      options.callbacks.onReasoningDelta(delta.reasoning_content)
+      reasoning += reasoningDelta
+      options.callbacks.onReasoningDelta(reasoningDelta)
     }
 
     if (delta.content) {
@@ -909,6 +1201,8 @@ async function streamAnthropic(options: {
   readonly baseUrl: string
   readonly apiKey: string
   readonly modelID: string
+  readonly sessionID?: string
+  readonly projectID?: string
   readonly messages: readonly MobileTurnMessage[]
   readonly tools: readonly MobileToolDeclaration[]
   readonly signal: AbortSignal
@@ -969,17 +1263,21 @@ async function streamAnthropic(options: {
     }))
   }
 
+  const headers = new Headers({
+    "content-type": "application/json",
+    accept: "text/event-stream",
+    "x-api-key": options.apiKey,
+    "anthropic-version": "2023-06-01",
+  })
+
+  applyOpencodeInferenceHeaders(headers, options.baseUrl, options.sessionID, options.projectID)
+
   const response = await mobileNativeHttpFetch(
     `${options.baseUrl}/messages`,
     {
       method: "POST",
       signal: options.signal,
-      headers: {
-        "content-type": "application/json",
-        accept: "text/event-stream",
-        "x-api-key": options.apiKey,
-        "anthropic-version": "2023-06-01",
-      },
+      headers,
       body: JSON.stringify(anthropicBody),
     },
     { stream: true },
@@ -989,7 +1287,7 @@ async function streamAnthropic(options: {
     const bodyText = await response.text().catch(() => "")
 
     throw new MobileProviderHttpError(
-      bodyText || `Anthropic HTTP ${response.status}`,
+      formatMobileProviderErrorText(bodyText, response.status),
       response.status,
       parseRetryAfterMs(response.headers),
     )
@@ -1005,6 +1303,7 @@ async function streamAnthropic(options: {
   const finishedTools: MobileToolCallOutput[] = []
 
   for await (const raw of iterateSseJsonPayloads(response)) {
+    throwIfSseStreamError(raw)
     const event = Option.getOrUndefined(decodeAnthropicEvent(raw))
 
     if (!event) continue
@@ -1129,6 +1428,8 @@ async function streamGemini(options: {
   readonly baseUrl: string
   readonly apiKey: string
   readonly modelID: string
+  readonly sessionID?: string
+  readonly projectID?: string
   readonly messages: readonly MobileTurnMessage[]
   readonly tools: readonly MobileToolDeclaration[]
   readonly signal: AbortSignal
@@ -1192,15 +1493,19 @@ async function streamGemini(options: {
     ]
   }
 
+  const headers = new Headers({
+    "content-type": "application/json",
+    accept: "text/event-stream",
+  })
+
+  applyOpencodeInferenceHeaders(headers, options.baseUrl, options.sessionID, options.projectID)
+
   const response = await mobileNativeHttpFetch(
     url,
     {
       method: "POST",
       signal: options.signal,
-      headers: {
-        "content-type": "application/json",
-        accept: "text/event-stream",
-      },
+      headers,
       body: JSON.stringify(geminiBody),
     },
     { stream: true },
@@ -1210,7 +1515,7 @@ async function streamGemini(options: {
     const bodyText = await response.text().catch(() => "")
 
     throw new MobileProviderHttpError(
-      bodyText || `Gemini HTTP ${response.status}`,
+      formatMobileProviderErrorText(bodyText, response.status),
       response.status,
       parseRetryAfterMs(response.headers),
     )
@@ -1226,6 +1531,7 @@ async function streamGemini(options: {
   let callIndex = 0
 
   for await (const raw of iterateSseJsonPayloads(response)) {
+    throwIfSseStreamError(raw)
     const payload = Option.getOrUndefined(decodeGeminiResponse(raw))
 
     if (!payload) continue
@@ -1369,6 +1675,8 @@ async function streamOpenAIResponses(options: {
   readonly baseUrl: string
   readonly apiKey: string
   readonly modelID: string
+  readonly sessionID?: string
+  readonly projectID?: string
   readonly messages: readonly MobileTurnMessage[]
   readonly tools: readonly MobileToolDeclaration[]
   readonly signal: AbortSignal
@@ -1436,6 +1744,8 @@ async function streamOpenAIResponses(options: {
     headers.set("authorization", `Bearer ${options.apiKey}`)
   }
 
+  applyOpencodeInferenceHeaders(headers, options.baseUrl, options.sessionID, options.projectID)
+
   const response = await mobileNativeHttpFetch(
     `${options.baseUrl}/responses`,
     {
@@ -1451,7 +1761,7 @@ async function streamOpenAIResponses(options: {
     const bodyText = await response.text().catch(() => "")
 
     throw new MobileProviderHttpError(
-      bodyText || `Provider returned HTTP ${response.status}`,
+      formatMobileProviderErrorText(bodyText, response.status),
       response.status,
       parseRetryAfterMs(response.headers),
     )
@@ -1467,6 +1777,7 @@ async function streamOpenAIResponses(options: {
   const finishedTools: MobileToolCallOutput[] = []
 
   for await (const raw of iterateSseJsonPayloads(response)) {
+    throwIfSseStreamError(raw)
     const event = Option.getOrUndefined(decodeResponsesEvent(raw))
 
     if (!event) continue

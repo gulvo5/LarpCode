@@ -34,6 +34,7 @@ import {
   bytesToBase64,
   getMobileNativeBridge,
   isJsonObject,
+  isMobileNativeApp,
   mobileNativeHttpFetch,
   parseJsonObject,
   readJsonBoolean,
@@ -48,6 +49,8 @@ import { buildFileDiffStats } from "./diff"
 import {
   MOBILE_PROVIDERS,
   MobileProviderHttpError,
+  PREFERRED_OPENCODE_FREE,
+  applyLiveMobileCatalogUpdate,
   buildMobileIntegrations,
   buildMobileProvidersAndModels,
   findMobileProviderSpec,
@@ -466,6 +469,8 @@ class MobileAgentRuntime {
     ms: 1,
   }
   private lastEgressProbeAt = 0
+  private lastLiveCatalogRefreshAt = 0
+  private liveCatalogRefreshPromise: Promise<void> | undefined
 
   constructor(bridge: MobileNativeBridge) {
     this.bridge = bridge
@@ -678,6 +683,27 @@ class MobileAgentRuntime {
       if (configured) return session.model
     }
 
+    const configModelRaw = Predicate.isString(state.configPatch.model) ? state.configPatch.model.trim() : ""
+
+    if (configModelRaw.includes("/")) {
+      const slash = configModelRaw.indexOf("/")
+      const cfgProvider = configModelRaw.slice(0, slash)
+      const cfgModel = configModelRaw.slice(slash + 1)
+      const foundCfg = enabled.find((item) => item.providerID === cfgProvider && item.id === cfgModel)
+
+      if (foundCfg) return { providerID: foundCfg.providerID, id: foundCfg.id }
+    }
+
+    const hasExplicitOpencodeKey = state.credentials.some(
+      (entry) =>
+        entry.integrationID === "opencode" &&
+        (entry.value.type !== "key" || (entry.value.key && entry.value.key !== "public")),
+    )
+
+    const userEnabled = enabled.filter(
+      (item) => item.providerID !== "opencode" || hasExplicitOpencodeKey,
+    )
+
     const preferredOrder = [
       "claude-sonnet-4-5",
       "gemini-2.5-pro",
@@ -688,7 +714,17 @@ class MobileAgentRuntime {
     ]
 
     for (const modelID of preferredOrder) {
-      const found = enabled.find((item) => item.id === modelID)
+      const found = userEnabled.find((item) => item.id === modelID)
+
+      if (found) return { providerID: found.providerID, id: found.id }
+    }
+
+    if (userEnabled[0]) {
+      return { providerID: userEnabled[0].providerID, id: userEnabled[0].id }
+    }
+
+    for (const modelID of PREFERRED_OPENCODE_FREE) {
+      const found = enabled.find((item) => item.providerID === "opencode" && item.id === modelID)
 
       if (found) return { providerID: found.providerID, id: found.id }
     }
@@ -700,7 +736,52 @@ class MobileAgentRuntime {
     return { providerID: fallback.providerID, id: fallback.id }
   }
 
+  private scheduleLiveCatalogRefresh() {
+    if (!isMobileNativeApp() || this.liveCatalogRefreshPromise) return
+
+    if (Date.now() - this.lastLiveCatalogRefreshAt < 30 * 60_000) return
+
+    this.liveCatalogRefreshAtMark()
+    this.liveCatalogRefreshPromise = this.fetchAndApplyLiveCatalog().finally(() => {
+      this.liveCatalogRefreshPromise = undefined
+    })
+  }
+
+  private liveCatalogRefreshAtMark() {
+    this.lastLiveCatalogRefreshAt = Date.now()
+  }
+
+  private async fetchAndApplyLiveCatalog() {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 8_000)
+
+    try {
+      const res = await mobileNativeHttpFetch("https://models.opencode.ai/experimental/v2.0/api.json?type=chat", {
+        signal: controller.signal,
+      })
+
+      if (!res.ok) return
+
+      const parsed = parseJsonObject(await res.text())
+
+      if (!parsed) return
+
+      const changed = applyLiveMobileCatalogUpdate(parsed)
+
+      if (changed > 0) {
+        this.emit("provider.updated", {})
+        this.emit("model.updated", {})
+      }
+    } catch {
+      return
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   private buildProviderCatalogPayload() {
+    this.scheduleLiveCatalogRefresh()
+
     return buildMobileProvidersAndModels(this.currentState().credentials)
   }
 
@@ -1115,6 +1196,8 @@ class MobileAgentRuntime {
         spec,
         credentials: this.currentState().credentials,
         modelID: modelRef.id,
+        sessionID: session.id,
+        projectID: session.projectID,
         messages: conversation,
         tools: [],
         signal,
@@ -1268,6 +1351,8 @@ class MobileAgentRuntime {
           spec,
           credentials: this.currentState().credentials,
           modelID: modelRef.id,
+          sessionID: session.id,
+          projectID: session.projectID,
           messages: this.buildLlmConversation(session),
           tools,
           signal,
@@ -1528,9 +1613,42 @@ class MobileAgentRuntime {
           return { status: "interrupted" as const }
         }
 
+        const rawMsg = error instanceof Error ? error.message : String(error)
+
+        const isFreeLimit =
+          error instanceof MobileProviderHttpError &&
+          error.status === 429 &&
+          /бесплатный лимит|FreeUsageLimitError|Free usage limit/i.test(rawMsg)
+
+        const activeCred = this.currentState().credentials.find(
+          (entry) => entry.integrationID === modelRef.providerID && entry.active,
+        )
+
+        const activeBase =
+          activeCred && activeCred.value.metadata && isJsonObject(activeCred.value.metadata)
+            ? readJsonString(activeCred.value.metadata, "baseUrl")
+            : undefined
+
+        const resolvedEndpoint = activeBase ?? spec.defaultBaseUrl
+        const isLoopback = /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::|\/|$)/i.test(resolvedEndpoint)
+
+        const isConnectError =
+          /could not connect|cannot connect|connection refused|network connection was lost|ended before headers/i.test(
+            rawMsg,
+          )
+
+        const message =
+          isLoopback && isConnectError
+            ? `${rawMsg}\nНа iPhone адрес localhost/127.0.0.1 указывает на сам телефон. Укажите LAN IP вашего ПК (например http://192.168.x.x:1234) в Настройках → Локальный ИИ.`
+            : rawMsg
+
         const err: SessionStructuredError = {
-          type: error instanceof MobileProviderHttpError ? `provider.http_${error.status}` : "provider.error",
-          message: error instanceof Error ? error.message : String(error),
+          type: isFreeLimit
+            ? "provider.free-limit"
+            : error instanceof MobileProviderHttpError
+              ? `provider.http_${error.status}`
+              : "provider.error",
+          message,
         }
 
         if (error instanceof MobileProviderHttpError) err.status = error.status
@@ -2021,19 +2139,36 @@ class MobileAgentRuntime {
 
     if (method === "POST" && integrationKeyMatch) {
       const integrationID = decodeURIComponent(integrationKeyMatch[1]!)
+      const spec = findMobileProviderSpec(integrationID)
 
-      if (!findMobileProviderSpec(integrationID)) {
+      if (!spec) {
         return apiError(404, "IntegrationNotFoundError", `Integration not found: ${integrationID}`)
       }
 
       const body = parseJsonObject(await request.text()) ?? {}
       const key = readJsonString(body, "key")?.trim() ?? ""
       const label = readJsonString(body, "label")?.trim()
-      const answer = readJsonObject(body, "answer")
+      const rawMeta = readJsonObject(body, "answer") ?? readJsonObject(body, "metadata")
+      const meta: JsonObject | undefined = rawMeta ? { ...rawMeta } : undefined
+
+      if (meta) {
+        const rawBase = readJsonString(meta, "baseUrl")?.trim()
+
+        if (rawBase) {
+          const clean = rawBase.replace(/\/+$/, "")
+          const withScheme = /^https?:\/\//i.test(clean) ? clean : `http://${clean}`
+          const parsedUrl = URL.canParse(withScheme) ? new URL(withScheme) : undefined
+
+          const needsV1 =
+            parsedUrl && (parsedUrl.pathname === "" || parsedUrl.pathname === "/") && spec.defaultBaseUrl.endsWith("/v1")
+
+          meta.baseUrl = needsV1 ? `${withScheme}/v1` : withScheme
+        }
+      }
 
       const keyValue: CredentialEntry["value"] = { type: "key", key }
 
-      if (answer) keyValue.metadata = answer
+      if (meta) keyValue.metadata = meta
 
       const entry: CredentialEntry = {
         id: newCredentialId(),
@@ -3261,6 +3396,8 @@ class MobileAgentRuntime {
         spec,
         credentials: this.currentState().credentials,
         modelID: modelRef.id,
+        sessionID: session.id,
+        projectID: session.projectID,
         messages: conversation,
         tools: [],
         signal: controller.signal,
@@ -3361,7 +3498,9 @@ class MobileAgentRuntime {
     const baseUrl = input.baseURL?.trim()
 
     if (baseUrl) {
-      const normalized = `${baseUrl.replace(/\/+$/, "").replace(/\/v1$/i, "")}/v1`
+      const clean = baseUrl.replace(/\/+$/, "").replace(/\/v1$/i, "")
+      const withScheme = /^https?:\/\//i.test(clean) ? clean : `http://${clean}`
+      const normalized = `${withScheme}/v1`
       const cleanModels = (input.models ?? []).map((item) => item.trim()).filter(Boolean)
 
       const firstDefault =
