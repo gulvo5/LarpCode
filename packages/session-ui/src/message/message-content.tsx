@@ -1381,6 +1381,11 @@ export function AssistantTextContent(props: {
     if (props.footerOnly) return undefined
     const streaming = props.message.time.completed === undefined
 
+    if (streaming) {
+      const firstFence = props.text.indexOf("```")
+      if (firstFence === -1 || props.text.indexOf("```", firstFence + 3) === -1) return undefined
+    }
+
     return extractWebsiteFromAssistantText(props.text, props.id, streaming)
   })
 

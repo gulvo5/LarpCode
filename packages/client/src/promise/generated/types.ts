@@ -322,6 +322,16 @@ export type FormValue1 = string | number | boolean | Array<string>
 
 export type CollabRole = "host" | "guest"
 
+export type CollabRelayCodeInfo = {
+  code: string
+  shareCode: string
+  relayUrl: string
+  publicRelayUrl?: string
+  publicUrl?: string
+  hubUrl: string
+  expiresAt: number
+}
+
 export type SessionStatus =
   | { type: "idle" }
   | {
@@ -2639,6 +2649,7 @@ export type CollabRoom = {
   active: boolean
   participants: Array<CollabParticipant>
   createdAt: number
+  relay?: CollabRelayCodeInfo
 }
 
 export type AutomationTrigger =
@@ -5684,6 +5695,48 @@ export type ExperimentalCollabPresenceOutput = { data: CollabRoom }["data"]
 export type ExperimentalCollabLeaveInput = { readonly sessionID: string; readonly participantId: string }
 
 export type ExperimentalCollabLeaveOutput = { data: CollabRoom }["data"]
+
+export type ExperimentalCollabCreateCodeInput = {
+  readonly sessionID: string
+  readonly hostName?: string | undefined
+  readonly hostColor?: string | undefined
+  readonly renew?: boolean | undefined
+  readonly hubUrl?: string | undefined
+  readonly hubApiKey?: string | undefined
+}
+
+export type ExperimentalCollabCreateCodeOutput = {
+  data: { room: CollabRoom; relay: CollabRelayCodeInfo; tunnelConnected: boolean }
+}["data"]
+
+export type ExperimentalCollabJoinByCodeInput = {
+  readonly code: string
+  readonly name: string
+  readonly color?: string | undefined
+  readonly hubUrl?: string | undefined
+  readonly hubApiKey?: string | undefined
+}
+
+export type ExperimentalCollabJoinByCodeOutput = {
+  data: { serverUrl: string; password: string; sessionID: SessionID; room: CollabRoom; participant: CollabParticipant }
+}["data"]
+
+export type ExperimentalCollabHubStatusInput = {
+  readonly hubUrl?: string | undefined
+  readonly hubApiKey?: string | undefined
+}
+
+export type ExperimentalCollabHubStatusOutput = {
+  data: {
+    ok: boolean
+    hubUrl: string
+    publicUrl: string | undefined
+    activeTunnels: number
+    activeRooms: number
+    keyValid: boolean
+    error: string | undefined
+  }
+}["data"]
 
 export type ExperimentalLocalUsageLocalOutput = UsageLocalInfo
 

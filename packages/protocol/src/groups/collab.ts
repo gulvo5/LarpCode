@@ -30,12 +30,64 @@ const LeavePayload = Schema.Struct({
   participantId: Schema.String,
 })
 
+const CreateCodePayload = Schema.Struct({
+  sessionID: Session.ID,
+  hostName: Schema.String.pipe(Schema.optional),
+  hostColor: Schema.String.pipe(Schema.optional),
+  renew: Schema.Boolean.pipe(Schema.optional),
+  hubUrl: Schema.String.pipe(Schema.optional),
+  hubApiKey: Schema.String.pipe(Schema.optional),
+})
+
+const JoinByCodePayload = Schema.Struct({
+  code: Schema.String,
+  name: Schema.String,
+  color: Schema.String.pipe(Schema.optional),
+  hubUrl: Schema.String.pipe(Schema.optional),
+  hubApiKey: Schema.String.pipe(Schema.optional),
+})
+
+const HubStatusPayload = Schema.Struct({
+  hubUrl: Schema.String.pipe(Schema.optional),
+  hubApiKey: Schema.String.pipe(Schema.optional),
+})
+
 const CreateSuccess = Schema.Struct({
   data: Schema.Struct({
     room: Collab.Room,
     code: Schema.String,
     expires_in: Schema.Int,
     sharePaths: Schema.Array(Schema.String),
+  }),
+})
+
+const CreateCodeSuccess = Schema.Struct({
+  data: Schema.Struct({
+    room: Collab.Room,
+    relay: Collab.RelayCodeInfo,
+    tunnelConnected: Schema.Boolean,
+  }),
+})
+
+const JoinByCodeSuccess = Schema.Struct({
+  data: Schema.Struct({
+    serverUrl: Schema.String,
+    password: Schema.String,
+    sessionID: Session.ID,
+    room: Collab.Room,
+    participant: Collab.Participant,
+  }),
+})
+
+const HubStatusSuccess = Schema.Struct({
+  data: Schema.Struct({
+    ok: Schema.Boolean,
+    hubUrl: Schema.String,
+    publicUrl: Schema.String.pipe(Schema.UndefinedOr),
+    activeTunnels: Schema.Int,
+    activeRooms: Schema.Int,
+    keyValid: Schema.Boolean,
+    error: Schema.String.pipe(Schema.UndefinedOr),
   }),
 })
 
@@ -108,6 +160,44 @@ export const CollabEndpoints = [
       summary: "Leave or close collaborative chat room",
       description:
         "Remove a participant (or close the room if host leaves) in a collaborative session. Experimental: may change without compatibility guarantees.",
+      transform: (operation) => ({ ...operation, tags: ["experimental"] }),
+    }),
+  ),
+  HttpApiEndpoint.post("collab.createCode", "/api/experimental/collab/code", {
+    payload: CreateCodePayload,
+    success: CreateCodeSuccess,
+    error: [SessionNotFoundError, InvalidRequestError],
+  }).annotateMerge(
+    OpenApi.annotations({
+      identifier: "experimental.collab.createCode",
+      summary: "Create or renew short relay connection code",
+      description:
+        "Register a collaborative room on the Pi relay hub, open a reverse tunnel, and return a short connection code. Experimental: may change without compatibility guarantees.",
+      transform: (operation) => ({ ...operation, tags: ["experimental"] }),
+    }),
+  ),
+  HttpApiEndpoint.post("collab.joinByCode", "/api/experimental/collab/join-code", {
+    payload: JoinByCodePayload,
+    success: JoinByCodeSuccess,
+    error: InvalidRequestError,
+  }).annotateMerge(
+    OpenApi.annotations({
+      identifier: "experimental.collab.joinByCode",
+      summary: "Resolve connection code and join remote session",
+      description:
+        "Look up a connection code on the Pi relay hub, authenticate against the host server, and join its collaborative room. Experimental: may change without compatibility guarantees.",
+      transform: (operation) => ({ ...operation, tags: ["experimental"] }),
+    }),
+  ),
+  HttpApiEndpoint.post("collab.hubStatus", "/api/experimental/collab/hub-status", {
+    payload: HubStatusPayload,
+    success: HubStatusSuccess,
+  }).annotateMerge(
+    OpenApi.annotations({
+      identifier: "experimental.collab.hubStatus",
+      summary: "Check Pi collab relay hub status",
+      description:
+        "Verify reachability and API key authentication against the configured Pi collab relay hub. Experimental: may change without compatibility guarantees.",
       transform: (operation) => ({ ...operation, tags: ["experimental"] }),
     }),
   ),

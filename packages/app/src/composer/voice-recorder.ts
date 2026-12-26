@@ -6,8 +6,10 @@ export type ActiveVoiceCapture = {
 }
 
 export type VoiceCaptureOptions = {
+  readonly onSpeechStart?: () => void
   readonly onSpeechEnd?: () => void
   readonly silenceMs?: number
+  readonly threshold?: number
 }
 
 const MIN_CAPTURE_MS = 180
@@ -49,6 +51,7 @@ export async function startVoiceCapture(options?: VoiceCaptureOptions): Promise<
       source.connect(analyser)
       const buf = new Float32Array(analyser.fftSize)
       const silenceMs = options.silenceMs ?? 1350
+      const threshold = options.threshold ?? 0.015
       let heardSpeech = false
       let lastSpeechAt = Date.now()
       let fired = false
@@ -60,7 +63,8 @@ export async function startVoiceCapture(options?: VoiceCaptureOptions): Promise<
         for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i]
         const rms = Math.sqrt(sum / buf.length)
         const now = Date.now()
-        if (rms >= 0.015) {
+        if (rms >= threshold) {
+          if (!heardSpeech) options.onSpeechStart?.()
           heardSpeech = true
           lastSpeechAt = now
           return
@@ -149,4 +153,85 @@ export async function startVoiceCapture(options?: VoiceCaptureOptions): Promise<
       }
     },
   }
+}
+
+/** Lightweight voice-activity monitor used during bot playback to trigger instant barge-in when the operator speaks. */
+export function watchVoiceBargeIn(input: {
+  readonly onSpeech: () => void
+  readonly threshold?: number
+}): () => void {
+  if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof AudioContext === "undefined") {
+    return () => {}
+  }
+
+  let disposed = false
+  let timer: ReturnType<typeof setInterval> | undefined
+  let ctx: AudioContext | undefined
+  let stream: MediaStream | undefined
+
+  const cleanup = () => {
+    disposed = true
+    if (timer !== undefined) {
+      clearInterval(timer)
+      timer = undefined
+    }
+    if (ctx) {
+      void ctx.close().catch(() => undefined)
+      ctx = undefined
+    }
+    if (stream) {
+      stream.getTracks().forEach((track) => track.stop())
+      stream = undefined
+    }
+  }
+
+  void navigator.mediaDevices
+    .getUserMedia({
+      audio: {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    })
+    .then((media) => {
+      if (disposed) {
+        media.getTracks().forEach((track) => track.stop())
+        return
+      }
+      stream = media
+      const audioCtx = new AudioContext()
+      ctx = audioCtx
+      const source = audioCtx.createMediaStreamSource(media)
+      const analyser = audioCtx.createAnalyser()
+      analyser.fftSize = 512
+      source.connect(analyser)
+      const buf = new Float32Array(analyser.fftSize)
+      const threshold = input.threshold ?? 0.032
+      const startedAt = Date.now()
+      let hits = 0
+
+      timer = setInterval(() => {
+        if (disposed) return
+        if (Date.now() - startedAt < 280) return
+        analyser.getFloatTimeDomainData(buf)
+        let sum = 0
+        for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i]
+        const rms = Math.sqrt(sum / buf.length)
+        if (rms >= threshold) {
+          hits += 1
+          if (hits >= 3) {
+            cleanup()
+            input.onSpeech()
+          }
+          return
+        }
+        hits = Math.max(0, hits - 1)
+      }, 60)
+    })
+    .catch(() => {
+      cleanup()
+    })
+
+  return cleanup
 }

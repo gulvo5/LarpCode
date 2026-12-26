@@ -18,6 +18,17 @@ export const Participant = Schema.Struct({
   lastSeen: Schema.Finite,
 }).annotate({ identifier: "Collab.Participant" })
 
+export interface RelayCodeInfo extends Schema.Schema.Type<typeof RelayCodeInfo> {}
+export const RelayCodeInfo = Schema.Struct({
+  code: Schema.String,
+  shareCode: Schema.String,
+  relayUrl: Schema.String,
+  publicRelayUrl: Schema.String.pipe(optional),
+  publicUrl: Schema.String.pipe(optional),
+  hubUrl: Schema.String,
+  expiresAt: Schema.Finite,
+}).annotate({ identifier: "Collab.RelayCodeInfo" })
+
 export interface Room extends Schema.Schema.Type<typeof Room> {}
 export const Room = Schema.Struct({
   roomId: Schema.String,
@@ -27,6 +38,7 @@ export const Room = Schema.Struct({
   active: Schema.Boolean,
   participants: Schema.Array(Participant),
   createdAt: Schema.Finite,
+  relay: RelayCodeInfo.pipe(optional),
 }).annotate({ identifier: "Collab.Room" })
 
 export interface MessageAuthor extends Schema.Schema.Type<typeof MessageAuthor> {}

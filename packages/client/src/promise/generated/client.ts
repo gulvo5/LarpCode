@@ -362,6 +362,12 @@ import type {
   ExperimentalCollabPresenceOutput,
   ExperimentalCollabLeaveInput,
   ExperimentalCollabLeaveOutput,
+  ExperimentalCollabCreateCodeInput,
+  ExperimentalCollabCreateCodeOutput,
+  ExperimentalCollabJoinByCodeInput,
+  ExperimentalCollabJoinByCodeOutput,
+  ExperimentalCollabHubStatusInput,
+  ExperimentalCollabHubStatusOutput,
   ExperimentalLocalUsageLocalOutput,
   ExperimentalLocalUsageExportOutput,
   ExperimentalLocalUsageResetInput,
@@ -2536,6 +2542,55 @@ export function make(options: ClientOptions) {
               body: { sessionID: input["sessionID"], participantId: input["participantId"] },
               successStatus: 200,
               declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        createCode: (input: ExperimentalCollabCreateCodeInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalCollabCreateCodeOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/collab/code`,
+              body: {
+                sessionID: input["sessionID"],
+                hostName: input["hostName"],
+                hostColor: input["hostColor"],
+                renew: input["renew"],
+                hubUrl: input["hubUrl"],
+                hubApiKey: input["hubApiKey"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        joinByCode: (input: ExperimentalCollabJoinByCodeInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalCollabJoinByCodeOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/collab/join-code`,
+              body: {
+                code: input["code"],
+                name: input["name"],
+                color: input["color"],
+                hubUrl: input["hubUrl"],
+                hubApiKey: input["hubApiKey"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        hubStatus: (input?: ExperimentalCollabHubStatusInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalCollabHubStatusOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/collab/hub-status`,
+              body: { hubUrl: input?.["hubUrl"], hubApiKey: input?.["hubApiKey"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401],
               empty: false,
             },
             requestOptions,

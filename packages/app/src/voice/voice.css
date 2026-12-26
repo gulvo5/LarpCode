@@ -55,10 +55,11 @@
 
 .voice-waveform-bar {
   width: 2px;
-  min-height: 3px;
+  height: 100%;
+  transform-origin: center;
   border-radius: 999px;
   background: var(--v2-icon-icon-accent);
-  transition: height 90ms ease-out;
+  transition: transform 90ms ease-out;
 }
 .voice-status,
 .voice-caption {

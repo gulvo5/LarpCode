@@ -4,7 +4,7 @@ import { BotAvatar } from "@opencode/ui/bot-avatar"
 import { Icon } from "@opencode/ui/icon"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, useContext } from "solid-js"
 import { resolveWhisperLanguage, whisperModelFile } from "@/composer/voice-language"
-import { startVoiceCapture, type ActiveVoiceCapture } from "@/composer/voice-recorder"
+import { startVoiceCapture, watchVoiceBargeIn, type ActiveVoiceCapture } from "@/composer/voice-recorder"
 import { SettingsContext } from "@/settings/model"
 import { useLanguage } from "@/runtime/i18n/language"
 import { usePlatform } from "@/runtime/platform/platform"
@@ -37,6 +37,88 @@ export function speakableClientText(raw: string): string {
   text = text.replace(/\n+/g, ". ").replace(/\s+/g, " ").trim()
 
   return /[\p{L}\p{N}]/u.test(text) ? text : ""
+}
+
+/** Extracts completed speakable sentences from a streaming assistant response without breaking code fences or list numerals. */
+export function extractCompletedSentences(raw: string): {
+  readonly sentences: readonly string[]
+  readonly consumedChars: number
+} {
+  if (!raw) return { sentences: [], consumedChars: 0 }
+
+  let inFence = false
+  let fenceTicks = 0
+  let i = 0
+  let segmentStart = 0
+  let lastBreakEnd = 0
+  const sentences: string[] = []
+
+  const pushSegment = (endIndex: number) => {
+    const rawSegment = raw.slice(segmentStart, endIndex)
+    const clean = speakableClientText(rawSegment)
+    if (clean.length < 18 && !rawSegment.includes("\n\n")) return false
+    sentences.push(clean)
+    segmentStart = endIndex
+    lastBreakEnd = endIndex
+    return true
+  }
+
+  while (i < raw.length) {
+    if (raw[i] === "`") {
+      let run = 0
+      while (i + run < raw.length && raw[i + run] === "`") run += 1
+      if (run >= 3) {
+        if (!inFence) {
+          inFence = true
+          fenceTicks = run
+        } else if (run >= fenceTicks) {
+          inFence = false
+          fenceTicks = 0
+        }
+        i += run
+        continue
+      }
+      i += run
+      continue
+    }
+
+    if (inFence) {
+      i += 1
+      continue
+    }
+
+    if (raw[i] === "\n" && raw[i + 1] === "\n") {
+      let end = i + 2
+      while (end < raw.length && raw[end] === "\n") end += 1
+      const candidate = raw.slice(segmentStart, i).trim()
+      if (speakableClientText(candidate).length > 0) {
+        pushSegment(end)
+      }
+      i = end
+      continue
+    }
+
+    const ch = raw[i]!
+    if (ch === "." || ch === "!" || ch === "?" || ch === "…") {
+      const next = raw[i + 1]
+      const atWhitespace = next === " " || next === "\t" || next === "\n" || next === "\r"
+      const prev = i > 0 ? raw[i - 1]! : ""
+      const isDecimal = ch === "." && /\d/.test(prev) && Boolean(next && /\d/.test(next))
+      const sliceBefore = raw.slice(segmentStart, i + 1)
+      const isListNumeral = ch === "." && /(?:^|\n)\s*\d{1,3}\.$/.test(sliceBefore)
+      if (atWhitespace && !isDecimal && !isListNumeral) {
+        let end = i + 1
+        while (end < raw.length && (raw[end] === " " || raw[end] === "\t")) end += 1
+        pushSegment(end)
+        i = end
+        continue
+      }
+    }
+
+    i += 1
+  }
+
+  return { sentences, consumedChars: lastBreakEnd }
 }
 
 const [speakingMessageID, setSpeakingMessageID] = createSignal<string | undefined>(undefined)
@@ -98,6 +180,12 @@ function playBrowserSpeech(text: string, config: BotVoiceConfig | undefined, tok
       return
     }
 
+    if (speakSeq !== token) {
+      resolve()
+
+      return
+    }
+
     const utterance = new SpeechSynthesisUtterance(clean)
 
     if (config?.rate && config.rate > 0) utterance.rate = Math.max(0.5, Math.min(2, config.rate))
@@ -122,13 +210,18 @@ function playBrowserSpeech(text: string, config: BotVoiceConfig | undefined, tok
       resolve()
     }
 
-    window.speechSynthesis.cancel()
+    if (!window.speechSynthesis.speaking) window.speechSynthesis.cancel()
     window.speechSynthesis.speak(utterance)
   })
 }
 
 function playBase64Audio(mimeType: string, audioBase64: string, token: number): Promise<void> {
   return new Promise((resolve, reject) => {
+    if (speakSeq !== token) {
+      resolve()
+      return
+    }
+
     const raw = atob(audioBase64)
     const bytes = new Uint8Array(raw.length)
 
@@ -142,42 +235,53 @@ function playBase64Audio(mimeType: string, audioBase64: string, token: number): 
     activeAudio = audio
     activeAudioUrl = url
     audio.onended = () => {
-      if (speakSeq === token) stopBotSpeech()
+      if (activeAudioUrl === url) {
+        URL.revokeObjectURL(url)
+        activeAudioUrl = undefined
+      }
+      if (speakSeq === token) setSpeakingMessageID(undefined)
       resolve()
     }
 
     audio.onerror = () => {
-      if (speakSeq === token) stopBotSpeech()
+      if (activeAudioUrl === url) {
+        URL.revokeObjectURL(url)
+        activeAudioUrl = undefined
+      }
+      if (speakSeq === token) setSpeakingMessageID(undefined)
       reject(new Error("Audio playback failed"))
     }
 
     void audio.play().catch((err) => {
-      if (speakSeq === token) stopBotSpeech()
+      if (activeAudioUrl === url) {
+        URL.revokeObjectURL(url)
+        activeAudioUrl = undefined
+      }
+      if (speakSeq === token) setSpeakingMessageID(undefined)
       reject(err)
     })
   })
 }
 
-export async function speakBotText(input: {
+export type PreparedBotSpeech = {
+  readonly play: (token: number) => Promise<void>
+}
+
+export async function prepareBotSpeech(input: {
   readonly sdk: ServerSDK
   readonly messageID: string
   readonly agentID?: string
   readonly text: string
   readonly voiceConfig?: BotVoiceConfig
   readonly notifyOnError?: boolean
-}): Promise<void> {
+}): Promise<PreparedBotSpeech | undefined> {
   const bot = resolveBotInfo(input.agentID)
   const voiceConfig = input.voiceConfig ?? bot?.voice
   const clean = speakableClientText(input.text)
 
-  if (!clean) return
-
-  stopBotSpeech()
-  const token = speakSeq
-  setSpeakingMessageID(input.messageID)
+  if (!clean) return undefined
 
   let serverError: string | undefined
-
   const serverAudio = await input.sdk.api.experimental.bot
     .tts({
       text: input.text,
@@ -190,41 +294,63 @@ export async function speakBotText(input: {
       return undefined
     })
 
-  if (speakSeq !== token) return
+  return {
+    play: async (token: number) => {
+      if (speakSeq !== token) return
+      setSpeakingMessageID(input.messageID)
 
-  if (
-    serverError &&
-    (input.notifyOnError || isBotVoiceCallActive() || (voiceConfig?.engine && voiceConfig.engine !== "system"))
-  ) {
-    showToast({
-      variant: "error",
-      title: "TTS",
-      description: serverError,
-    })
+      if (
+        serverError &&
+        (input.notifyOnError || isBotVoiceCallActive() || (voiceConfig?.engine && voiceConfig.engine !== "system"))
+      ) {
+        showToast({
+          variant: "error",
+          title: "TTS",
+          description: serverError,
+        })
 
-    if (input.notifyOnError) {
-      setSpeakingMessageID(undefined)
+        if (input.notifyOnError) {
+          if (speakSeq === token) setSpeakingMessageID(undefined)
+          return
+        }
+      }
 
-      return
-    }
+      if (serverAudio && serverAudio.audioBase64) {
+        let playErr: string | undefined
+        const played = await playBase64Audio(serverAudio.mimeType, serverAudio.audioBase64, token)
+          .then(() => true)
+          .catch((err: unknown) => {
+            playErr = err instanceof Error ? err.message : String(err)
+            return false
+          })
+
+        if (played || speakSeq !== token) return
+        if (playErr && (input.notifyOnError || isBotVoiceCallActive())) {
+          showToast({ variant: "error", title: "Audio", description: playErr })
+        }
+      }
+
+      await playBrowserSpeech(clean, voiceConfig, token)
+    },
   }
+}
 
-  if (serverAudio && serverAudio.audioBase64) {
-    let playErr: string | undefined
-    const played = await playBase64Audio(serverAudio.mimeType, serverAudio.audioBase64, token)
-      .then(() => true)
-      .catch((err: unknown) => {
-        playErr = err instanceof Error ? err.message : String(err)
-        return false
-      })
-
-    if (played || speakSeq !== token) return
-    if (playErr && (input.notifyOnError || isBotVoiceCallActive())) {
-      showToast({ variant: "error", title: "Audio", description: playErr })
-    }
+export async function speakBotText(input: {
+  readonly sdk: ServerSDK
+  readonly messageID: string
+  readonly agentID?: string
+  readonly text: string
+  readonly voiceConfig?: BotVoiceConfig
+  readonly notifyOnError?: boolean
+  readonly interrupt?: boolean
+}): Promise<void> {
+  if (input.interrupt !== false) {
+    stopBotSpeech()
   }
-
-  await playBrowserSpeech(clean, voiceConfig, token)
+  const token = speakSeq
+  const prepared = await prepareBotSpeech(input)
+  if (!prepared || speakSeq !== token) return
+  await prepared.play(token)
 }
 
 export async function toggleBotSpeech(input: {
@@ -257,8 +383,17 @@ export type BotCallReply = {
   readonly speakerBot?: BotInfo
 }
 
+export type BotCallStreamChunk = {
+  readonly messageID: string
+  readonly text: string
+  readonly fullText: string
+  readonly speakerBot?: BotInfo
+  readonly isFinal: boolean
+}
+
 export type BotCallTurnOptions = {
   readonly groupBots?: readonly BotInfo[]
+  readonly onChunk?: (chunk: BotCallStreamChunk) => void
   readonly onReply?: (reply: BotCallReply) => void
   readonly onError?: (message: string) => void
 }
@@ -307,9 +442,18 @@ const [activeCall, setActiveCall] = createSignal<ActiveBotCallState | undefined>
 
 let activeCapture: ActiveVoiceCapture | undefined
 
+let activeBargeInStop: (() => void) | undefined
+
 let activeConnectTimer: ReturnType<typeof setTimeout> | undefined
 
 let activeHandsFreeTimer: ReturnType<typeof setTimeout> | undefined
+
+function stopBargeInMonitor() {
+  if (activeBargeInStop) {
+    activeBargeInStop()
+    activeBargeInStop = undefined
+  }
+}
 
 function clearCallTimers() {
   if (activeConnectTimer !== undefined) {
@@ -329,6 +473,7 @@ export function isBotVoiceCallActive(): boolean {
 
 export function endBotVoiceCall(): void {
   clearCallTimers()
+  stopBargeInMonitor()
   activeCapture?.discard()
   activeCapture = undefined
   stopBotSpeech()
@@ -357,6 +502,7 @@ export async function sendBotSessionVoiceTurn(input: {
   readonly bot?: BotInfo
   readonly directTarget?: BotInfo
   readonly groupBots?: readonly BotInfo[]
+  readonly onChunk?: (chunk: BotCallStreamChunk) => void
   readonly onReply?: (reply: BotCallReply) => void
   readonly onError?: (message: string) => void
 }): Promise<BotCallReply | undefined> {
@@ -367,6 +513,8 @@ export async function sendBotSessionVoiceTurn(input: {
       .filter((msg) => msg.type === "assistant" && msg.time.completed !== undefined)
       .map((msg) => msg.id),
   )
+  const completedEmitted = new Set<string>()
+  const emittedRawLen = new Map<string, number>()
 
   const info = input.data.session.get(input.sessionID)
   const rosterGroup = input.groupBots && input.groupBots.length > 0 ? input.groupBots : []
@@ -448,16 +596,41 @@ export async function sendBotSessionVoiceTurn(input: {
       const messages = input.data.session.message.list(input.sessionID) ?? []
 
       for (const msg of messages) {
-        if (msg.type !== "assistant" || msg.time.completed === undefined || seen.has(msg.id)) continue
-        seen.add(msg.id)
+        if (msg.type !== "assistant" || seen.has(msg.id) || completedEmitted.has(msg.id)) continue
 
-        const text = msg.content
+        const rawText = msg.content
           .filter((part) => part.type === "text")
           .map((part) => part.text)
           .join("\n")
-          .trim()
 
-        if (!text) {
+        const speakerBot = (msg.agent ? resolveBotInfo(msg.agent) : undefined) ?? target ?? input.bot
+        const already = emittedRawLen.get(msg.id) ?? 0
+        const delta = rawText.slice(already)
+
+        if (msg.time.completed === undefined) {
+          if (delta.length > 0 && input.onChunk) {
+            const { sentences, consumedChars } = extractCompletedSentences(delta)
+            if (consumedChars > 0 && sentences.length > 0) {
+              emittedRawLen.set(msg.id, already + consumedChars)
+              idleSince = undefined
+              emptyIdleSince = undefined
+              input.onChunk({
+                messageID: msg.id,
+                text: sentences.join(" "),
+                fullText: rawText.trim(),
+                speakerBot,
+                isFinal: false,
+              })
+            }
+          }
+          continue
+        }
+
+        completedEmitted.add(msg.id)
+        seen.add(msg.id)
+
+        const fullTrimmed = rawText.trim()
+        if (!fullTrimmed) {
           const errText = "error" in msg ? readMessageErrorText(msg.error) : undefined
           if (errText) {
             input.onError?.(errText)
@@ -467,8 +640,20 @@ export async function sendBotSessionVoiceTurn(input: {
           }
           continue
         }
-        const speakerBot = (msg.agent ? resolveBotInfo(msg.agent) : undefined) ?? target ?? input.bot
-        const entry: BotCallReply = { text, speakerBot }
+
+        const remainingTail = delta.trim()
+        emittedRawLen.set(msg.id, rawText.length)
+        if (input.onChunk) {
+          input.onChunk({
+            messageID: msg.id,
+            text: remainingTail,
+            fullText: fullTrimmed,
+            speakerBot,
+            isFinal: true,
+          })
+        }
+
+        const entry: BotCallReply = { text: fullTrimmed, speakerBot }
         replies.push(entry)
         idleSince = undefined
         emptyIdleSince = undefined
@@ -684,7 +869,7 @@ export function BotVoiceCallOverlay() {
   const startHoldListen = async () => {
     const call = activeCall()
 
-    if (!call || (call.phase !== "ready" && call.phase !== "speaking")) return
+    if (!call || call.phase === "connecting" || call.phase === "transcribing" || call.phase === "listening") return
 
     if (call.micMuted) {
       setActiveCall((prev) => (prev && prev.id === call.id ? { ...prev, micMuted: false } : prev))
@@ -700,6 +885,7 @@ export function BotVoiceCallOverlay() {
     }
 
     clearCallTimers()
+    stopBargeInMonitor()
     stopBotSpeech()
     primeBotAudioPlayback()
     setActiveCall((prev) =>
@@ -794,35 +980,81 @@ export function BotVoiceCallOverlay() {
     )
 
     let spokenCount = 0
+    let interruptedByUser = false
+    const streamedMessages = new Set<string>()
+    stopBotSpeech()
+    const callSpeechToken = speakSeq
     let speakQueue = Promise.resolve()
 
-    const enqueueReplySpeech = (reply: BotCallReply) => {
-      const replyText = reply.text?.trim()
+    const upsertCallTurn = (turnID: string, speakerBot: BotInfo | undefined, nextText: string) => {
+      if (!nextText) return
+      setActiveCall((prev) => {
+        if (!prev || prev.id !== callID) return prev
+        const idx = prev.turns.findIndex((item) => item.id === turnID)
+        if (idx === -1) {
+          return {
+            ...prev,
+            turns: [
+              ...prev.turns,
+              {
+                id: turnID,
+                speaker: "bot",
+                botName: speakerBot?.name ?? currentAfterStt.agentName,
+                botColor: speakerBot?.color,
+                text: nextText,
+              },
+            ],
+          }
+        }
+        const updated = [...prev.turns]
+        updated[idx] = { ...updated[idx]!, text: nextText }
+        return { ...prev, turns: updated }
+      })
+    }
 
-      if (!replyText) return
+    const armBargeInIfEligible = () => {
+      const latest = activeCall()
+      if (!latest || latest.id !== callID || activeBargeInStop) return
+      if (!latest.handsFree || latest.micMuted || latest.speakerMuted) return
+      if ("happyDOM" in window) return
+
+      activeBargeInStop = watchVoiceBargeIn({
+        onSpeech: () => {
+          const cur = activeCall()
+          if (!cur || cur.id !== callID || interruptedByUser) return
+          if (cur.phase !== "speaking" && cur.phase !== "thinking") return
+          interruptedByUser = true
+          stopBargeInMonitor()
+          stopBotSpeech()
+          void startHoldListen()
+        },
+      })
+    }
+
+    const queueSpeechSegment = (messageKey: string, chunkText: string, speakerBot: BotInfo | undefined) => {
+      const cleanChunk = chunkText.trim()
+      if (!cleanChunk || interruptedByUser) return
       spokenCount += 1
-      const speakerBot = reply.speakerBot ?? targetBot
 
-      const botTurn: BotVoiceTurn = {
-        id: `b-${Date.now()}-${spokenCount}`,
-        speaker: "bot",
-        botName: speakerBot?.name ?? currentAfterStt.agentName,
-        botColor: speakerBot?.color,
-        text: replyText,
-      }
+      // Synthesize TTS immediately in parallel while any previous sentence finishes playing.
+      const preparedPromise = prepareBotSpeech({
+        sdk: currentAfterStt.sdk,
+        messageID: `${messageKey}-${spokenCount}`,
+        agentID: speakerBot?.id,
+        voiceConfig: speakerBot?.voice,
+        text: cleanChunk,
+      })
 
-      setActiveCall((prev) =>
-        prev && prev.id === callID
-          ? {
-              ...prev,
-              turns: [...prev.turns, botTurn],
-            }
-          : prev,
-      )
       speakQueue = speakQueue.then(async () => {
         const latest = activeCall()
-
-        if (!latest || latest.id !== callID || latest.speakerMuted) return
+        if (!latest || latest.id !== callID || latest.speakerMuted || interruptedByUser || speakSeq !== callSpeechToken) {
+          return
+        }
+        const prepared = await preparedPromise
+        const stillLive = activeCall()
+        if (!prepared || !stillLive || stillLive.id !== callID || stillLive.speakerMuted || interruptedByUser || speakSeq !== callSpeechToken) {
+          return
+        }
         setActiveCall((prev) =>
           prev && prev.id === callID
             ? {
@@ -832,20 +1064,38 @@ export function BotVoiceCallOverlay() {
               }
             : prev,
         )
-        await speakBotText({
-          sdk: latest.sdk,
-          messageID: `call-${Date.now()}-${speakerBot?.id ?? "bot"}`,
-          agentID: speakerBot?.id,
-          voiceConfig: speakerBot?.voice,
-          text: replyText,
-        })
+        armBargeInIfEligible()
+        await prepared.play(callSpeechToken)
       })
+    }
+
+    const handleStreamChunk = (chunk: BotCallStreamChunk) => {
+      streamedMessages.add(chunk.messageID)
+      const speakerBot = chunk.speakerBot ?? targetBot
+      if (chunk.fullText) {
+        upsertCallTurn(`b-msg-${chunk.messageID}`, speakerBot, chunk.fullText)
+      }
+      if (chunk.text.trim()) {
+        queueSpeechSegment(`call-${chunk.messageID}`, chunk.text, speakerBot)
+      }
+    }
+
+    const enqueueReplySpeech = (reply: BotCallReply) => {
+      const replyText = reply.text?.trim()
+
+      if (!replyText) return
+      // Avoid double-speaking if streaming chunks already covered this reply.
+      if (streamedMessages.size > 0 && spokenCount > 0) return
+      const speakerBot = reply.speakerBot ?? targetBot
+      upsertCallTurn(`b-${Date.now()}-${spokenCount + 1}`, speakerBot, replyText)
+      queueSpeechSegment(`call-${Date.now()}-${speakerBot?.id ?? "bot"}`, replyText, speakerBot)
     }
 
     let promptError: string | undefined
     const rawReply = await currentAfterStt
       .onSendPrompt(transcript, targetBot, {
         groupBots: currentAfterStt.groupBots,
+        onChunk: handleStreamChunk,
         onReply: enqueueReplySpeech,
         onError: (message) => {
           promptError = message
@@ -860,7 +1110,7 @@ export function BotVoiceCallOverlay() {
 
     if (!afterPrompt || afterPrompt.id !== callID) return
 
-    if (spokenCount === 0 && rawReply) {
+    if (spokenCount === 0 && rawReply && streamedMessages.size === 0) {
       const fallbackReply: BotCallReply =
         typeof rawReply === "string" ? { text: rawReply, speakerBot: targetBot } : rawReply
 
@@ -868,6 +1118,7 @@ export function BotVoiceCallOverlay() {
     }
 
     await speakQueue
+    stopBargeInMonitor()
 
     if (spokenCount === 0 && promptError) {
       showToast({
@@ -879,7 +1130,7 @@ export function BotVoiceCallOverlay() {
 
     const postSpeak = activeCall()
 
-    if (!postSpeak || postSpeak.id !== callID) return
+    if (!postSpeak || postSpeak.id !== callID || interruptedByUser || postSpeak.phase === "listening") return
     setActiveCall((prev) =>
       prev && prev.id === callID ? { ...prev, phase: "ready", speakingBotID: undefined } : prev,
     )
@@ -907,7 +1158,7 @@ export function BotVoiceCallOverlay() {
       return
     }
 
-    if (call.phase === "connecting" || call.phase === "transcribing" || call.phase === "thinking") return
+    if (call.phase === "connecting" || call.phase === "transcribing") return
     void startHoldListen()
   }
 

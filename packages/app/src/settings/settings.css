@@ -647,8 +647,11 @@ pre.settings-about-wordmark:not([data-piece="wordmark"]) {
   z-index: 10;
   padding: 40px 40px 10px;
   background: var(--v2-background-bg-base-solid, var(--v2-background-bg-base));
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+}
+
+:root[data-custom-bg="active"] .settings-tab-header {
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
 /* Focus scrolled up stops below the sticky header and its 24px fade. tab-header.ts measures the header. */

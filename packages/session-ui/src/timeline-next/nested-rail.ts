@@ -17,16 +17,29 @@ export function trackNestedRails(root: HTMLElement) {
 
   const measure = () => {
     frame = undefined
+    const writes: Array<{ content: HTMLElement; railTop: string; railBottom: string }> = []
+
     root.querySelectorAll<HTMLElement>(contents).forEach((content) => {
       if (!content.offsetHeight) return
       const ink = inkBounds(content)
 
       if (!ink) return
       const box = content.getBoundingClientRect()
+      const railTop = `${Math.max(0, ink.top - box.top)}px`
+      const railBottom = `${Math.max(0, box.bottom - ink.bottom)}px`
 
-      content.style.setProperty("--rail-top", `${Math.max(0, ink.top - box.top)}px`)
-      content.style.setProperty("--rail-bottom", `${Math.max(0, box.bottom - ink.bottom)}px`)
+      if (
+        content.style.getPropertyValue("--rail-top") !== railTop ||
+        content.style.getPropertyValue("--rail-bottom") !== railBottom
+      ) {
+        writes.push({ content, railTop, railBottom })
+      }
     })
+
+    for (const item of writes) {
+      item.content.style.setProperty("--rail-top", item.railTop)
+      item.content.style.setProperty("--rail-bottom", item.railBottom)
+    }
   }
 
   const schedule = () => {

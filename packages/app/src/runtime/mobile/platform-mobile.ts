@@ -323,7 +323,7 @@ export function createMobilePlatformCapabilities() {
           phase: "ready",
           runtimeReady: true,
           modelReady: true,
-          activeModel: openaiKey?.key ? "whisper-1 (OpenAI)" : "gemini-2.5-flash",
+          activeModel: openaiKey?.key ? "whisper-1 (OpenAI)" : "gemini-flash-latest",
           detail: "Cloud speech transcription via connected provider key",
         }
       }
@@ -342,7 +342,7 @@ export function createMobilePlatformCapabilities() {
 
       if (google?.key) {
         const res = await mobileNativeHttpFetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(google.key)}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${encodeURIComponent(google.key)}`,
           {
             method: "POST",
             headers: { "content-type": "application/json" },

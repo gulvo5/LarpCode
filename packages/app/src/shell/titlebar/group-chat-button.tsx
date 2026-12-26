@@ -126,6 +126,22 @@ export function TitlebarGroupChatButton(props: {
     void dialog.show(() => <DialogCollabRoom sessionID={created.id} sdk={target.ctx.sdk} data={target.ctx.data} />)
   }
 
+  const openJoinByCode = () => {
+    const target = resolveTarget()
+    if (!target) {
+      showToast({
+        variant: "error",
+        icon: "circle-exclamation",
+        title: language.t("common.error"),
+        description: language.t("groupChat.noServer"),
+      })
+      return
+    }
+    void dialog.show(() => (
+      <DialogCollabRoom sessionID={target.sessionID} initialMode="join" sdk={target.ctx.sdk} data={target.ctx.data} />
+    ))
+  }
+
   const openBotsGroup = () => {
     const target = resolveTarget()
     if (!target) {
@@ -197,6 +213,10 @@ export function TitlebarGroupChatButton(props: {
             >
               <Icon name="share" size="small" class="shrink-0" />
               <span>{language.t("groupChat.menu.collab")}</span>
+            </Menu.Item>
+            <Menu.Item badge={language.t("groupChat.menu.joinCodeTag")} onSelect={openJoinByCode}>
+              <Icon name="arrow-right" size="small" class="shrink-0" />
+              <span>{language.t("groupChat.menu.joinCode")}</span>
             </Menu.Item>
             <Menu.Item badge={language.t("groupChat.menu.botsTag")} onSelect={openBotsGroup}>
               <Icon name="comment" size="small" class="shrink-0" />

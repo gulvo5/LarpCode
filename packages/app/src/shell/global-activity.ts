@@ -93,24 +93,31 @@ export function useGlobalActivity() {
   const global = useGlobal()
   const tabs = useTabs()
 
-  return createMemo<SessionActivityClassification>(() => {
-    const route = currentRoute(location.pathname, location.search)
-    if (route?.type === "session") {
-      const ctx = global.serverCtx(route.server)
-      if (ctx) {
-        const direct = inspectServerSession(ctx, route.sessionId)
-        if (direct.active || direct.phase === "failed") return direct
+  return createMemo<SessionActivityClassification>(
+    () => {
+      const route = currentRoute(location.pathname, location.search)
+      if (route?.type === "session") {
+        const ctx = global.serverCtx(route.server)
+        if (ctx) {
+          const direct = inspectServerSession(ctx, route.sessionId)
+          if (direct.active || direct.phase === "failed") return direct
+        }
       }
-    }
 
-    for (const tab of tabs.store ?? []) {
-      if (tab.type !== "session") continue
-      const ctx = global.serverCtx(tab.server)
-      if (!ctx) continue
-      const candidate = inspectServerSession(ctx, tab.sessionId)
-      if (candidate.phase === "waiting" || candidate.active) return candidate
-    }
+      for (const tab of tabs.store ?? []) {
+        if (tab.type !== "session") continue
+        const ctx = global.serverCtx(tab.server)
+        if (!ctx) continue
+        const candidate = inspectServerSession(ctx, tab.sessionId)
+        if (candidate.phase === "waiting" || candidate.active) return candidate
+      }
 
-    return { phase: "idle", active: false }
-  })
+      return { phase: "idle", active: false }
+    },
+    { phase: "idle", active: false },
+    {
+      equals: (prev, next) =>
+        prev.phase === next.phase && prev.accentColor === next.accentColor && prev.active === next.active,
+    },
+  )
 }

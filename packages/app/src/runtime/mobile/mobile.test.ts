@@ -8,6 +8,7 @@ import {
   clearLiveMobileCatalogOverrides,
   findMobileProviderSpec,
   formatMobileProviderErrorText,
+  isDeprecatedMobileModel,
   streamMobileLlmStep,
 } from "./providers"
 import { createMobileServerHandler } from "./server"
@@ -739,5 +740,167 @@ describe("mobile standalone server", () => {
     } finally {
       globalThis.fetch = prevFetch
     }
+  })
+
+  test("filters deprecated Gemini models and supports persistent mobile bots, groups, TTS, and collab", async () => {
+    expect(isDeprecatedMobileModel("gemini-2.5-flash")).toBe(true)
+    expect(isDeprecatedMobileModel("gemini-3.5-pro")).toBe(true)
+    expect(isDeprecatedMobileModel("google/gemini-3.8-flash")).toBe(true)
+    expect(isDeprecatedMobileModel("gemini-4-hydrogen")).toBe(false)
+    expect(isDeprecatedMobileModel("gemini-helium")).toBe(false)
+
+    const initialCatalog = buildMobileProvidersAndModels([])
+    expect(initialCatalog.models.some((m) => isDeprecatedMobileModel(m.id))).toBe(false)
+
+    const bridge = createMemoryBridge()
+    const handle = createMobileServerHandler(bridge)
+
+    // Install full default bot team & verify /api/agent includes bots
+    const teamRes = await handle(new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/bot/team`, { method: "POST" }))
+    expect(teamRes.status).toBe(200)
+    const teamJson = (await teamRes.json()) as { data: Array<{ id: string; handle: string; chiefOfStaff: boolean }> }
+    expect(teamJson.data.length).toBeGreaterThanOrEqual(5)
+    expect(teamJson.data.some((b) => b.handle === "chief" && b.chiefOfStaff)).toBe(true)
+
+    const agentsRes = await handle(new Request(`${MOBILE_LOCAL_SERVER_URL}/api/agent`))
+    const agentsJson = (await agentsRes.json()) as { data: Array<{ id: string }> }
+    expect(agentsJson.data.some((a) => a.id === "bot_chief")).toBe(true)
+
+    // Update team memory & export/import round-trip
+    await handle(
+      new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/bot/team-memory`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content: "Prefer strict TypeScript checks." }),
+      }),
+    )
+    const yamlRes = await handle(new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/bot/yaml`))
+    const yamlJson = (await yamlRes.json()) as { data: { yaml: string } }
+    expect(yamlJson.data.yaml).toContain("Prefer strict TypeScript checks.")
+
+    // Create bot group session & test group prompt dispatch + thread + reaction
+    const groupCreateRes = await handle(
+      new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/bot/group/create`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "Mobile Squad", mode: "mentions", members: ["chief", "dev"] }),
+      }),
+    )
+    expect(groupCreateRes.status).toBe(200)
+    const groupCreateJson = (await groupCreateRes.json()) as {
+      data: { session: { id: string }; group: { name?: string; members: string[] } }
+    }
+    const groupSessionID = groupCreateJson.data.session.id
+    expect(groupCreateJson.data.group.members).toEqual(["bot_chief", "bot_dev"])
+
+    const groupPromptRes = await handle(
+      new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/bot/group/prompt`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sessionID: groupSessionID, text: "@chief @dev coordinate launch" }),
+      }),
+    )
+    expect(groupPromptRes.status).toBe(200)
+    const groupPromptJson = (await groupPromptRes.json()) as { data: { dispatchedBots: string[] } }
+    expect(groupPromptJson.data.dispatchedBots).toEqual(["bot_chief", "bot_dev"])
+
+    const threadRes = await handle(
+      new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/bot/thread`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ parentSessionID: groupSessionID, botID: "dev" }),
+      }),
+    )
+    expect(threadRes.status).toBe(200)
+    const threadJson = (await threadRes.json()) as { data: { parentID?: string; agent: string } }
+    expect(threadJson.data.parentID).toBe(groupSessionID)
+    expect(threadJson.data.agent).toBe("bot_dev")
+
+    const reactRes1 = await handle(
+      new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/bot/react`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sessionID: groupSessionID, messageID: "msg_1", emoji: "👍" }),
+      }),
+    )
+    const reactJson1 = (await reactRes1.json()) as { data: { reactions: Array<{ emoji: string }> } }
+    expect(reactJson1.data.reactions.map((r) => r.emoji)).toEqual(["👍"])
+
+    // System TTS returns clean speakable output
+    const ttsRes = await handle(
+      new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/bot/tts`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: "**Ready** [docs](https://example.com)", botID: "bot_chief" }),
+      }),
+    )
+    expect(ttsRes.status).toBe(200)
+    const ttsJson = (await ttsRes.json()) as { data: { speakable: string; audioBase64: string } }
+    expect(ttsJson.data.speakable).toBe("Ready docs")
+    expect(ttsJson.data.audioBase64).toBe("")
+
+    // Local Collab room create, join, presence, GET, leave
+    const collabCreateRes = await handle(
+      new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/collab/create`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sessionID: groupSessionID, hostName: "23:59" }),
+      }),
+    )
+    expect(collabCreateRes.status).toBe(200)
+    const collabCreateJson = (await collabCreateRes.json()) as {
+      data: { room: { roomId: string; active: boolean; hostName: string } }
+    }
+    expect(collabCreateJson.data.room.active).toBe(true)
+    expect(collabCreateJson.data.room.hostName).toBe("23:59")
+
+    const collabJoinRes = await handle(
+      new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/collab/join`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          sessionID: groupSessionID,
+          roomId: collabCreateJson.data.room.roomId,
+          name: "Guest",
+        }),
+      }),
+    )
+    expect(collabJoinRes.status).toBe(200)
+    const collabJoinJson = (await collabJoinRes.json()) as {
+      data: { room: { participants: Array<{ name: string }> }; participant: { id: string } }
+    }
+    expect(collabJoinJson.data.room.participants.map((p) => p.name)).toEqual(["23:59", "Guest"])
+
+    await handle(
+      new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/collab/presence`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          sessionID: groupSessionID,
+          participantId: collabJoinJson.data.participant.id,
+          typing: true,
+        }),
+      }),
+    )
+    const collabStateRes = await handle(
+      new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/collab/${groupSessionID}`),
+    )
+    const collabStateJson = (await collabStateRes.json()) as {
+      data: { participants: Array<{ id: string; typing?: boolean }> }
+    }
+    expect(collabStateJson.data.participants.find((p) => p.id === collabJoinJson.data.participant.id)?.typing).toBe(true)
+
+    const collabLeaveRes = await handle(
+      new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/collab/leave`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          sessionID: groupSessionID,
+          participantId: collabJoinJson.data.participant.id,
+        }),
+      }),
+    )
+    const collabLeaveJson = (await collabLeaveRes.json()) as { data: { participants: Array<{ name: string }> } }
+    expect(collabLeaveJson.data.participants.map((p) => p.name)).toEqual(["23:59"])
   })
 })

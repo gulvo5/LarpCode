@@ -4187,6 +4187,17 @@ export type ExperimentalCollabStateOutput =
         readonly lastSeen: number
       }>
       readonly createdAt: number
+      readonly relay?:
+        | {
+            readonly code: string
+            readonly shareCode: string
+            readonly relayUrl: string
+            readonly publicRelayUrl?: string | undefined
+            readonly publicUrl?: string | undefined
+            readonly hubUrl: string
+            readonly expiresAt: number
+          }
+        | undefined
     }
   | undefined
 export type ExperimentalCollabStateOperation<E = never> = (
@@ -4215,6 +4226,17 @@ export type ExperimentalCollabCreateOutput = {
       readonly lastSeen: number
     }>
     readonly createdAt: number
+    readonly relay?:
+      | {
+          readonly code: string
+          readonly shareCode: string
+          readonly relayUrl: string
+          readonly publicRelayUrl?: string | undefined
+          readonly publicUrl?: string | undefined
+          readonly hubUrl: string
+          readonly expiresAt: number
+        }
+      | undefined
   }
   readonly code: string
   readonly expires_in: number
@@ -4247,6 +4269,17 @@ export type ExperimentalCollabJoinOutput = {
       readonly lastSeen: number
     }>
     readonly createdAt: number
+    readonly relay?:
+      | {
+          readonly code: string
+          readonly shareCode: string
+          readonly relayUrl: string
+          readonly publicRelayUrl?: string | undefined
+          readonly publicUrl?: string | undefined
+          readonly hubUrl: string
+          readonly expiresAt: number
+        }
+      | undefined
   }
   readonly participant: {
     readonly id: string
@@ -4285,6 +4318,17 @@ export type ExperimentalCollabPresenceOutput = {
     readonly lastSeen: number
   }>
   readonly createdAt: number
+  readonly relay?:
+    | {
+        readonly code: string
+        readonly shareCode: string
+        readonly relayUrl: string
+        readonly publicRelayUrl?: string | undefined
+        readonly publicUrl?: string | undefined
+        readonly hubUrl: string
+        readonly expiresAt: number
+      }
+    | undefined
 }
 export type ExperimentalCollabPresenceOperation<E = never> = (
   input: ExperimentalCollabPresenceInput,
@@ -4307,10 +4351,143 @@ export type ExperimentalCollabLeaveOutput = {
     readonly lastSeen: number
   }>
   readonly createdAt: number
+  readonly relay?:
+    | {
+        readonly code: string
+        readonly shareCode: string
+        readonly relayUrl: string
+        readonly publicRelayUrl?: string | undefined
+        readonly publicUrl?: string | undefined
+        readonly hubUrl: string
+        readonly expiresAt: number
+      }
+    | undefined
 }
 export type ExperimentalCollabLeaveOperation<E = never> = (
   input: ExperimentalCollabLeaveInput,
 ) => Effect.Effect<ExperimentalCollabLeaveOutput, E>
+
+export type ExperimentalCollabCreateCodeInput = {
+  readonly sessionID: Session.ID
+  readonly hostName?: string | undefined
+  readonly hostColor?: string | undefined
+  readonly renew?: boolean | undefined
+  readonly hubUrl?: string | undefined
+  readonly hubApiKey?: string | undefined
+}
+export type ExperimentalCollabCreateCodeOutput = {
+  readonly room: {
+    readonly roomId: string
+    readonly sessionID: string
+    readonly hostID: string
+    readonly hostName: string
+    readonly active: boolean
+    readonly participants: ReadonlyArray<{
+      readonly id: string
+      readonly name: string
+      readonly color: string
+      readonly role: "host" | "guest"
+      readonly typing?: boolean | undefined
+      readonly joinedAt: number
+      readonly lastSeen: number
+    }>
+    readonly createdAt: number
+    readonly relay?:
+      | {
+          readonly code: string
+          readonly shareCode: string
+          readonly relayUrl: string
+          readonly publicRelayUrl?: string | undefined
+          readonly publicUrl?: string | undefined
+          readonly hubUrl: string
+          readonly expiresAt: number
+        }
+      | undefined
+  }
+  readonly relay: {
+    readonly code: string
+    readonly shareCode: string
+    readonly relayUrl: string
+    readonly publicRelayUrl?: string | undefined
+    readonly publicUrl?: string | undefined
+    readonly hubUrl: string
+    readonly expiresAt: number
+  }
+  readonly tunnelConnected: boolean
+}
+export type ExperimentalCollabCreateCodeOperation<E = never> = (
+  input: ExperimentalCollabCreateCodeInput,
+) => Effect.Effect<ExperimentalCollabCreateCodeOutput, E>
+
+export type ExperimentalCollabJoinByCodeInput = {
+  readonly code: string
+  readonly name: string
+  readonly color?: string | undefined
+  readonly hubUrl?: string | undefined
+  readonly hubApiKey?: string | undefined
+}
+export type ExperimentalCollabJoinByCodeOutput = {
+  readonly serverUrl: string
+  readonly password: string
+  readonly sessionID: Session.ID
+  readonly room: {
+    readonly roomId: string
+    readonly sessionID: string
+    readonly hostID: string
+    readonly hostName: string
+    readonly active: boolean
+    readonly participants: ReadonlyArray<{
+      readonly id: string
+      readonly name: string
+      readonly color: string
+      readonly role: "host" | "guest"
+      readonly typing?: boolean | undefined
+      readonly joinedAt: number
+      readonly lastSeen: number
+    }>
+    readonly createdAt: number
+    readonly relay?:
+      | {
+          readonly code: string
+          readonly shareCode: string
+          readonly relayUrl: string
+          readonly publicRelayUrl?: string | undefined
+          readonly publicUrl?: string | undefined
+          readonly hubUrl: string
+          readonly expiresAt: number
+        }
+      | undefined
+  }
+  readonly participant: {
+    readonly id: string
+    readonly name: string
+    readonly color: string
+    readonly role: "host" | "guest"
+    readonly typing?: boolean | undefined
+    readonly joinedAt: number
+    readonly lastSeen: number
+  }
+}
+export type ExperimentalCollabJoinByCodeOperation<E = never> = (
+  input: ExperimentalCollabJoinByCodeInput,
+) => Effect.Effect<ExperimentalCollabJoinByCodeOutput, E>
+
+export type ExperimentalCollabHubStatusInput = {
+  readonly hubUrl?: string | undefined
+  readonly hubApiKey?: string | undefined
+}
+export type ExperimentalCollabHubStatusOutput = {
+  readonly ok: boolean
+  readonly hubUrl: string
+  readonly publicUrl: string | undefined
+  readonly activeTunnels: number
+  readonly activeRooms: number
+  readonly keyValid: boolean
+  readonly error: string | undefined
+}
+export type ExperimentalCollabHubStatusOperation<E = never> = (
+  input?: ExperimentalCollabHubStatusInput,
+) => Effect.Effect<ExperimentalCollabHubStatusOutput, E>
 
 export interface ExperimentalApi<E = never> {
   readonly persistentPty: {
@@ -4396,6 +4573,9 @@ export interface ExperimentalApi<E = never> {
     readonly join: ExperimentalCollabJoinOperation<E>
     readonly presence: ExperimentalCollabPresenceOperation<E>
     readonly leave: ExperimentalCollabLeaveOperation<E>
+    readonly createCode: ExperimentalCollabCreateCodeOperation<E>
+    readonly joinByCode: ExperimentalCollabJoinByCodeOperation<E>
+    readonly hubStatus: ExperimentalCollabHubStatusOperation<E>
   }
 }
 

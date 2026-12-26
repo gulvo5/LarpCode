@@ -6,21 +6,26 @@ import "./chat-image-progress.css"
 
 const GRID_COUNT = 28
 
-function dotSeed(col: number, row: number) {
+const DOT_SEEDS = Float32Array.from({ length: GRID_COUNT * GRID_COUNT }, (_, idx) => {
+  const row = Math.floor(idx / GRID_COUNT)
+  const col = idx % GRID_COUNT
   const n = Math.sin(col * 12.9898 + row * 78.233) * 43758.5453
   return n - Math.floor(n)
-}
+})
 
-function drawMatrixFrame(canvas: HTMLCanvasElement, timeSec: number, percent: number) {
-  const ctx = canvas.getContext("2d")
-  if (!ctx) return
-
-  const rect = canvas.getBoundingClientRect()
-  const width = Math.max(1, Math.round(rect.width))
-  const height = Math.max(1, Math.round(rect.height))
+function drawMatrixFrame(
+  ctx: CanvasRenderingContext2D,
+  canvas: HTMLCanvasElement,
+  width: number,
+  height: number,
+  timeSec: number,
+  percent: number,
+) {
+  const safeW = Math.max(1, Math.round(width))
+  const safeH = Math.max(1, Math.round(height))
   const dpr = Math.min(window.devicePixelRatio || 1, 2)
-  const targetW = Math.round(width * dpr)
-  const targetH = Math.round(height * dpr)
+  const targetW = Math.round(safeW * dpr)
+  const targetH = Math.round(safeH * dpr)
 
   if (canvas.width !== targetW || canvas.height !== targetH) {
     canvas.width = targetW
@@ -29,14 +34,14 @@ function drawMatrixFrame(canvas: HTMLCanvasElement, timeSec: number, percent: nu
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.fillStyle = "#020305"
-  ctx.fillRect(0, 0, width, height)
+  ctx.fillRect(0, 0, safeW, safeH)
 
-  const pad = Math.max(10, width * 0.045)
-  const spanW = width - pad * 2
-  const spanH = height - pad * 2
+  const pad = Math.max(10, safeW * 0.045)
+  const spanW = safeW - pad * 2
+  const spanH = safeH - pad * 2
   const stepX = spanW / (GRID_COUNT - 1)
   const stepY = spanH / (GRID_COUNT - 1)
-  const dotRadius = Math.max(0.95, Math.min(1.4, width / 255))
+  const dotRadius = Math.max(0.95, Math.min(1.4, safeW / 255))
 
   const spot1X = 0.25 + 0.14 * Math.sin(timeSec * 0.55)
   const spot1Y = 0.24 + 0.13 * Math.cos(timeSec * 0.44)
@@ -59,7 +64,7 @@ function drawMatrixFrame(canvas: HTMLCanvasElement, timeSec: number, percent: nu
       const g1 = Math.exp(-d1 * 7.2)
       const g2 = Math.exp(-d2 * 6.8)
 
-      const seed = dotSeed(col, row)
+      const seed = DOT_SEEDS[row * GRID_COUNT + col]!
       const shimmer = 0.5 + 0.5 * Math.sin(u * 4.4 + v * 3.2 - timeSec * 1.45 + seed * 3.4)
       const energy = Math.min(1, Math.max(0.05, (g1 * 0.9 + g2 * 0.85 + shimmer * 0.24 + progressBoost) * fadeEdge))
 
@@ -93,6 +98,8 @@ function ChatImageProgressView(props: {
   readonly paddingClass?: string
 }) {
   let canvasRef: HTMLCanvasElement | undefined
+  let cachedCtx: CanvasRenderingContext2D | null = null
+  let size = { width: 256, height: 256 }
   const liveJob = createMemo(() => activeChatImageGeneration(props.job.sessionID) ?? props.job)
 
   const statusLabel = createMemo(() => {
@@ -112,39 +119,102 @@ function ChatImageProgressView(props: {
   onMount(() => {
     const canvas = canvasRef
     if (!canvas) return
+    cachedCtx = canvas.getContext("2d")
+
+    const initialRect = canvas.getBoundingClientRect()
+    if (initialRect.width > 0 && initialRect.height > 0) {
+      size = { width: initialRect.width, height: initialRect.height }
+    }
 
     const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false
     const start = performance.now()
     let rafId = 0
+    let lastDrawAt = 0
+    let visible = true
 
     const renderStatic = () => {
-      drawMatrixFrame(canvas, (performance.now() - start) / 1000, liveJob().percent)
+      if (!cachedCtx) return
+      drawMatrixFrame(cachedCtx, canvas, size.width, size.height, (performance.now() - start) / 1000, liveJob().percent)
     }
 
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(() => renderStatic()) : undefined
-    observer?.observe(canvas)
+    const stopLoop = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId)
+        rafId = 0
+      }
+    }
 
-    if (reducedMotion) {
-      renderStatic()
-    } else {
+    const startLoop = () => {
+      if (reducedMotion || rafId || document.hidden || !visible) return
       const tick = (now: number) => {
-        drawMatrixFrame(canvas, (now - start) / 1000, liveJob().percent)
+        if (document.hidden || !visible) {
+          rafId = 0
+          return
+        }
+        if (now - lastDrawAt >= 48) {
+          lastDrawAt = now
+          if (cachedCtx) {
+            drawMatrixFrame(cachedCtx, canvas, size.width, size.height, (now - start) / 1000, liveJob().percent)
+          }
+        }
         rafId = window.requestAnimationFrame(tick)
       }
       rafId = window.requestAnimationFrame(tick)
     }
 
+    const resizeObserver =
+      typeof ResizeObserver === "function"
+        ? new ResizeObserver((entries) => {
+            const box = entries[0]?.contentRect
+            if (box && box.width > 0 && box.height > 0) {
+              size = { width: box.width, height: box.height }
+            }
+            if (visible && !document.hidden) renderStatic()
+          })
+        : undefined
+    resizeObserver?.observe(canvas)
+
+    const intersectionObserver =
+      typeof IntersectionObserver === "function"
+        ? new IntersectionObserver((entries) => {
+            visible = entries.some((entry) => entry.isIntersecting)
+            if (visible && !document.hidden) {
+              startLoop()
+              return
+            }
+            stopLoop()
+          })
+        : undefined
+    intersectionObserver?.observe(canvas)
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        stopLoop()
+        return
+      }
+      if (visible) startLoop()
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange)
+
+    if (reducedMotion) {
+      renderStatic()
+    } else {
+      startLoop()
+    }
+
     onCleanup(() => {
-      observer?.disconnect()
-      if (rafId) window.cancelAnimationFrame(rafId)
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+      resizeObserver?.disconnect()
+      intersectionObserver?.disconnect()
+      stopLoop()
     })
   })
 
   createEffect(() => {
     const pct = liveJob().percent
-    if (!canvasRef) return
+    if (!canvasRef || !cachedCtx) return
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-      drawMatrixFrame(canvasRef, 0.8, pct)
+      drawMatrixFrame(cachedCtx, canvasRef, size.width, size.height, 0.8, pct)
     }
   })
 

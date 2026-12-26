@@ -300,15 +300,20 @@ export function createTimelineVirtualizer(input: Input) {
     // The viewport runs on under the composer region. The virtualizer sees only the part above it, which the
     // inset spacer below the rows keeps consistent with the native scroll range.
     observeElementRect: (instance, callback) => {
+      let cachedWidth = -1
+      let cachedRoot: HTMLDivElement | undefined
+
       reportRect = (rect) => {
         const root = listRoot()
-        batch(() => {
-          // The container-responsive header can be 48px or 80px.
+        if (root !== cachedRoot || rect.width !== cachedWidth) {
+          cachedRoot = root
+          cachedWidth = rect.width
+          // The container-responsive header can be 48px or 80px and depends only on viewport width.
           setHeaderHeight(
             root ? parseFloat(getComputedStyle(root).getPropertyValue("--session-header-height")) || 48 : 48,
           )
-          callback({ width: rect.width, height: Math.max(0, rect.height - bottomInset()) })
-        })
+        }
+        callback({ width: rect.width, height: Math.max(0, rect.height - bottomInset()) })
       }
 
       return observeElementRect(instance, (rect) => {

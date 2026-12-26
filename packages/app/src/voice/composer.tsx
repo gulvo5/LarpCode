@@ -91,7 +91,10 @@ export function VoiceComposer(props: ParentProps<{ session: SessionInfo | undefi
           >
             <For each={voice.view().waveform.slice(0, 6)}>
               {(band) => (
-                <span class="voice-waveform-bar" style={{ height: `${Math.max(20, Math.round(band * 100))}%` }} />
+                <span
+                  class="voice-waveform-bar"
+                  style={{ transform: `scaleY(${Math.max(0.2, Math.min(1, band)).toFixed(3)})` }}
+                />
               )}
             </For>
           </div>

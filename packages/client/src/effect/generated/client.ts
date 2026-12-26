@@ -358,6 +358,12 @@ import type {
   ExperimentalCollabPresenceOutput,
   ExperimentalCollabLeaveInput,
   ExperimentalCollabLeaveOutput,
+  ExperimentalCollabCreateCodeInput,
+  ExperimentalCollabCreateCodeOutput,
+  ExperimentalCollabJoinByCodeInput,
+  ExperimentalCollabJoinByCodeOutput,
+  ExperimentalCollabHubStatusInput,
+  ExperimentalCollabHubStatusOutput,
   ExperimentalLocalUsageLocalOutput,
   ExperimentalLocalUsageExportOutput,
   ExperimentalLocalUsageResetInput,
@@ -2345,6 +2351,50 @@ const EndpointExperimentalCollabLeave =
       ),
     )
 
+const EndpointExperimentalCollabCreateCode =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalCollabCreateCodeInput) =>
+    preserveEffect<ExperimentalCollabCreateCodeOutput>()(
+      raw["collab.createCode"]({
+        payload: {
+          sessionID: input["sessionID"],
+          hostName: input["hostName"],
+          hostColor: input["hostColor"],
+          renew: input["renew"],
+          hubUrl: input["hubUrl"],
+          hubApiKey: input["hubApiKey"],
+        },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalCollabJoinByCode =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalCollabJoinByCodeInput) =>
+    preserveEffect<ExperimentalCollabJoinByCodeOutput>()(
+      raw["collab.joinByCode"]({
+        payload: {
+          code: input["code"],
+          name: input["name"],
+          color: input["color"],
+          hubUrl: input["hubUrl"],
+          hubApiKey: input["hubApiKey"],
+        },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalCollabHubStatus =
+  (raw: RawClient["server.experimental"]) => (input?: ExperimentalCollabHubStatusInput) =>
+    preserveEffect<ExperimentalCollabHubStatusOutput>()(
+      raw["collab.hubStatus"]({ payload: { hubUrl: input?.["hubUrl"], hubApiKey: input?.["hubApiKey"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
 const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
   persistentPty: {
     read: EndpointExperimentalPersistentPtyRead(raw),
@@ -2429,6 +2479,9 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
     join: EndpointExperimentalCollabJoin(raw),
     presence: EndpointExperimentalCollabPresence(raw),
     leave: EndpointExperimentalCollabLeave(raw),
+    createCode: EndpointExperimentalCollabCreateCode(raw),
+    joinByCode: EndpointExperimentalCollabJoinByCode(raw),
+    hubStatus: EndpointExperimentalCollabHubStatus(raw),
   },
 })
 

@@ -3,12 +3,35 @@ import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } 
 import type { ServerSDK } from "@/runtime/server/client"
 
 const IDENTITY_KEY = "opencode:collab:identity:v1"
+const HUB_KEY = "opencode:collab:hub:v1"
 const COLORS = ["#3b82f6", "#ec4899", "#10b981", "#f59e0b", "#8b5cf6", "#06b6d4"] as const
 
 export type CollabLocalIdentity = {
   readonly name: string
   readonly color: string
   readonly participantsBySession: Record<string, string>
+}
+
+export type CollabHubSettings = {
+  readonly hubUrl: string
+  readonly hubApiKey: string
+}
+
+function readStoredHubSettings(): CollabHubSettings {
+  if (typeof localStorage === "undefined") {
+    return { hubUrl: "", hubApiKey: "" }
+  }
+  try {
+    const raw = localStorage.getItem(HUB_KEY)
+    if (!raw) return { hubUrl: "", hubApiKey: "" }
+    const parsed = JSON.parse(raw) as Partial<CollabHubSettings>
+    return {
+      hubUrl: typeof parsed.hubUrl === "string" ? parsed.hubUrl.trim() : "",
+      hubApiKey: typeof parsed.hubApiKey === "string" ? parsed.hubApiKey.trim() : "",
+    }
+  } catch {
+    return { hubUrl: "", hubApiKey: "" }
+  }
 }
 
 function readStoredIdentity(): CollabLocalIdentity {
@@ -33,7 +56,30 @@ function readStoredIdentity(): CollabLocalIdentity {
 }
 
 const [identitySignal, setIdentitySignal] = createSignal<CollabLocalIdentity>(readStoredIdentity())
+const [hubSignal, setHubSignal] = createSignal<CollabHubSettings>(readStoredHubSettings())
 const [roomsBySession, setRoomsBySession] = createSignal<Record<string, CollabRoom | undefined>>({})
+
+function persistHubSettings(next: CollabHubSettings) {
+  setHubSignal(next)
+  if (typeof localStorage === "undefined") return
+  try {
+    localStorage.setItem(HUB_KEY, JSON.stringify(next))
+  } catch {
+    // Ignore storage quota restrictions cleanly.
+  }
+}
+
+export function collabHubSettings(): CollabHubSettings {
+  return hubSignal()
+}
+
+export function updateCollabHubSettings(patch: Partial<CollabHubSettings>) {
+  const prev = hubSignal()
+  persistHubSettings({
+    hubUrl: patch.hubUrl !== undefined ? patch.hubUrl.trim() : prev.hubUrl,
+    hubApiKey: patch.hubApiKey !== undefined ? patch.hubApiKey.trim() : prev.hubApiKey,
+  })
+}
 
 function persistIdentity(next: CollabLocalIdentity) {
   setIdentitySignal(next)
@@ -167,6 +213,32 @@ export function useCollabRoom(sessionID: Accessor<string | undefined>, sdk: Serv
       .catch(() => undefined)
   }
 
+  const createCode = async (input?: { readonly hostName?: string; readonly renew?: boolean }) => {
+    const id = sessionID()
+    if (!id) return undefined
+    const name = input?.hostName?.trim() || identitySignal().name
+    const hub = hubSignal()
+    const res = await sdk.api.experimental.collab.createCode({
+      sessionID: id,
+      hostName: name,
+      hostColor: identitySignal().color,
+      ...(input?.renew ? { renew: true } : {}),
+      ...(hub.hubUrl ? { hubUrl: hub.hubUrl } : {}),
+      ...(hub.hubApiKey ? { hubApiKey: hub.hubApiKey } : {}),
+    })
+    setCachedCollabRoom(id, res.room)
+    setSessionParticipantID(id, res.room.hostID)
+    return res
+  }
+
+  const removeParticipant = async (participantId: string) => {
+    const id = sessionID()
+    if (!id) return undefined
+    const next = await sdk.api.experimental.collab.leave({ sessionID: id, participantId })
+    setCachedCollabRoom(id, next)
+    return next
+  }
+
   const leave = async () => {
     const id = sessionID()
     if (!id) return undefined
@@ -182,8 +254,10 @@ export function useCollabRoom(sessionID: Accessor<string | undefined>, sdk: Serv
     loading,
     refresh,
     createInvite,
+    createCode,
     joinRoom,
     setTyping,
+    removeParticipant,
     leave,
   }
 }

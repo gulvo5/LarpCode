@@ -15,6 +15,7 @@ import {
 } from "@/shell/panel-layout-editor"
 import {
   endBotVoiceCall,
+  extractCompletedSentences,
   isBotVoiceCallActive,
   sendBotSessionVoiceTurn,
   speakableClientText,
@@ -320,5 +321,90 @@ describe("bots/voice-player & store helpers", () => {
         chatWidth: 960,
       }),
     ).toBe("960px")
+  })
+
+  test("extractCompletedSentences incrementally extracts speakable chunks without breaking decimals, lists, or fences", () => {
+    const partial = "Checked version v2.5 in the repository now.\n1. config file pending"
+    const res1 = extractCompletedSentences(partial)
+    expect(res1.sentences).toEqual(["Checked version v2.5 in the repository now."])
+    expect(partial.slice(res1.consumedChars)).toBe("\n1. config file pending")
+
+    const fenced = "First complete sentence is ready.\n```ts\nconst x = 1. Do not split here.\n```\nTrailing partial"
+    const res2 = extractCompletedSentences(fenced)
+    expect(res2.sentences).toEqual(["First complete sentence is ready."])
+    expect(fenced.slice(res2.consumedChars)).toContain("Trailing partial")
+  })
+
+  test("sendBotSessionVoiceTurn streams completed sentence chunks before message completion", async () => {
+    const bot = sampleBot({ id: "bot_chief", handle: "chief", name: "Chief" })
+    const messages: Array<Record<string, unknown>> = []
+    let status: "idle" | "running" = "idle"
+    const chunks: Array<{ text: string; isFinal: boolean }> = []
+    const replies: string[] = []
+
+    // SAFETY: minimal session data stub testing incremental voice chunk emission before message completion.
+    const data = {
+      session: {
+        sync: async () => undefined,
+        get: () => undefined,
+        status: () => status,
+        message: { list: () => messages },
+        prompt: async () => {
+          status = "running"
+          const assistantMsg: Record<string, unknown> = {
+            id: "msg_stream",
+            type: "assistant",
+            agent: "bot_chief",
+            content: [{ type: "text", text: "Scanning workspace files carefully now. Found three modules" }],
+            time: { created: 10 },
+          }
+          messages.push(assistantMsg)
+          setTimeout(() => {
+            assistantMsg.content = [
+              {
+                type: "text",
+                text: "Scanning workspace files carefully now. Found three modules ready to ship cleanly.",
+              },
+            ]
+            assistantMsg.time = { created: 10, completed: 240 }
+            status = "idle"
+          }, 240)
+        },
+      },
+    } as unknown as BotVoiceData
+
+    // SAFETY: minimal SDK stub supplying only `api.session.switchAgent` required by `sendBotSessionVoiceTurn`.
+    const sdk = {
+      api: { session: { switchAgent: async () => undefined } },
+    } as unknown as ServerSDK
+
+    startBotVoiceCall({
+      bot,
+      groupBots: [bot],
+      agentName: "Chief",
+      sdk,
+      onSendPrompt: async () => undefined,
+    })
+
+    try {
+      await sendBotSessionVoiceTurn({
+        sdk,
+        data,
+        sessionID: "ses_stream_1",
+        transcript: "Status check",
+        bot,
+        onChunk: (chunk) => chunks.push({ text: chunk.text, isFinal: chunk.isFinal }),
+        onReply: (reply) => {
+          if (reply.text) replies.push(reply.text)
+        },
+      })
+
+      expect(chunks.length).toBe(2)
+      expect(chunks[0]).toEqual({ text: "Scanning workspace files carefully now.", isFinal: false })
+      expect(chunks[1]).toEqual({ text: "Found three modules ready to ship cleanly.", isFinal: true })
+      expect(replies).toEqual(["Scanning workspace files carefully now. Found three modules ready to ship cleanly."])
+    } finally {
+      endBotVoiceCall()
+    }
   })
 })

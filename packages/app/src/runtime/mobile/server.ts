@@ -1,10 +1,20 @@
 import { Match, Option, Predicate, Schema } from "effect"
 import type {
   AgentInfo,
+  BotGroupMode,
+  BotGroupState,
+  BotInfo,
+  BotReactionEmoji,
+  BotVoiceConfig,
+  BotVoiceEngine,
+  CollabParticipant,
+  CollabRoom,
   CredentialEntry,
   EgressExit,
   EgressState,
   EgressSupportCheck,
+  ExperimentalBotCreateInput,
+  ExperimentalBotUpdateInput,
   FileDiffInfo,
   FileSystemEntry,
   ModelRef,
@@ -47,6 +57,24 @@ import {
   type MobileNativeBridge,
   type MobileNativePaths,
 } from "./bridge"
+import {
+  MOBILE_BOT_PRESETS,
+  MOBILE_DEFAULT_TEAM_PRESET_IDS,
+  applyMobileBotUpdate,
+  buildMobileBotPromptSuffix,
+  createMobileBot,
+  createMobileBotFromPreset,
+  exportMobileBotsYaml,
+  findMobileBot,
+  listMobileVoices,
+  mobileBotToAgentInfo,
+  parseMobileBotsImport,
+  readMobileBotGroup,
+  readMobileMessageReactions,
+  redactMobileBot,
+  resolveMobileGroupTargets,
+  synthesizeMobileBotVoice,
+} from "./bots"
 import { buildFileDiffStats } from "./diff"
 import {
   MOBILE_PROVIDERS,
@@ -78,6 +106,92 @@ type MobilePersistedState = {
   backups: Record<string, Record<string, MobileToolMutationBackup[] | undefined> | undefined>
   configPatch: JsonObject
   environment: Record<string, Record<string, string> | undefined>
+  bots: BotInfo[]
+  botTeamMemory: string
+}
+
+const MOBILE_COLLAB_COLORS = ["#3b82f6", "#ec4899", "#10b981", "#f59e0b", "#8b5cf6", "#06b6d4"]
+
+function randomToken(bytes = 6) {
+  const buf = new Uint8Array(bytes)
+  crypto.getRandomValues(buf)
+  return Array.from(buf, (b) => b.toString(16).padStart(2, "0")).join("")
+}
+
+function readMobileCollabRoom(metadata: unknown): CollabRoom | undefined {
+  if (!isJsonObject(metadata) || !isJsonObject(metadata.collab)) return undefined
+  const rec = metadata.collab
+  const roomId = readJsonString(rec, "roomId")
+  const sessionID = readJsonString(rec, "sessionID")
+  const hostID = readJsonString(rec, "hostID")
+  if (!roomId || !sessionID || !hostID) return undefined
+
+  const rawParticipants = Array.isArray(rec.participants) ? rec.participants : []
+  const participants: CollabParticipant[] = rawParticipants
+    .filter((entry): entry is JsonObject => isJsonObject(entry))
+    .flatMap((entry) => {
+      const id = readJsonString(entry, "id")
+      const name = readJsonString(entry, "name")
+      const role = readJsonString(entry, "role")
+      if (!id || !name || (role !== "host" && role !== "guest")) return []
+      return [
+        {
+          id,
+          name,
+          color: readJsonString(entry, "color") ?? MOBILE_COLLAB_COLORS[0]!,
+          role,
+          ...(typeof entry.typing === "boolean" ? { typing: entry.typing } : {}),
+          joinedAt: readJsonNumber(entry, "joinedAt") ?? Date.now(),
+          lastSeen: readJsonNumber(entry, "lastSeen") ?? Date.now(),
+        },
+      ]
+    })
+
+  return {
+    roomId,
+    sessionID,
+    hostID,
+    hostName: readJsonString(rec, "hostName") ?? "Host",
+    active: rec.active !== false,
+    participants,
+    createdAt: readJsonNumber(rec, "createdAt") ?? Date.now(),
+  }
+}
+
+function buildMobileCollabHostRoom(input: {
+  readonly sessionID: string
+  readonly metadata: unknown
+  readonly hostName?: string
+  readonly hostColor?: string
+  readonly relay?: CollabRoom["relay"]
+}): CollabRoom {
+  const now = Date.now()
+  const existing = readMobileCollabRoom(input.metadata)
+  const hostName = input.hostName?.trim() || existing?.hostName || "iPhone Host"
+  const hostColor = input.hostColor?.trim() || MOBILE_COLLAB_COLORS[0]!
+  const hostID = existing?.hostID || `host_${randomToken(4)}`
+  const roomId = existing?.roomId || `room_${randomToken(6)}`
+  const others = (existing?.participants ?? []).filter((p) => p.id !== hostID)
+  const hostEntry: CollabParticipant = {
+    id: hostID,
+    name: hostName,
+    color: hostColor,
+    role: "host",
+    typing: false,
+    joinedAt: existing?.createdAt ?? now,
+    lastSeen: now,
+  }
+  const resolvedRelay = input.relay ?? existing?.relay
+  return {
+    roomId,
+    sessionID: input.sessionID,
+    hostID,
+    hostName,
+    active: true,
+    participants: [hostEntry, ...others],
+    createdAt: existing?.createdAt ?? now,
+    ...(resolvedRelay ? { relay: resolvedRelay } : {}),
+  }
 }
 
 type PendingPermissionWaiter = {
@@ -443,6 +557,8 @@ const PersistedStateEnvelopeSchema = Schema.fromJsonString(
     backups: Schema.optional(Schema.Record(Schema.String, Schema.Any)),
     configPatch: Schema.optional(Schema.Record(Schema.String, Schema.Any)),
     environment: Schema.optional(Schema.Record(Schema.String, Schema.Any)),
+    bots: Schema.optional(Schema.Array(Schema.Any)),
+    botTeamMemory: Schema.optional(Schema.String),
   }),
 )
 
@@ -470,6 +586,8 @@ function makeDefaultState(paths: MobileNativePaths): MobilePersistedState {
     backups: {},
     configPatch: {},
     environment: {},
+    bots: [],
+    botTeamMemory: "",
   }
 }
 
@@ -611,6 +729,8 @@ class MobileAgentRuntime {
           backups: decoded.backups ? { ...decoded.backups } : {},
           configPatch: decoded.configPatch ? { ...decoded.configPatch } : {},
           environment: decoded.environment ? { ...decoded.environment } : {},
+          bots: decoded.bots ? ([...decoded.bots] as BotInfo[]) : [],
+          botTeamMemory: decoded.botTeamMemory ?? "",
         }
 
         this.state = nextState
@@ -773,6 +893,16 @@ class MobileAgentRuntime {
       if (configured) return session.model
     }
 
+    const activeBot = findMobileBot(state.bots, session.agent)
+
+    if (activeBot?.model) {
+      const botConfigured = enabled.find(
+        (item) => item.providerID === activeBot.model?.providerID && item.id === activeBot.model.id,
+      )
+
+      if (botConfigured) return activeBot.model
+    }
+
     const configModelRaw = Predicate.isString(state.configPatch.model) ? state.configPatch.model.trim() : ""
 
     if (configModelRaw.includes("/")) {
@@ -877,6 +1007,7 @@ class MobileAgentRuntime {
   }
 
   private buildLlmConversation(session: SessionInfo): MobileTurnMessage[] {
+    const activeBot = findMobileBot(this.currentState().bots, session.agent)
     const agentMode = session.agent === "plan" ? "plan" : "build"
     const history = this.getSessionMessages(session.id)
     const revertBoundary = session.revert?.messageID
@@ -894,10 +1025,13 @@ class MobileAgentRuntime {
       effective.push(msg)
     }
 
+    const baseSystem = `${agentMode === "plan" ? SYSTEM_PROMPT_PLAN : SYSTEM_PROMPT_BUILD}\nCurrent iPhone workspace directory: ${session.location.directory}`
+    const botSuffix = activeBot ? buildMobileBotPromptSuffix(activeBot, this.currentState().botTeamMemory) : ""
+
     const out: MobileTurnMessage[] = [
       {
         role: "system",
-        text: `${agentMode === "plan" ? SYSTEM_PROMPT_PLAN : SYSTEM_PROMPT_BUILD}\nCurrent iPhone workspace directory: ${session.location.directory}`,
+        text: botSuffix ? `${baseSystem}\n\n${botSuffix}` : baseSystem,
       },
     ]
 
@@ -1146,6 +1280,36 @@ class MobileAgentRuntime {
           continue
         }
 
+        const itemBotID = isJsonObject(nextItem.payload.metadata)
+          ? readJsonString(nextItem.payload.metadata, "botID")
+          : undefined
+
+        if (itemBotID) {
+          const pausedBots = readMobileBotGroup(session.metadata).paused
+          if (pausedBots.some((entry) => entry.toLowerCase() === itemBotID.toLowerCase())) {
+            continue
+          }
+
+          const targetBot = findMobileBot(this.currentState().bots, itemBotID)
+
+          if (targetBot) {
+            if (session.agent !== targetBot.id) {
+              session.agent = targetBot.id
+              this.emit("session.agent.selected", { sessionID: session.id, agent: targetBot.id }, session.location)
+            }
+
+            if (targetBot.model) {
+              const previousModel = session.model
+              session.model = targetBot.model
+              this.emit(
+                "session.model.selected",
+                { sessionID: session.id, model: targetBot.model, previous: previousModel },
+                session.location,
+              )
+            }
+          }
+        }
+
         const deliveredMsg: SessionMessageInfo =
           nextItem.type === "user"
             ? {
@@ -1352,6 +1516,7 @@ class MobileAgentRuntime {
   }
 
   private async runAgentStepsForTurn(session: SessionInfo, turnAnchorMessageID: string, signal: AbortSignal) {
+    const activeAgentID = session.agent || "build"
     const agentMode = session.agent === "plan" ? "plan" : "build"
     const modelRef = this.resolveDefaultModel(session)
     const spec = modelRef ? findMobileProviderSpec(modelRef.providerID) : undefined
@@ -1369,7 +1534,7 @@ class MobileAgentRuntime {
         {
           sessionID: session.id,
           assistantMessageID,
-          agent: agentMode,
+          agent: activeAgentID,
           model: { providerID: "google", id: "gemini-4-hydrogen" },
           started: Date.now(),
         },
@@ -1387,7 +1552,7 @@ class MobileAgentRuntime {
       this.getSessionMessages(session.id).push({
         id: assistantMessageID,
         type: "assistant",
-        agent: agentMode,
+        agent: activeAgentID,
         model: { providerID: "google", id: "gemini-4-hydrogen" },
         content: [],
         finish: "error",
@@ -1414,7 +1579,7 @@ class MobileAgentRuntime {
       const assistantRecord: SessionMessageAssistant = {
         id: assistantMessageID,
         type: "assistant",
-        agent: agentMode,
+        agent: activeAgentID,
         model: modelRef,
         content: [],
         time: { created: stepStarted },
@@ -1427,7 +1592,7 @@ class MobileAgentRuntime {
         {
           sessionID: session.id,
           assistantMessageID,
-          agent: agentMode,
+          agent: activeAgentID,
           model: modelRef,
           started: stepStarted,
         },
@@ -2194,14 +2359,18 @@ class MobileAgentRuntime {
     }
 
     if (method === "GET" && pathname === "/api/agent") {
-      return jsonResponse({ location: { directory }, data: builtInAgents() })
+      return jsonResponse({
+        location: { directory },
+        data: [...builtInAgents(), ...this.currentState().bots.map(mobileBotToAgentInfo)],
+      })
     }
 
     const agentGetMatch = /^\/api\/agent\/([^/]+)$/.exec(pathname)
 
     if (method === "GET" && agentGetMatch) {
       const id = decodeURIComponent(agentGetMatch[1]!)
-      const agent = builtInAgents().find((item) => item.id === id)
+      const all = [...builtInAgents(), ...this.currentState().bots.map(mobileBotToAgentInfo)]
+      const agent = all.find((item) => item.id === id)
 
       if (!agent) return apiError(404, "AgentNotFoundError", `Agent not found: ${id}`)
 
@@ -2604,12 +2773,482 @@ class MobileAgentRuntime {
       return emptyResponse()
     }
 
-    if (method === "GET" && pathname === "/api/experimental/bot") return jsonResponse({ data: [] })
+    if (method === "GET" && pathname === "/api/experimental/bot") {
+      return jsonResponse({ data: this.currentState().bots.map(redactMobileBot) })
+    }
 
-    if (method === "GET" && pathname === "/api/experimental/bot/preset") return jsonResponse({ data: [] })
+    if (method === "POST" && pathname === "/api/experimental/bot") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const name = readJsonString(body, "name")?.trim() ?? ""
+      if (!name) return apiError(400, "InvalidRequestError", "Bot name is required")
+      const created = createMobileBot(body as unknown as ExperimentalBotCreateInput, this.currentState().bots)
+      this.currentState().bots.push(created)
+      await this.flushState()
+      this.emit("bot.updated", { botID: created.id })
+      return jsonResponse({ data: redactMobileBot(created) })
+    }
+
+    if (method === "GET" && pathname === "/api/experimental/bot/preset") {
+      return jsonResponse({ data: MOBILE_BOT_PRESETS })
+    }
+
+    const presetInstallMatch = /^\/api\/experimental\/bot\/preset\/([^/]+)$/.exec(pathname)
+
+    if (method === "POST" && presetInstallMatch) {
+      const presetID = decodeURIComponent(presetInstallMatch[1]!)
+      const preset = MOBILE_BOT_PRESETS.find((item) => item.id === presetID)
+      if (!preset) return apiError(400, "InvalidRequestError", `Unknown bot preset: ${presetID}`)
+      const bots = this.currentState().bots
+      const existingIdx = bots.findIndex(
+        (b) => b.presetID === preset.id || b.handle.toLowerCase() === preset.handle.toLowerCase(),
+      )
+      const installed = createMobileBotFromPreset(preset, existingIdx === -1 ? undefined : bots[existingIdx])
+      if (existingIdx === -1) {
+        bots.push(installed)
+      }
+      if (existingIdx !== -1) {
+        bots[existingIdx] = installed
+      }
+      await this.flushState()
+      this.emit("bot.updated", { botID: installed.id })
+      return jsonResponse({ data: redactMobileBot(installed) })
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/bot/team") {
+      const bots = this.currentState().bots
+      for (const presetID of MOBILE_DEFAULT_TEAM_PRESET_IDS) {
+        const preset = MOBILE_BOT_PRESETS.find((item) => item.id === presetID)
+        if (!preset) continue
+        const idx = bots.findIndex(
+          (b) => b.presetID === preset.id || b.handle.toLowerCase() === preset.handle.toLowerCase(),
+        )
+        const installed = createMobileBotFromPreset(preset, idx === -1 ? undefined : bots[idx])
+        if (idx === -1) {
+          bots.push(installed)
+          continue
+        }
+        bots[idx] = installed
+      }
+      await this.flushState()
+      this.emit("bot.updated", {})
+      return jsonResponse({ data: bots.map(redactMobileBot) })
+    }
 
     if (method === "GET" && pathname === "/api/experimental/bot/team-memory") {
-      return jsonResponse({ data: { content: "" } })
+      return jsonResponse({ data: { content: this.currentState().botTeamMemory } })
+    }
+
+    if (method === "PUT" && pathname === "/api/experimental/bot/team-memory") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const content = typeof body.content === "string" ? body.content : ""
+      this.currentState().botTeamMemory = content
+      await this.flushState()
+      this.emit("bot.teamMemoryUpdated", {})
+      return jsonResponse({ data: { content } })
+    }
+
+    if (method === "GET" && pathname === "/api/experimental/bot/yaml") {
+      return jsonResponse({
+        data: {
+          yaml: exportMobileBotsYaml({
+            teamMemory: this.currentState().botTeamMemory,
+            bots: this.currentState().bots,
+          }),
+        },
+      })
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/bot/yaml") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const rawYaml = readJsonString(body, "yaml") ?? ""
+      if (!rawYaml.trim()) return apiError(400, "InvalidRequestError", "Import payload is empty")
+      const mode = readJsonString(body, "mode") === "replace" ? "replace" : "merge"
+      const imported = parseMobileBotsImport(rawYaml)
+      if (imported.bots.length === 0 && imported.teamMemory === undefined) {
+        return apiError(400, "InvalidRequestError", "Could not parse any bots from the imported JSON/YAML payload")
+      }
+      const state = this.currentState()
+      if (mode === "replace") {
+        state.bots = [...imported.bots]
+      }
+      if (mode === "merge") {
+        for (const nextBot of imported.bots) {
+          const idx = state.bots.findIndex(
+            (b) => b.id === nextBot.id || b.handle.toLowerCase() === nextBot.handle.toLowerCase(),
+          )
+          if (idx === -1) {
+            state.bots.push(nextBot)
+            continue
+          }
+          state.bots[idx] = { ...nextBot, time: { created: state.bots[idx]!.time.created, updated: Date.now() } }
+        }
+      }
+      if (imported.teamMemory !== undefined) {
+        state.botTeamMemory = imported.teamMemory
+        this.emit("bot.teamMemoryUpdated", {})
+      }
+      await this.flushState()
+      this.emit("bot.updated", {})
+      return jsonResponse({ data: state.bots.map(redactMobileBot) })
+    }
+
+    if (method === "PUT" && pathname === "/api/experimental/bot/group") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const sessionID = readJsonString(body, "sessionID") ?? ""
+      const session = this.findSession(sessionID)
+      if (!session) return apiError(404, "SessionNotFoundError", `Session not found: ${sessionID}`)
+      const bots = this.currentState().bots
+      const canonical = (q: string) => findMobileBot(bots, q)?.id ?? q.trim().replace(/^@+/, "")
+      const currentMeta = session.metadata ?? {}
+      const group = readMobileBotGroup(currentMeta)
+      const incomingMembers = Array.isArray(body.members)
+        ? body.members.filter((v): v is string => typeof v === "string")
+        : group.members
+      const incomingPaused = Array.isArray(body.paused)
+        ? body.paused.filter((v): v is string => typeof v === "string")
+        : group.paused
+      const memberSet = new Set(incomingMembers.map(canonical).filter(Boolean))
+      const pausedSet = new Set(incomingPaused.map(canonical).filter(Boolean))
+
+      const addMember = readJsonString(body, "addMember")?.trim()
+      if (addMember) memberSet.add(canonical(addMember))
+      const removeMember = readJsonString(body, "removeMember")?.trim()
+      if (removeMember) {
+        const key = canonical(removeMember)
+        memberSet.delete(key)
+        pausedSet.delete(key)
+      }
+      const pauseBot = readJsonString(body, "pauseBot")?.trim()
+      if (pauseBot) pausedSet.add(canonical(pauseBot))
+      const resumeBot = readJsonString(body, "resumeBot")?.trim()
+      if (resumeBot) {
+        const low = resumeBot.toLowerCase()
+        if (low === "everyone" || low === "all") pausedSet.clear()
+        if (low !== "everyone" && low !== "all") pausedSet.delete(canonical(resumeBot))
+      }
+
+      const rawName = readJsonString(body, "name")
+      const nextName = rawName !== undefined ? rawName.trim() || undefined : group.name
+      const rawMode = readJsonString(body, "mode")
+      const nextMode: BotGroupMode | undefined =
+        rawMode === "mentions" || rawMode === "round-robin" || rawMode === "chief" ? rawMode : group.mode
+      const nextGroup: BotGroupState = {
+        ...(nextName ? { name: nextName } : {}),
+        ...(nextMode ? { mode: nextMode } : {}),
+        members: [...memberSet],
+        paused: [...pausedSet],
+      }
+      session.metadata = { ...currentMeta, botGroup: nextGroup }
+      session.time.updated = Date.now()
+      await this.flushState()
+      this.emit("session.metadata.updated", { sessionID: session.id, metadata: session.metadata }, session.location)
+      return jsonResponse({ data: nextGroup })
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/bot/group/create") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const rawMembers = Array.isArray(body.members)
+        ? body.members.filter((v): v is string => typeof v === "string")
+        : []
+      const bots = this.currentState().bots
+      const canonicalMembers = [
+        ...new Set(rawMembers.map((q) => findMobileBot(bots, q)?.id ?? q.trim().replace(/^@+/, "")).filter(Boolean)),
+      ]
+      if (canonicalMembers.length === 0) {
+        return apiError(400, "InvalidRequestError", "Select at least one bot for the group.")
+      }
+      const modeRaw = readJsonString(body, "mode")
+      const mode: BotGroupMode = modeRaw === "round-robin" || modeRaw === "chief" ? modeRaw : "mentions"
+      const resolvedBots = canonicalMembers
+        .map((id) => findMobileBot(bots, id))
+        .filter((b): b is BotInfo => b !== undefined)
+      const leadBot = resolvedBots.find((b) => b.chiefOfStaff) ?? resolvedBots[0]
+      const groupName =
+        readJsonString(body, "name")?.trim() ||
+        `Team (${canonicalMembers.map((id) => `@${id}`).slice(0, 3).join(", ")})`
+      const botGroup: BotGroupState = {
+        name: groupName,
+        mode,
+        members: canonicalMembers,
+        paused: [],
+      }
+      const dir = this.resolveDirectory(readJsonString(body, "directory"))
+      const project = this.ensureProjectForDirectory(dir)
+      const now = Date.now()
+      const created: SessionInfo = {
+        id: newSessionId(),
+        projectID: project.id,
+        agent: leadBot?.id ?? "build",
+        ...(leadBot?.model ? { model: leadBot.model } : {}),
+        title: groupName,
+        cost: 0,
+        tokens: zeroTokens(),
+        time: { created: now, updated: now },
+        location: { directory: dir },
+        metadata: { botGroup },
+      }
+      this.currentState().sessions.unshift(created)
+      await this.flushState()
+      this.emit(
+        "session.created",
+        {
+          sessionID: created.id,
+          projectID: created.projectID,
+          location: created.location,
+          slug: created.id,
+          title: created.title,
+          agent: created.agent,
+          model: created.model,
+          version: import.meta.env.VITE_OPENCODE_VERSION ?? "1.3.18",
+        },
+        created.location,
+      )
+      this.emit("session.metadata.updated", { sessionID: created.id, metadata: created.metadata ?? {} }, created.location)
+      return jsonResponse({ data: { session: created, group: botGroup } })
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/bot/group/prompt") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const sessionID = readJsonString(body, "sessionID") ?? ""
+      const text = readJsonString(body, "text")?.trim() ?? ""
+      if (!text) return apiError(400, "InvalidRequestError", "Message text is required")
+      const session = this.findSession(sessionID)
+      if (!session) return apiError(404, "SessionNotFoundError", `Session not found: ${sessionID}`)
+
+      const explicitBots = Array.isArray(body.bots)
+        ? body.bots.filter((v): v is string => typeof v === "string")
+        : undefined
+      const bots = this.currentState().bots
+      const group = readMobileBotGroup(session.metadata)
+      const broadcastAll = /@(everyone|all|team)\b/i.test(text)
+      const activePool = (
+        group.members.length > 0
+          ? group.members.map((id) => findMobileBot(bots, id)).filter((b): b is BotInfo => b !== undefined)
+          : bots
+      ).filter(
+        (b) => !group.paused.some((p) => p.toLowerCase() === b.id.toLowerCase() || p.toLowerCase() === b.handle.toLowerCase()),
+      )
+
+      const targets = broadcastAll
+        ? activePool
+        : resolveMobileGroupTargets({
+            bots,
+            text,
+            members: group.members,
+            paused: group.paused,
+            mode: group.mode,
+            explicitBots,
+          })
+
+      if (targets.length === 0) {
+        return apiError(400, "InvalidRequestError", "All selected group bots are currently paused or unavailable.")
+      }
+
+      const [first, ...rest] = targets
+      if (!first) return apiError(400, "InvalidRequestError", "No active bot available.")
+
+      session.agent = first.id
+      if (first.model) session.model = first.model
+      const authorMeta = readJsonObject(body, "author")
+
+      const firstItem: SessionInboxUser = {
+        id: newMessageId(),
+        sessionID: session.id,
+        time: { created: Date.now() },
+        type: "user",
+        payload: {
+          text,
+          metadata: {
+            ...(authorMeta ? { author: authorMeta } : {}),
+            botID: first.id,
+            handle: first.handle,
+          },
+        },
+        delivery: "steer",
+      }
+      const inbox = this.getSessionInbox(session.id)
+      inbox.push(firstItem)
+      this.emit(
+        "session.inbox.enqueued",
+        {
+          sessionID: session.id,
+          inboxID: firstItem.id,
+          item: { type: "user", payload: firstItem.payload, delivery: firstItem.delivery },
+        },
+        session.location,
+      )
+
+      for (const nextBot of rest) {
+        const synItem: SessionInboxSynthetic = {
+          id: newMessageId(),
+          sessionID: session.id,
+          time: { created: Date.now() },
+          type: "synthetic",
+          payload: {
+            text: `Group room turn for @${nextBot.handle} (${nextBot.name} — ${nextBot.role}). Respond concisely to the operator's request above and coordinate with prior teammates.`,
+            description: `@${nextBot.handle} group turn`,
+            metadata: {
+              source: "bot-group",
+              silent: true,
+              botID: nextBot.id,
+              handle: nextBot.handle,
+            },
+          },
+          delivery: "queue",
+        }
+        inbox.push(synItem)
+        this.emit(
+          "session.inbox.enqueued",
+          {
+            sessionID: session.id,
+            inboxID: synItem.id,
+            item: { type: "synthetic", payload: synItem.payload, delivery: synItem.delivery },
+          },
+          session.location,
+        )
+      }
+
+      this.schedulePersist()
+      if (!session.revert) this.scheduleDrain(session.id)
+      return jsonResponse({ data: { dispatchedBots: targets.map((b) => b.id) } })
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/bot/thread") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const parentSessionID = readJsonString(body, "parentSessionID") ?? ""
+      const botID = readJsonString(body, "botID") ?? ""
+      const createIfMissing = readJsonBoolean(body, "createIfMissing") !== false
+      const parent = this.findSession(parentSessionID)
+      if (!parent) return apiError(404, "SessionNotFoundError", `Session not found: ${parentSessionID}`)
+      const bot = findMobileBot(this.currentState().bots, botID)
+      if (!bot) return apiError(404, "AgentNotFoundError", `Bot not found: ${botID}`)
+
+      const existing = this.currentState().sessions.find(
+        (child) =>
+          child.parentID === parent.id &&
+          !child.time.archived &&
+          isJsonObject(child.metadata) &&
+          child.metadata.threadKind === "bot-chat" &&
+          (child.metadata.botID === bot.id || child.agent === bot.id),
+      )
+      if (existing) {
+        return jsonResponse({ data: existing })
+      }
+      if (!createIfMissing) {
+        return apiError(404, "SessionNotFoundError", `No direct chat thread found for @${bot.handle}`)
+      }
+      const now = Date.now()
+      const inheritedModel = bot.model ?? parent.model
+      const created: SessionInfo = {
+        id: newSessionId(),
+        projectID: parent.projectID,
+        parentID: parent.id,
+        agent: bot.id,
+        ...(inheritedModel ? { model: inheritedModel } : {}),
+        title: `@${bot.handle} · ${bot.name}`,
+        cost: 0,
+        tokens: zeroTokens(),
+        time: { created: now, updated: now },
+        location: parent.location,
+        metadata: {
+          threadKind: "bot-chat",
+          botID: bot.id,
+          botHandle: bot.handle,
+          botName: bot.name,
+        },
+      }
+      this.currentState().sessions.unshift(created)
+      await this.flushState()
+      this.emit(
+        "session.created",
+        {
+          sessionID: created.id,
+          projectID: created.projectID,
+          location: created.location,
+          slug: created.id,
+          title: created.title,
+          agent: created.agent,
+          model: created.model,
+          version: import.meta.env.VITE_OPENCODE_VERSION ?? "1.3.18",
+        },
+        created.location,
+      )
+      return jsonResponse({ data: created })
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/bot/react") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const sessionID = readJsonString(body, "sessionID") ?? ""
+      const messageID = readJsonString(body, "messageID") ?? ""
+      const emoji = readJsonString(body, "emoji") as BotReactionEmoji | undefined
+      if (!emoji) return apiError(400, "InvalidRequestError", "Reaction emoji is required")
+      const session = this.findSession(sessionID)
+      if (!session) return apiError(404, "SessionNotFoundError", `Session not found: ${sessionID}`)
+
+      const author = readJsonString(body, "author")?.trim() || "operator"
+      const currentMeta = session.metadata ?? {}
+      const reactions = readMobileMessageReactions(currentMeta)
+      const currentList = reactions[messageID] ?? []
+      const same = currentList.find((entry) => entry.author === author && entry.emoji === emoji)
+      const filtered = currentList.filter((entry) => entry.author !== author)
+      const nextList = same ? filtered : [...filtered, { emoji, author, time: Date.now() }]
+      const nextReactions = { ...reactions, [messageID]: nextList }
+      if (nextList.length === 0) delete nextReactions[messageID]
+
+      session.metadata = { ...currentMeta, reactions: nextReactions }
+      session.time.updated = Date.now()
+      await this.flushState()
+      this.emit("session.metadata.updated", { sessionID: session.id, metadata: session.metadata }, session.location)
+      return jsonResponse({ data: { messageID, reactions: nextList } })
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/bot/tts") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const text = readJsonString(body, "text") ?? ""
+      const botID = readJsonString(body, "botID") ?? undefined
+      const bots = this.currentState().bots
+      const bot = findMobileBot(bots, botID)
+      const incomingVoice = readJsonObject(body, "voiceConfig") as BotVoiceConfig | undefined
+      const mergedVoice: BotVoiceConfig | undefined =
+        incomingVoice && bot?.voice
+          ? {
+              ...incomingVoice,
+              apiKey: incomingVoice.apiKey?.trim() || bot.voice.apiKey,
+            }
+          : incomingVoice ?? bot?.voice
+      const openaiCred = this.currentState().credentials.find(
+        (entry) => entry.integrationID === "openai" && entry.value.type === "key",
+      )
+      const openaiFallbackKey = openaiCred?.value.type === "key" ? openaiCred.value.key : undefined
+
+      try {
+        const synthesized = await synthesizeMobileBotVoice({
+          text,
+          bot,
+          allBots: bots,
+          voiceConfig: mergedVoice,
+          openaiFallbackKey,
+        })
+        return jsonResponse({ data: synthesized })
+      } catch (err) {
+        return apiError(400, "InvalidRequestError", err instanceof Error ? err.message : String(err))
+      }
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/bot/tts/voices") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const engine = (readJsonString(body, "engine") ?? "system") as BotVoiceEngine
+      const botID = readJsonString(body, "botID") ?? undefined
+      const bots = this.currentState().bots
+      const bot = findMobileBot(bots, botID)
+      const endpoint = readJsonString(body, "endpoint")?.trim() || (bot?.voice?.engine === engine ? bot.voice.endpoint : undefined)
+      const apiKey = readJsonString(body, "apiKey")?.trim() || (bot?.voice?.engine === engine ? bot.voice.apiKey : undefined)
+      try {
+        const listed = await listMobileVoices({ engine, endpoint, apiKey, allBots: bots })
+        return jsonResponse({ data: listed })
+      } catch (err) {
+        return apiError(400, "InvalidRequestError", err instanceof Error ? err.message : String(err))
+      }
     }
 
     if (method === "GET" && pathname === "/api/experimental/bot/tts/local/status") {
@@ -2624,12 +3263,443 @@ class MobileAgentRuntime {
       })
     }
 
-    if (method === "POST" && pathname === "/api/experimental/bot/tts/voices") {
-      return jsonResponse({ data: { voices: [] } })
+    if (method === "POST" && pathname === "/api/experimental/bot/tts/local/config") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const applyToBots = readJsonBoolean(body, "applyToBots") === true
+      const overwriteCloudBots = readJsonBoolean(body, "overwriteCloudBots") === true
+      let configuredBots = 0
+      if (applyToBots) {
+        const state = this.currentState()
+        state.bots = state.bots.map((bot) => {
+          const engine = bot.voice?.engine ?? "system"
+          if (engine !== "system" && engine !== "local" && !overwriteCloudBots) return bot
+          configuredBots += 1
+          return {
+            ...bot,
+            voice: { ...(bot.voice ?? {}), engine: "system", autoSpeak: true },
+            time: { created: bot.time.created, updated: Date.now() },
+          }
+        })
+        if (configuredBots > 0) {
+          await this.flushState()
+          this.emit("bot.updated", {})
+        }
+      }
+      return jsonResponse({
+        data: {
+          status: {
+            runtimeInstalled: false,
+            modelsDir: `${this.currentPaths().root}/tts`,
+            autoDownload: false,
+            task: { phase: "idle", updatedAt: Date.now() },
+            models: [],
+          },
+          configuredBots,
+        },
+      })
     }
 
-    if (method === "GET" && pathname.startsWith("/api/experimental/collab/")) {
-      return jsonResponse({ data: undefined })
+    if (method === "POST" && pathname === "/api/experimental/bot/tts/local/install") {
+      return jsonResponse({
+        data: {
+          runtimeInstalled: false,
+          modelsDir: `${this.currentPaths().root}/tts`,
+          autoDownload: false,
+          task: {
+            phase: "error",
+            error: "Desktop Piper voice binaries are not supported inside iOS; use System (Siri), ElevenLabs, OpenAI, or Grok TTS.",
+            updatedAt: Date.now(),
+          },
+          models: [],
+        },
+      })
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/bot/tts/local/remove") {
+      return jsonResponse({
+        data: {
+          runtimeInstalled: false,
+          modelsDir: `${this.currentPaths().root}/tts`,
+          autoDownload: false,
+          task: { phase: "idle", updatedAt: Date.now() },
+          models: [],
+        },
+      })
+    }
+
+    const singleBotMatch = /^\/api\/experimental\/bot\/([^/]+)$/.exec(pathname)
+
+    if (method === "PATCH" && singleBotMatch) {
+      const botID = decodeURIComponent(singleBotMatch[1]!)
+      const body = parseJsonObject(await request.text()) ?? {}
+      const incomingName = readJsonString(body, "name")
+      if (incomingName !== undefined && !incomingName.trim()) {
+        return apiError(400, "InvalidRequestError", "Bot name cannot be blank")
+      }
+      const bots = this.currentState().bots
+      const idx = bots.findIndex((b) => b.id === botID)
+      if (idx === -1) return apiError(404, "AgentNotFoundError", `Bot not found: ${botID}`)
+      const existing = bots[idx]!
+      const otherBots = bots.filter((b) => b.id !== existing.id)
+      const updated = applyMobileBotUpdate(
+        existing,
+        body as unknown as Omit<ExperimentalBotUpdateInput, "botID">,
+        otherBots,
+      )
+      bots[idx] = updated
+      await this.flushState()
+      this.emit("bot.updated", { botID: updated.id })
+      return jsonResponse({ data: redactMobileBot(updated) })
+    }
+
+    if (method === "DELETE" && singleBotMatch) {
+      const botID = decodeURIComponent(singleBotMatch[1]!)
+      const state = this.currentState()
+      const idx = state.bots.findIndex((b) => b.id === botID)
+      if (idx === -1) return apiError(404, "AgentNotFoundError", `Bot not found: ${botID}`)
+      state.bots.splice(idx, 1)
+      await this.flushState()
+      this.emit("bot.updated", { botID })
+      return emptyResponse(204)
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/collab/create") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const sessionID = readJsonString(body, "sessionID") ?? ""
+      const session = this.findSession(sessionID)
+      if (!session) return apiError(404, "SessionNotFoundError", `Session not found: ${sessionID}`)
+
+      const room = buildMobileCollabHostRoom({
+        sessionID: session.id,
+        metadata: session.metadata,
+        hostName: readJsonString(body, "hostName"),
+        hostColor: readJsonString(body, "hostColor"),
+      })
+      session.metadata = { ...(session.metadata ?? {}), collab: room }
+      session.time.updated = Date.now()
+      await this.flushState()
+      this.emit("session.metadata.updated", { sessionID: session.id, metadata: session.metadata }, session.location)
+      this.emit("collab.updated", { sessionID: session.id, room }, session.location)
+      const code = randomToken(3).toUpperCase()
+      return jsonResponse({
+        data: {
+          room,
+          code,
+          expires_in: 86_400,
+          sharePaths: [`/join?session=${encodeURIComponent(session.id)}&room=${encodeURIComponent(room.roomId)}`],
+        },
+      })
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/collab/join") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const sessionID = readJsonString(body, "sessionID") ?? ""
+      const roomId = readJsonString(body, "roomId")
+      const cleanName = readJsonString(body, "name")?.trim() ?? ""
+      if (!cleanName) return apiError(400, "InvalidRequestError", "Participant name is required")
+      const session = this.findSession(sessionID)
+      if (!session) return apiError(404, "SessionNotFoundError", `Session not found: ${sessionID}`)
+      const room = readMobileCollabRoom(session.metadata)
+      if (!room || !room.active) {
+        return apiError(400, "InvalidRequestError", "This collaborative room is not active or has been closed by the host.")
+      }
+      if (roomId && roomId !== room.roomId) {
+        return apiError(400, "InvalidRequestError", "Invite link does not match the active room for this session.")
+      }
+      const now = Date.now()
+      const color = readJsonString(body, "color")?.trim() || MOBILE_COLLAB_COLORS[room.participants.length % MOBILE_COLLAB_COLORS.length]!
+      const existingGuest = room.participants.find(
+        (p) => p.role === "guest" && p.name.toLowerCase() === cleanName.toLowerCase(),
+      )
+      const participant: CollabParticipant = existingGuest
+        ? { ...existingGuest, name: cleanName, color, typing: false, lastSeen: now }
+        : {
+            id: `guest_${randomToken(6)}`,
+            name: cleanName,
+            color,
+            role: "guest",
+            typing: false,
+            joinedAt: now,
+            lastSeen: now,
+          }
+      const nextParticipants = existingGuest
+        ? room.participants.map((p) => (p.id === existingGuest.id ? participant : p))
+        : [...room.participants, participant]
+      const nextRoom: CollabRoom = { ...room, participants: nextParticipants }
+      session.metadata = { ...(session.metadata ?? {}), collab: nextRoom }
+      session.time.updated = now
+      await this.flushState()
+      this.emit("session.metadata.updated", { sessionID: session.id, metadata: session.metadata }, session.location)
+      this.emit("collab.updated", { sessionID: session.id, room: nextRoom }, session.location)
+      return jsonResponse({ data: { room: nextRoom, participant } })
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/collab/presence") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const sessionID = readJsonString(body, "sessionID") ?? ""
+      const participantId = readJsonString(body, "participantId") ?? ""
+      const session = this.findSession(sessionID)
+      if (!session) return apiError(404, "SessionNotFoundError", `Session not found: ${sessionID}`)
+      const room = readMobileCollabRoom(session.metadata)
+      if (!room) {
+        return jsonResponse({
+          data: {
+            roomId: `room_${randomToken(4)}`,
+            sessionID: session.id,
+            hostID: participantId,
+            hostName: readJsonString(body, "name")?.trim() || "Host",
+            active: false,
+            participants: [],
+            createdAt: Date.now(),
+          },
+        })
+      }
+      const now = Date.now()
+      const typing = readJsonBoolean(body, "typing")
+      const nextName = readJsonString(body, "name")?.trim()
+      const nextColor = readJsonString(body, "color")?.trim()
+      const nextParticipants = room.participants.map((p) =>
+        p.id !== participantId
+          ? p
+          : {
+              ...p,
+              ...(nextName ? { name: nextName } : {}),
+              ...(nextColor ? { color: nextColor } : {}),
+              ...(typing !== undefined ? { typing } : {}),
+              lastSeen: now,
+            },
+      )
+      const nextRoom: CollabRoom = { ...room, participants: nextParticipants }
+      session.metadata = { ...(session.metadata ?? {}), collab: nextRoom }
+      await this.flushState()
+      this.emit("session.metadata.updated", { sessionID: session.id, metadata: session.metadata }, session.location)
+      this.emit("collab.updated", { sessionID: session.id, room: nextRoom }, session.location)
+      return jsonResponse({ data: nextRoom })
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/collab/leave") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const sessionID = readJsonString(body, "sessionID") ?? ""
+      const participantId = readJsonString(body, "participantId") ?? ""
+      const session = this.findSession(sessionID)
+      if (!session) return apiError(404, "SessionNotFoundError", `Session not found: ${sessionID}`)
+      const room = readMobileCollabRoom(session.metadata)
+      if (!room) {
+        return jsonResponse({
+          data: {
+            roomId: "closed",
+            sessionID: session.id,
+            hostID: participantId,
+            hostName: "Host",
+            active: false,
+            participants: [],
+            createdAt: Date.now(),
+          },
+        })
+      }
+      const isHost = participantId === room.hostID
+      const nextRoom: CollabRoom = isHost
+        ? { ...room, active: false, participants: [] }
+        : { ...room, participants: room.participants.filter((p) => p.id !== participantId) }
+      session.metadata = { ...(session.metadata ?? {}), collab: nextRoom }
+      session.time.updated = Date.now()
+      await this.flushState()
+      this.emit("session.metadata.updated", { sessionID: session.id, metadata: session.metadata }, session.location)
+      this.emit("collab.updated", { sessionID: session.id, room: nextRoom }, session.location)
+      return jsonResponse({ data: nextRoom })
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/collab/code") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const sessionID = readJsonString(body, "sessionID") ?? ""
+      const session = this.findSession(sessionID)
+      if (!session) return apiError(404, "SessionNotFoundError", `Session not found: ${sessionID}`)
+
+      const existing = readMobileCollabRoom(session.metadata)
+      const renew = readJsonBoolean(body, "renew") === true
+      const hubUrl = readJsonString(body, "hubUrl")?.trim() || "http://192.168.1.159:8787"
+      const code = (!renew && existing?.relay?.code) || randomToken(3).toUpperCase()
+      const relay = {
+        code,
+        shareCode: code,
+        relayUrl: MOBILE_LOCAL_SERVER_URL,
+        hubUrl,
+        expiresAt: Date.now() + 86_400_000,
+      }
+      const room = buildMobileCollabHostRoom({
+        sessionID: session.id,
+        metadata: session.metadata,
+        hostName: readJsonString(body, "hostName"),
+        hostColor: readJsonString(body, "hostColor"),
+        relay,
+      })
+      session.metadata = { ...(session.metadata ?? {}), collab: room }
+      session.time.updated = Date.now()
+      await this.flushState()
+      this.emit("session.metadata.updated", { sessionID: session.id, metadata: session.metadata }, session.location)
+      this.emit("collab.updated", { sessionID: session.id, room }, session.location)
+      return jsonResponse({ data: { room, relay, tunnelConnected: false } })
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/collab/hub-status") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const explicitUrl = readJsonString(body, "hubUrl")?.trim().replace(/\/+$/, "")
+      const apiKey = readJsonString(body, "hubApiKey")?.trim() || "lc_hub_UYl8GxPE84JJ-2D7-OwEgc9ffbaXJYqDjg6XzrHj16A"
+      const candidates =
+        explicitUrl && explicitUrl !== "http://192.168.1.159:8787"
+          ? [explicitUrl]
+          : ["http://192.168.1.159:8787", "https://lc-a4f01a5374.qvncszgxt7xj.opentunnel.xyz"]
+      let lastError: string | undefined
+      for (const hubUrl of candidates) {
+        const res = await mobileNativeHttpFetch(`${hubUrl}/v1/info`, {
+          method: "GET",
+          headers: { "X-Collab-Key": apiKey },
+        }).catch((err: unknown) => {
+          lastError = err instanceof Error ? err.message : String(err)
+          return undefined
+        })
+        if (!res) continue
+        const info = parseJsonObject(await res.text().catch(() => ""))
+        if (res.ok && info) {
+          return jsonResponse({
+            data: {
+              ok: true,
+              hubUrl,
+              publicUrl: readJsonString(info, "publicUrl"),
+              activeTunnels: readJsonNumber(info, "activeTunnels") ?? 0,
+              activeRooms: readJsonNumber(info, "activeRooms") ?? 0,
+              keyValid: true,
+              error: undefined,
+            },
+          })
+        }
+        lastError = (info ? readJsonString(info, "error") : undefined) ?? `Hub HTTP ${res.status}`
+        if (res.status === 401) {
+          return jsonResponse({
+            data: {
+              ok: false,
+              hubUrl,
+              publicUrl: undefined,
+              activeTunnels: 0,
+              activeRooms: 0,
+              keyValid: false,
+              error: lastError,
+            },
+          })
+        }
+      }
+      return jsonResponse({
+        data: {
+          ok: false,
+          hubUrl: candidates[0] ?? "http://192.168.1.159:8787",
+          publicUrl: undefined,
+          activeTunnels: 0,
+          activeRooms: 0,
+          keyValid: false,
+          error: lastError ?? "Hub unreachable",
+        },
+      })
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/collab/join-code") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const rawCode = readJsonString(body, "code")?.trim() ?? ""
+      const cleanName = readJsonString(body, "name")?.trim() ?? ""
+      const color = readJsonString(body, "color")?.trim()
+      if (!rawCode || !cleanName) {
+        return jsonResponse({ message: "Connection code and name are required" }, 400)
+      }
+      const explicitUrl = readJsonString(body, "hubUrl")?.trim().replace(/\/+$/, "")
+      const apiKey = readJsonString(body, "hubApiKey")?.trim() || "lc_hub_UYl8GxPE84JJ-2D7-OwEgc9ffbaXJYqDjg6XzrHj16A"
+      const atIdx = rawCode.indexOf("@")
+      const lookupCode = (atIdx === -1 ? rawCode : rawCode.slice(0, atIdx)).trim()
+      const atHost = atIdx === -1 ? undefined : rawCode.slice(atIdx + 1).trim().replace(/\/+$/, "")
+      const defaultHubs =
+        explicitUrl && explicitUrl !== "http://192.168.1.159:8787"
+          ? [explicitUrl]
+          : ["http://192.168.1.159:8787", "https://lc-a4f01a5374.qvncszgxt7xj.opentunnel.xyz"]
+      const atUrl = atHost
+        ? /^https?:\/\//i.test(atHost)
+          ? atHost
+          : `${/^(localhost|127\.|192\.168\.|10\.)/.test(atHost) ? "http" : "https"}://${atHost}`
+        : undefined
+      const hubCandidates = atUrl ? [...new Set([atUrl, ...defaultHubs])] : defaultHubs
+
+      let resolved: JsonObject | undefined
+      let resolveErr = "Collab hub relay is unreachable"
+      for (const hubUrl of hubCandidates) {
+        const res = await mobileNativeHttpFetch(`${hubUrl}/v1/rooms/resolve`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Collab-Key": apiKey },
+          body: JSON.stringify({ code: lookupCode }),
+        }).catch((err: unknown) => {
+          resolveErr = err instanceof Error ? err.message : String(err)
+          return undefined
+        })
+        if (!res) continue
+        const payload = parseJsonObject(await res.text().catch(() => ""))
+        if (res.ok && payload) {
+          resolved = payload
+          break
+        }
+        resolveErr = (payload ? readJsonString(payload, "error") : undefined) ?? `Hub HTTP ${res.status}`
+        if (res.status === 404 || res.status === 401) break
+      }
+      if (!resolved) {
+        return jsonResponse({ message: resolveErr }, 400)
+      }
+
+      const sid = readJsonString(resolved, "sessionID") ?? ""
+      const roomId = readJsonString(resolved, "roomId") ?? ""
+      const authToken = readJsonString(resolved, "authToken") ?? ""
+      const targets = Array.isArray(resolved.targetUrls)
+        ? resolved.targetUrls.filter((item): item is string => typeof item === "string" && item.length > 0)
+        : []
+      if (!sid || targets.length === 0) {
+        return jsonResponse({ message: "Host tunnel is offline" }, 400)
+      }
+
+      let lastJoinErr = "Could not reach host server"
+      for (const target of targets) {
+        const cleanBase = target.replace(/\/+$/, "")
+        const headers: Record<string, string> = { "Content-Type": "application/json" }
+        if (authToken) headers.Authorization = `Basic ${bytesToBase64(new TextEncoder().encode(`opencode:${authToken}`))}`
+        const res = await mobileNativeHttpFetch(`${cleanBase}/api/experimental/collab/join`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ sessionID: sid, roomId, name: cleanName, ...(color ? { color } : {}) }),
+        }).catch((err: unknown) => {
+          lastJoinErr = err instanceof Error ? err.message : String(err)
+          return undefined
+        })
+        if (!res) continue
+        const parsed = parseJsonObject(await res.text().catch(() => ""))
+        const inner = parsed ? readJsonObject(parsed, "data") ?? parsed : undefined
+        const joinedRoom = inner ? readJsonObject(inner, "room") : undefined
+        const joinedParticipant = inner ? readJsonObject(inner, "participant") : undefined
+        if (res.ok && joinedRoom && joinedParticipant) {
+          return jsonResponse({
+            data: {
+              serverUrl: cleanBase,
+              password: authToken,
+              sessionID: sid,
+              room: joinedRoom,
+              participant: joinedParticipant,
+            },
+          })
+        }
+        lastJoinErr = (parsed ? readJsonString(parsed, "message") : undefined) ?? `Remote server HTTP ${res.status}`
+      }
+      return jsonResponse({ message: lastJoinErr }, 400)
+    }
+
+    const collabGetMatch = /^\/api\/experimental\/collab\/([^/]+)$/.exec(pathname)
+
+    if (method === "GET" && collabGetMatch) {
+      const sessionID = decodeURIComponent(collabGetMatch[1]!)
+      const session = this.findSession(sessionID)
+      const room = session ? readMobileCollabRoom(session.metadata) : undefined
+      return jsonResponse({ data: room })
     }
 
     if (method === "POST" && pathname === "/api/experimental/project/backup") {

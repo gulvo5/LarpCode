@@ -1128,8 +1128,7 @@ function toolGroupType(
   return undefined
 }
 
-export function reasoningHeading(text: string): string | undefined {
-  const markdown = text.replace(/\r\n?/g, "\n")
+function scanReasoningHeading(markdown: string): string | undefined {
   const html = lastHeading(markdown, /<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/gi, (value) => value.replace(/<[^>]+>/g, " "))
   const atx = lastHeading(markdown, /^\s{0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/gm)
   const setext = lastHeading(markdown, /^([^\n]+)\n(?:=+|-+)\s*$/gm)
@@ -1141,6 +1140,19 @@ export function reasoningHeading(text: string): string | undefined {
   )
 
   return (latest ?? setext)?.value
+}
+
+export function reasoningHeading(text: string): string | undefined {
+  if (text.length > 6_000) {
+    const cut = text.length - 6_000
+    const nl = text.indexOf("\n", cut)
+    const tail = (nl !== -1 && nl + 1 < text.length ? text.slice(nl + 1) : text.slice(cut)).replace(/\r\n?/g, "\n")
+    const fast = scanReasoningHeading(tail)
+
+    if (fast !== undefined) return fast
+  }
+
+  return scanReasoningHeading(text.replace(/\r\n?/g, "\n"))
 }
 
 type HeadingMatch = { index: number; value: string }

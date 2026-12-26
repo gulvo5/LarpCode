@@ -14,7 +14,7 @@ export function parseJson(raw: string): JsonValue | undefined {
   return decoded === undefined ? undefined : (decoded as JsonValue)
 }
 
-export function isJsonObject(value: JsonValue | undefined): value is JsonObject {
+export function isJsonObject(value: unknown): value is JsonObject {
   return Predicate.isObject(value) && !Array.isArray(value)
 }
 

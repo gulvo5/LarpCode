@@ -237,6 +237,7 @@ class LiquidGlassRuntime {
   private resizeObserver: ResizeObserver | undefined
   private mutationObserver: MutationObserver | undefined
   private pressedEl: HTMLElement | undefined
+  private pressedRect: DOMRect | undefined
   private rafId = 0
   private renderPending = false
 
@@ -391,6 +392,9 @@ class LiquidGlassRuntime {
     for (const el of found) {
       if (!this.tracked.has(el)) {
         this.tracked.add(el)
+        el.style.removeProperty(FILTER_VAR)
+        const legacyLayer = el.querySelector<HTMLCanvasElement>(`:scope > canvas[${LAYER_ATTR}="true"]`)
+        if (legacyLayer) legacyLayer.remove()
         this.resizeObserver?.observe(el)
       }
     }
@@ -413,16 +417,17 @@ class LiquidGlassRuntime {
 
     this.pressedEl = el
     const rect = el.getBoundingClientRect()
+    this.pressedRect = rect
     const height = Math.max(20, rect.height)
     const scale = 1 + Math.min(0.035, 2.5 / height)
     el.style.setProperty(PRESS_SCALE_VAR, scale.toFixed(4))
     el.style.setProperty(TOUCH_R_VAR, `${(Math.min(rect.width, rect.height) * 1.5).toFixed(1)}px`)
     el.setAttribute(PRESSED_ATTR, "true")
-    this.updatePressedPosition(el, clientX, clientY)
+    this.updatePressedPosition(el, clientX, clientY, rect)
   }
 
-  private updatePressedPosition(el: HTMLElement, clientX: number, clientY: number) {
-    const rect = el.getBoundingClientRect()
+  private updatePressedPosition(el: HTMLElement, clientX: number, clientY: number, knownRect?: DOMRect) {
+    const rect = knownRect ?? this.pressedRect ?? el.getBoundingClientRect()
     const x = Math.max(0, Math.min(rect.width, clientX - rect.left))
     const y = Math.max(0, Math.min(rect.height, clientY - rect.top))
     el.style.setProperty(TOUCH_X_VAR, `${x.toFixed(1)}px`)
@@ -432,7 +437,10 @@ class LiquidGlassRuntime {
   private clearPressed(el: HTMLElement) {
     el.removeAttribute(PRESSED_ATTR)
     el.style.removeProperty(PRESS_SCALE_VAR)
-    if (this.pressedEl === el) this.pressedEl = undefined
+    if (this.pressedEl === el) {
+      this.pressedEl = undefined
+      this.pressedRect = undefined
+    }
   }
 
   private scheduleRender() {
@@ -456,10 +464,17 @@ class LiquidGlassRuntime {
 
     const viewportW = window.innerWidth
     const viewportH = window.innerHeight
+    const writes: Array<{ el: HTMLElement; nextUrl: string }> = []
 
     for (const el of this.tracked) {
       if (!el.isConnected) continue
-      this.renderElement(el, viewportW, viewportH)
+      const nextUrl = this.measureElement(el, viewportW, viewportH)
+      if (nextUrl) writes.push({ el, nextUrl })
+    }
+
+    for (const entry of writes) {
+      renderedHighlightKey.set(entry.el, entry.nextUrl)
+      entry.el.style.setProperty(HIGHLIGHT_VAR, entry.nextUrl)
     }
   }
 
@@ -473,28 +488,27 @@ class LiquidGlassRuntime {
     })
   }
 
-  private renderElement(el: HTMLElement, viewportW: number, viewportH: number) {
-    el.style.removeProperty(FILTER_VAR)
-    const legacyLayer = el.querySelector<HTMLCanvasElement>(`:scope > canvas[${LAYER_ATTR}="true"]`)
-    if (legacyLayer) legacyLayer.remove()
-
-    if (!el.isConnected) return
-    if (el.closest('[style*="content-visibility: hidden"], [style*="content-visibility:hidden"]') !== null) return
-    if (typeof el.checkVisibility === "function" && !el.checkVisibility({ contentVisibilityAuto: true })) return
+  private measureElement(el: HTMLElement, viewportW: number, viewportH: number): string | undefined {
+    if (!el.isConnected) return undefined
+    if (el.closest('[style*="content-visibility: hidden"], [style*="content-visibility:hidden"]') !== null) {
+      return undefined
+    }
+    if (typeof el.checkVisibility === "function" && !el.checkVisibility({ contentVisibilityAuto: true })) {
+      return undefined
+    }
 
     const rect = el.getBoundingClientRect()
     const w = rect.width
     const h = rect.height
 
     if (w < 2 || h < 2 || rect.bottom < 0 || rect.top > viewportH || rect.right < 0 || rect.left > viewportW) {
-      return
+      return undefined
     }
 
     const radii = readBorderRadii(el, w, h)
     const nextUrl = this.getHighlightDataUrl(w, h, radii)
-    if (renderedHighlightKey.get(el) === nextUrl) return
-    renderedHighlightKey.set(el, nextUrl)
-    el.style.setProperty(HIGHLIGHT_VAR, nextUrl)
+    if (renderedHighlightKey.get(el) === nextUrl) return undefined
+    return nextUrl
   }
 
   private getHighlightDataUrl(width: number, height: number, radii: CornerRadii): string {

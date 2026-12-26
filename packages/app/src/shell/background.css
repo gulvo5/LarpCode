@@ -11,7 +11,6 @@
   position: absolute;
   inset: 0;
   transform-origin: center;
-  will-change: transform, filter;
 }
 
 .app-background-media {
@@ -64,9 +63,12 @@
   content: "";
   position: absolute;
   inset: 0;
-  opacity: 0.22;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
-  mix-blend-mode: overlay;
+  opacity: 0.14;
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.45) 0.55px, transparent 0.7px),
+    radial-gradient(rgba(0, 0, 0, 0.35) 0.55px, transparent 0.7px);
+  background-size: 6px 6px, 9px 9px;
+  background-position: 0 0, 3px 4px;
 }
 
 @keyframes app-bg-aurora-drift {

@@ -67,6 +67,12 @@ const liveProviderModels = new Map<string, readonly MobileModelSpec[]>()
 
 const OPENCODE_USER_AGENT = "opencode/latest/2.4.1/desktop"
 
+const DEPRECATED_GEMINI_RE = /(?:^|\/)gemini-(?:2\.5|3\.1|3\.5|3\.6|3\.7|3\.8)(?:$|-)/i
+
+export function isDeprecatedMobileModel(modelID: string): boolean {
+  return DEPRECATED_GEMINI_RE.test(modelID.trim())
+}
+
 function decodeProtocol(code: CompactMobileProto): MobileProviderProtocol {
   if (code === "a") return "anthropic"
 
@@ -81,7 +87,9 @@ function expandCompactProvider(row: CompactMobileProviderRow): MobileProviderSpe
   const [id, name, defProtoCode, defUrl, compactModels] = row
   const defaultProto = decodeProtocol(defProtoCode)
 
-  const models: MobileModelSpec[] = compactModels.map((item) => {
+  const models: MobileModelSpec[] = compactModels
+    .filter((item) => !isDeprecatedMobileModel(item[0]))
+    .map((item) => {
     const modelId = item[0]
     const modelName = item[1]
     const family = item[2]
@@ -267,7 +275,7 @@ export function applyLiveMobileCatalogUpdate(rawCatalog: JsonObject) {
       const modelId = readJsonString(modelRaw, "id")?.trim()
       const modelName = readJsonString(modelRaw, "name")?.trim()
 
-      if (!modelId || !modelName) continue
+      if (!modelId || !modelName || isDeprecatedMobileModel(modelId)) continue
 
       const apiMap = isJsonObject(modelRaw.api) ? modelRaw.api : undefined
       const recommended = readJsonString(modelRaw, "recommended_api")

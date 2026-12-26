@@ -131,16 +131,27 @@ export function recordDroppedFileProgress(filename: string) {
   const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now()
   const totalMs = 760
   let raf = 0
+  let lastPaint = 0
 
   const step = () => {
     const now = typeof performance !== "undefined" ? performance.now() : Date.now()
     const progress = totalMs > 0 ? Math.min(1, (now - startedAt) / totalMs) : 1
-    const eased = 1 - Math.pow(1 - progress, 2)
-    const pct = Math.round(eased * 100)
     const isDone = progress >= 1
-    setDroppedFiles((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, percent: pct, done: isDone } : item)),
-    )
+
+    if (!isDone && typeof document !== "undefined" && document.hidden && typeof requestAnimationFrame !== "undefined") {
+      raf = requestAnimationFrame(step)
+      return
+    }
+
+    if (isDone || now - lastPaint >= 32) {
+      lastPaint = now
+      const eased = 1 - Math.pow(1 - progress, 2)
+      const pct = Math.round(eased * 100)
+      setDroppedFiles((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, percent: pct, done: isDone } : item)),
+      )
+    }
+
     if (!isDone && typeof requestAnimationFrame !== "undefined") {
       raf = requestAnimationFrame(step)
       return
