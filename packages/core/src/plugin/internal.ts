@@ -12,6 +12,7 @@ import { Agent } from "../agent.js"
 import { App } from "../app.js"
 import { Artifact } from "../artifact.js"
 import { BlobStore } from "../blob-store.js"
+import { Bot } from "../bot.js"
 import { Model } from "../model.js"
 import { Provider } from "../provider.js"
 import { Command } from "../command.js"
@@ -94,6 +95,7 @@ import { McpEventTools } from "../tool/plugin/mcp-events.js"
 import { McpResourceTools } from "../tool/plugin/mcp-resource.js"
 import { OpenCodeTools } from "../tool/plugin/opencode.js"
 import { QuestionTool } from "../tool/plugin/question.js"
+import { BotTools } from "../tool/plugin/bot.js"
 import { ReadTool } from "../tool/plugin/read.js"
 import { ArtifactTools } from "../tool/plugin/artifact.js"
 import { AutomationTools } from "../tool/plugin/automation.js"
@@ -110,6 +112,7 @@ import { WebSearchTool } from "../tool/plugin/websearch.js"
 import { WellKnown } from "../wellknown.js"
 import { WriteTool } from "../tool/plugin/write.js"
 import { AgentPlugin } from "./agent.js"
+import { BotAgentsPlugin } from "./bot-agents.js"
 import BrowserPlugin from "@opencode/plugin-browser"
 import { CommandPlugin } from "./command.js"
 import { IdentityPlugin } from "./identity.js"
@@ -141,6 +144,7 @@ const services = [
   Artifact.Service,
   AppProcess.Service,
   BlobStore.Service,
+  Bot.Service,
   Provider.Service,
   Model.Service,
   Command.Service,
@@ -205,6 +209,7 @@ export const requirements = LayerNode.group([
   Artifact.node,
   AppProcess.node,
   BlobStore.node,
+  Bot.node,
   Provider.node,
   Model.node,
   Command.node,
@@ -273,6 +278,7 @@ const pre = [
   WellKnownPlugin.Plugin,
   VcsGitPlugin.Plugin,
   AgentPlugin.Plugin,
+  BotAgentsPlugin.Plugin,
   ForkNoticePlugin.Plugin,
   HomeMemoryPlugin.Plugin,
   PlanPlugin.Plugin,
@@ -308,6 +314,7 @@ const pre = [
   ShellTool.Plugin,
   SkillTool.Plugin,
   SubagentTool.Plugin,
+  BotTools.Plugin,
   TodoTool.Plugin,
   WebFetchTool.Plugin,
   WebSearchTool.Plugin,

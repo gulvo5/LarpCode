@@ -11,9 +11,13 @@ import {
   dockedSitesForSession,
   dockSiteToSidebar,
   isSiteDocked,
+  isWidgetPinned,
   lookupSessionSiteAsset,
+  pinnedWidgets,
+  pinWidgetToSidebar,
   registerSessionSiteAsset,
   undockSiteFromSidebar,
+  unpinWidgetFromSidebar,
 } from "./site-preview-store"
 
 describe("site-preview extraction & docking store", () => {
@@ -102,5 +106,49 @@ describe("site-preview extraction & docking store", () => {
     undockSiteFromSidebar(sessionID, site.id)
     expect(isSiteDocked(sessionID, site.id)).toBe(false)
     expect(dockedSitesForSession(sessionID).length).toBe(0)
+  })
+
+  test("extracts widget fences and enforces global max-6 pin cap", () => {
+    const markdown = [
+      "Interactive card:",
+      "```widget",
+      "<div><button>Ping</button><span>Live metrics widget panel</span></div>",
+      "```",
+    ].join("\n")
+
+    const extracted = extractWebsiteFromAssistantText(markdown, "part-widget-1", false)
+    expect(extracted).toBeDefined()
+    expect(extracted?.source).toBe("markdown")
+    expect(extracted?.title).toBe("Interactive Widget")
+
+    const createdIDs: string[] = []
+    for (let i = 1; i <= 6; i++) {
+      const item = {
+        id: `widget-cap-${i}`,
+        title: `Widget ${i}`,
+        url: `http://localhost:3000/widget-${i}`,
+        html: `<div>Widget ${i}</div>`,
+        source: "markdown" as const,
+      }
+      createdIDs.push(item.id)
+      pinWidgetToSidebar(item)
+      expect(isWidgetPinned(item.id)).toBe(true)
+    }
+
+    expect(pinnedWidgets().length).toBe(6)
+    createdIDs.push("widget-cap-7")
+    pinWidgetToSidebar({
+      id: "widget-cap-7",
+      title: "Newest Widget",
+      url: "http://localhost:3000/newest-widget",
+      html: "<div>Newest Widget</div>",
+      source: "markdown",
+    })
+    expect(pinnedWidgets().length).toBe(6)
+    expect(isWidgetPinned("widget-cap-7")).toBe(true)
+    expect(isWidgetPinned("widget-cap-1")).toBe(false)
+
+    for (const id of createdIDs) unpinWidgetFromSidebar(id)
+    expect(pinnedWidgets().length).toBe(0)
   })
 })

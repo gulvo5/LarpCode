@@ -80,9 +80,8 @@
 }
 
 @media (hover: hover) {
-  [data-component="composer"]:not(:hover) .composer-variant-default:not(:focus-visible, [data-expanded]) {
-    opacity: 0;
-    pointer-events: none;
+  [data-component="composer"]:not(:hover) .composer-variant-default:not(:focus-within, [data-expanded]) {
+    opacity: 0.72;
   }
 }
 
@@ -137,4 +136,18 @@
     [data-state="disabled"]
   ) {
   opacity: 0.55;
+}
+
+[data-component="popover-content"].composer-variant-popover {
+  z-index: 60;
+  min-width: 248px;
+  max-width: 340px;
+  border-radius: 8px;
+  background: var(--v2-background-bg-layer-01);
+  border: 1px solid var(--v2-border-border-muted);
+  box-shadow: var(--v2-elevation-floating);
+}
+
+[data-component="popover-content"].composer-variant-popover [data-slot="popover-body"] {
+  padding: 10px 12px;
 }

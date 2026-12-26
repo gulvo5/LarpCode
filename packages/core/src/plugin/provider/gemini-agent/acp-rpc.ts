@@ -1,5 +1,6 @@
 export * as GeminiAcpRpc from "./acp-rpc.js"
 
+import { Option, Schema } from "effect"
 import type { ChildProcess } from "node:child_process"
 
 interface JsonRpcRequest {
@@ -20,6 +21,14 @@ interface PendingRequest {
   readonly reject: (reason: Error) => void
   readonly timer?: ReturnType<typeof setTimeout>
 }
+
+export interface RpcError extends Error {
+  readonly code?: number
+  readonly rpcCode?: number
+  readonly data?: unknown
+}
+
+const UnknownJsonSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
 
 export class AcpConnection {
   private nextId = 1
@@ -60,8 +69,8 @@ export class AcpConnection {
       this.rejectAll(
         new Error(
           snippet
-            ? `Gemini CLI exited (code ${code ?? "unknown"}): ${snippet}`
-            : `Gemini CLI exited (code ${code ?? "unknown"})`,
+            ? `Antigravity CLI exited (code ${code ?? "unknown"}): ${snippet}`
+            : `Antigravity CLI exited (code ${code ?? "unknown"})`,
         ),
       )
     })
@@ -81,7 +90,7 @@ export class AcpConnection {
 
   request<T = unknown>(method: string, params?: unknown, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<T> {
     if (this.closed) {
-      return Promise.reject(new Error("Gemini CLI connection is closed"))
+      return Promise.reject(new Error("Antigravity CLI connection is closed"))
     }
     if (options?.signal?.aborted) {
       return Promise.reject(options.signal.reason instanceof Error ? options.signal.reason : new Error("Aborted"))
@@ -104,7 +113,7 @@ export class AcpConnection {
         ? setTimeout(() => {
             this.pending.delete(id)
             cleanupAbort()
-            reject(new Error(`Gemini CLI request '${method}' timed out`))
+            reject(new Error(`Antigravity CLI request '${method}' timed out`))
           }, options.timeoutMs)
         : undefined
 
@@ -148,7 +157,7 @@ export class AcpConnection {
 
   close(): void {
     this.closed = true
-    this.rejectAll(new Error("Gemini CLI connection closed"))
+    this.rejectAll(new Error("Antigravity CLI connection closed"))
     if (this.child.killed) return
     this.child.kill()
   }
@@ -162,27 +171,21 @@ export class AcpConnection {
     const trimmed = line.trim()
     if (!trimmed) return
 
-    let msg: Record<string, unknown> | undefined
-    try {
-      const parsed: unknown = JSON.parse(trimmed)
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        msg = parsed as Record<string, unknown>
-      }
-    } catch {
-      return
-    }
+    const msg = Option.getOrUndefined(Schema.decodeUnknownOption(UnknownJsonSchema)(trimmed))
     if (!msg) return
 
-    // JSON-RPC response to our outgoing request
     if ("id" in msg && typeof msg.id === "number" && !("method" in msg && typeof msg.method === "string")) {
       const entry = this.pending.get(msg.id)
       if (!entry) return
       this.pending.delete(msg.id)
       if (msg.error && typeof msg.error === "object") {
         const errRec = msg.error as Record<string, unknown>
-        const message = typeof errRec.message === "string" && errRec.message.trim() ? errRec.message : "Gemini CLI error"
+        const message = typeof errRec.message === "string" && errRec.message.trim() ? errRec.message : "Antigravity CLI error"
         const code = typeof errRec.code === "number" ? errRec.code : undefined
-        const err = Object.assign(new Error(message), code !== undefined ? { rpcCode: code } : {})
+        const err: RpcError = Object.assign(new Error(message), {
+          ...(code !== undefined ? { code, rpcCode: code } : {}),
+          ...(errRec.data !== undefined ? { data: errRec.data } : {}),
+        })
         entry.reject(err)
         return
       }
@@ -190,7 +193,6 @@ export class AcpConnection {
       return
     }
 
-    // Incoming JSON-RPC request from Gemini CLI (for example session/request_permission)
     if ("id" in msg && (typeof msg.id === "number" || typeof msg.id === "string") && typeof msg.method === "string") {
       const reqId = msg.id
       const method = msg.method
@@ -211,7 +213,6 @@ export class AcpConnection {
       return
     }
 
-    // Notification
     if (typeof msg.method === "string") {
       this.notificationHandler?.(msg.method, msg.params)
     }

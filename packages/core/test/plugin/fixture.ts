@@ -2,6 +2,7 @@ import { Agent } from "@opencode/core/agent"
 import { App } from "@opencode/core/app"
 import { Artifact } from "@opencode/core/artifact"
 import { BlobStore } from "@opencode/core/blob-store"
+import { Bot } from "@opencode/core/bot"
 import { AISDK } from "@opencode/core/aisdk"
 import { Automation } from "@opencode/core/automation"
 import { Command } from "@opencode/core/command"
@@ -131,6 +132,7 @@ export const makePluginTestLayer = (
       AISDK.node,
       Automation.node,
       BlobStore.node,
+      Bot.node,
       Provider.node,
       Model.node,
       ModelsDev.node,

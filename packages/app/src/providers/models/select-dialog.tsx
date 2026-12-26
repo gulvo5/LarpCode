@@ -63,6 +63,17 @@ import { createResizeObserver } from "@solid-primitives/resize-observer"
 import { matchesModelSearch } from "./search"
 import { SettingsList } from "@/settings/list"
 import {
+  cachedLocalRuntimeProbe,
+  clearPendingLocalModel,
+  filterUnstartedLocalModels,
+  localSourceBadgeLabel,
+  pendingLocalModel,
+  refreshLocalRuntimeProbe,
+  selectPendingLocalModel,
+} from "@/providers/models/local-launch"
+import { usePlatform } from "@/runtime/platform/platform"
+import { type DownloadedLocalModel, formatBytesGiB, isLocalProviderEndpoint } from "@/settings/local-ai"
+import {
   CONSOLE_GROUP_KEY,
   consoleModelGroup,
   ProviderModelIcon,
@@ -133,6 +144,8 @@ type ModelState = ModelSelection
 type ModelItem = ReturnType<ModelState["list"]>[number]
 
 const favoriteKeybind = parseKeybind("mod+f")
+const LOCAL_AUTOSTART_CATEGORY = "local-autostart"
+const LOCAL_AUTOSTART_PREFIX = "local-autostart:"
 
 const modelKey = (model: ModelItem) => `${model.provider.id}:${model.id}`
 
@@ -159,12 +172,18 @@ const ModelList: Component<{
   model?: ModelState
 }> = (props) => {
   const language = useLanguage()
+  const platform = usePlatform()
   const usage = createModelUsage({ refresh: true })
 
   const controller = createModelSelectorController({
     model: props.model,
     provider: () => props.provider,
     onSelect: props.onSelect,
+  })
+
+  createEffect(() => {
+    if (!props.open || props.provider) return
+    void refreshLocalRuntimeProbe(platform)
   })
 
   const [store, setStore] = createStore<{
@@ -178,6 +197,24 @@ const ModelList: Component<{
   })
 
   const models = createMemo(() => controller.models(store.search))
+  const unstartedLocals = createMemo(() => {
+    if (props.provider) return []
+    const connected = controller.all().flatMap((item) =>
+      isLocalProviderEndpoint({
+        providerID: item.provider.id,
+        providerName: item.provider.name,
+        apiUrl: item.api.url,
+      })
+        ? [{ providerID: item.provider.id, providerName: item.provider.name, modelID: item.id, modelName: item.name }]
+        : [],
+    )
+    const items = filterUnstartedLocalModels(cachedLocalRuntimeProbe(), connected)
+    const q = store.search.trim()
+    if (!q) return items
+    return items.filter((item) =>
+      matchesModelSearch(q, [item.label, item.detail ?? "", localSourceBadgeLabel(item.source, item.providerName)]),
+    )
+  })
   const modelGroups = createMemo(() => controller.groups(models()))
   const managed = createMemo(() => consoleModelGroup(controller.all()))
   const expanded = (provider: string) => store.search.length > 0 || !store.collapsed[provider]
@@ -342,17 +379,60 @@ const ModelList: Component<{
           classList={{ "h-full px-4": !props.mobile, "max-h-[min(360px,40dvh)]": props.mobile }}
         >
           <Show
-            when={models().length > 0}
+            when={models().length > 0 || unstartedLocals().length > 0}
             fallback={<div class="settings-models-status">{language.t("dialog.model.empty")}</div>}
           >
-            <ProviderModelSections
-              groups={modelGroups()}
-              managed={managed()}
-              expanded={expanded}
-              disabled={store.search.length > 0}
-              onExpandedChange={(key, value) => setStore("collapsed", key, !value)}
-              rows={(items) => <ModelRows items={items} mobile={props.mobile} />}
-            />
+            <Show when={models().length > 0}>
+              <ProviderModelSections
+                groups={modelGroups()}
+                managed={managed()}
+                expanded={expanded}
+                disabled={store.search.length > 0}
+                onExpandedChange={(key, value) => setStore("collapsed", key, !value)}
+                rows={(items) => <ModelRows items={items} mobile={props.mobile} />}
+              />
+            </Show>
+            <Show when={unstartedLocals().length > 0}>
+              <div class="mt-3 flex flex-col gap-1">
+                <div class="px-1 py-1 text-11-medium uppercase tracking-wide text-v2-text-text-muted">
+                  {language.t("dialog.model.localAutoStart")}
+                </div>
+                <SettingsList variant="catalog">
+                  <For each={unstartedLocals()}>
+                    {(localItem) => (
+                      <button
+                        type="button"
+                        data-component="settings-row"
+                        aria-pressed={pendingLocalModel()?.key === localItem.key}
+                        class="-mx-4 w-[calc(100%+32px)] px-4 text-start first:rounded-t-lg last:rounded-b-lg hover:bg-v2-overlay-simple-overlay-hover focus-visible:-outline-offset-2"
+                        onClick={() => {
+                          selectPendingLocalModel(localItem)
+                          props.onSelect()
+                        }}
+                      >
+                        <div data-slot="settings-row-copy">
+                          <div data-slot="settings-row-title" class="flex items-center gap-2">
+                            <span class="min-w-0 truncate">{localItem.label}</span>
+                            <Badge class="shrink-0">
+                              {localSourceBadgeLabel(localItem.source, localItem.providerName)}
+                            </Badge>
+                            <Show when={localItem.sizeBytes}>
+                              {(size) => <Badge class="shrink-0">{formatBytesGiB(size())}</Badge>}
+                            </Show>
+                            <Badge class="shrink-0">{language.t("dialog.model.autoStartTag")}</Badge>
+                          </div>
+                        </div>
+                        <div data-slot="settings-row-control" class="size-4">
+                          <Show when={pendingLocalModel()?.key === localItem.key}>
+                            <Icon name="check" class="shrink-0 text-v2-icon-icon-base" />
+                          </Show>
+                        </div>
+                      </button>
+                    )}
+                  </For>
+                </SettingsList>
+              </div>
+            </Show>
           </Show>
         </div>
       </div>
@@ -533,6 +613,7 @@ function createModelSelectorController(input: {
   provider: () => string | undefined
   model?: ModelState
   onSelect: () => void
+  onPicked?: (picked: { providerID: string; modelID: string }) => void
 }) {
   const model = input.model ?? useLocal().model
 
@@ -564,12 +645,14 @@ function createModelSelectorController(input: {
     },
     select: (item: ModelItem, variant?: string | null) => {
       // Close the picker before updating recent/visibility so the closing list does not reconcile and re-measure.
+      clearPendingLocalModel()
       input.onSelect()
       batch(() => {
         model.set({ modelID: item.id, providerID: item.provider.id }, { recent: true })
 
         if (variant !== undefined) model.variant.set(variant ?? undefined)
       })
+      input.onPicked?.({ providerID: item.provider.id, modelID: item.id })
     },
     variant: (item: ModelItem) => model.variant.current({ providerID: item.provider.id, modelID: item.id }),
     favorites: () => model.favorite.list().filter((item) => !input.provider() || item.provider.id === input.provider()),
@@ -644,7 +727,7 @@ const clamp = (value: number) => Math.max(0, Math.min(1, value))
 
 const round = (value: number) => Math.round(value * 1000) / 1000
 
-type ModelRow = { id: string; item: ModelItem; section: string; title?: string }
+type ModelRow = { id: string; item?: ModelItem; local?: DownloadedLocalModel; section: string; title?: string }
 
 function createChatgptPlan(current: () => string | undefined) {
   const data = useData()
@@ -682,22 +765,38 @@ function ChatgptPlanFooter() {
   )
 }
 
-export function DialogSelectModel(props: { provider?: string; model?: ModelState }) {
+export function DialogSelectModel(props: {
+  provider?: string
+  model?: ModelState
+  onPicked?: (picked: { providerID: string; modelID: string }) => void
+}) {
   const dialog = useDialog()
   const language = useLanguage()
+  const platform = usePlatform()
+
+  const closeDialog = () => {
+    pendingPlace = undefined
+    dispatch({ type: "dismissed" })
+    dialog.close()
+  }
 
   const controller = createModelSelectorController({
     model: props.model,
     provider: () => props.provider,
-    onSelect: () => {
-      pendingPlace = undefined
-      dispatch({ type: "dismissed" })
-      dialog.close()
-    },
+    onSelect: closeDialog,
+    onPicked: props.onPicked,
   })
 
+  if (!props.provider) {
+    void refreshLocalRuntimeProbe(platform)
+  }
+
   // Memoize and fan out current model key once instead of recomputing selection per row on mount.
-  const currentKey = createMemo(() => controller.current())
+  const currentKey = createMemo(() => {
+    const pending = pendingLocalModel()
+    if (pending) return `${LOCAL_AUTOSTART_PREFIX}${pending.key}`
+    return controller.current()
+  })
   const isSelected = createSelector(currentKey)
 
   const labels = createProviderLabels(controller.all)
@@ -731,12 +830,40 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
     })
   })
 
+  const localAutoStartRows = createMemo((): ModelRow[] => {
+    if (props.provider) return []
+    const connected = controller.all().flatMap((item) =>
+      isLocalProviderEndpoint({
+        providerID: item.provider.id,
+        providerName: item.provider.name,
+        apiUrl: item.api.url,
+      })
+        ? [{ providerID: item.provider.id, providerName: item.provider.name, modelID: item.id, modelName: item.name }]
+        : [],
+    )
+    const items = filterUnstartedLocalModels(cachedLocalRuntimeProbe(), connected)
+    const search = query.search.trim()
+    const filtered = search
+      ? items.filter((item) =>
+          matchesModelSearch(search, [item.label, item.detail ?? "", localSourceBadgeLabel(item.source, item.providerName)]),
+        )
+      : items
+    const title = language.t("dialog.model.localAutoStart")
+
+    return filtered.map((local) => ({
+      id: `${LOCAL_AUTOSTART_PREFIX}${local.key}`,
+      local,
+      section: LOCAL_AUTOSTART_CATEGORY,
+      title,
+    }))
+  })
+
   // A row that still shows the same model in the same section keeps its object, so a narrower search re-renders none of
   // the rows that stay.
   const rows = createMemo((previous: ModelRow[]) => {
     const kept = new Map(previous.map((row) => [row.id, row]))
 
-    return groups().flatMap((group) =>
+    const regular = groups().flatMap((group) =>
       group.items.map((item): ModelRow => {
         const row = kept.get(modelKey(item))
 
@@ -745,6 +872,8 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
           : { id: modelKey(item), item, section: group.category, title: group.title }
       }),
     )
+
+    return [...regular, ...localAutoStartRows()]
   }, [])
 
   const rowItem = (id: string) => rows().find((row) => row.id === id)?.item
@@ -1123,7 +1252,7 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
     }
 
     if (matchKeybind(favoriteKeybind, event)) {
-      if (!active) return
+      if (!active?.item) return
       event.preventDefault()
       toggleFavorite(active.item, "keyboard")
 
@@ -1132,7 +1261,7 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
 
     if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") {
       setQuery("navigated", true)
-      dispatch({ type: "keyboard", id: active?.id, repeat: event.repeat })
+      dispatch({ type: "keyboard", id: active?.item ? active.id : undefined, repeat: event.repeat })
 
       return
     }
@@ -1142,7 +1271,7 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
     // While searching, the forward arrow edits the query until the arrows have moved through the results.
     const forward = language.direction() === "rtl" ? "ArrowLeft" : "ArrowRight"
 
-    if (event.key === forward && active && (!query.search || query.navigated)) {
+    if (event.key === forward && active?.item && (!query.search || query.navigated)) {
       event.preventDefault()
       const options = menuOptions(active.item)
       dispatch({
@@ -1154,87 +1283,137 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
   }
 
   const Row = (row: { model: ModelRow; attrs: SearchListRow }) => {
+    const localItem = () => row.model.local
     const item = () => row.model.item
     const selected = () => isSelected(row.model.id)
     const active = () => row.attrs["data-active"] !== undefined
-    const budget = createMemo(() => usage(item()))
 
     return (
-      <button
-        type="button"
-        {...row.attrs}
-        data-option-key={row.model.id}
-        aria-current={selected() ? "true" : undefined}
-        onMouseMove={(event) => {
-          // A still cursor must not take the highlight while the arrow keys scroll rows beneath it.
-          if (event.movementX === 0 && event.movementY === 0) return
+      <Show
+        when={localItem()}
+        fallback={
+          <Show when={item()} keyed>
+            {(currentItem) => {
+              const budget = createMemo(() => usage(currentItem))
 
-          dispatch({
-            type: "row.moved",
-            id: row.model.id,
-            activeId: list?.active()?.id,
-            point: { x: event.clientX, y: event.clientY },
-            flyout: flyoutRect(),
-          })
-        }}
-        onMouseLeave={(event) => {
-          const target = event.relatedTarget
+              return (
+                <button
+                  type="button"
+                  {...row.attrs}
+                  data-option-key={row.model.id}
+                  aria-current={selected() ? "true" : undefined}
+                  onMouseMove={(event) => {
+                    // A still cursor must not take the highlight while the arrow keys scroll rows beneath it.
+                    if (event.movementX === 0 && event.movementY === 0) return
 
-          const into =
-            target instanceof Element && target.closest('[data-slot="search-list-row"]')
-              ? "row"
-              : target instanceof Node && flyoutRef?.contains(target)
-                ? "flyout"
-                : "outside"
+                    dispatch({
+                      type: "row.moved",
+                      id: row.model.id,
+                      activeId: list?.active()?.id,
+                      point: { x: event.clientX, y: event.clientY },
+                      flyout: flyoutRect(),
+                    })
+                  }}
+                  onMouseLeave={(event) => {
+                    const target = event.relatedTarget
 
-          dispatch({ type: "row.left", into, point: { x: event.clientX, y: event.clientY }, flyout: flyoutRect() })
-        }}
+                    const into =
+                      target instanceof Element && target.closest('[data-slot="search-list-row"]')
+                        ? "row"
+                        : target instanceof Node && flyoutRef?.contains(target)
+                          ? "flyout"
+                          : "outside"
+
+                    dispatch({
+                      type: "row.left",
+                      into,
+                      point: { x: event.clientX, y: event.clientY },
+                      flyout: flyoutRect(),
+                    })
+                  }}
+                >
+                  <span data-slot="model-dialog-check">
+                    <Show when={selected()}>
+                      <Icon name="check" />
+                    </Show>
+                  </span>
+                  <span data-slot="model-dialog-name">
+                    <span class="min-w-0 truncate">
+                      <SearchHighlight text={currentItem.name} />
+                    </span>
+                    {/* Favorites and Recent mix providers, so their rows name one, with its workspace when its header has one. */}
+                    <Show when={row.model.title}>
+                      <span class="min-w-0 shrink-[999] truncate text-v2-text-text-faint">
+                        {labels.name(currentItem.provider)}
+                      </span>
+                      <Show when={labels.workspace(currentItem.provider)}>
+                        {(workspace) => <Badge class="shrink-0">{workspace()}</Badge>}
+                      </Show>
+                    </Show>
+                    <Show when={isFreeModel(currentItem)}>
+                      <Badge class="shrink-0">
+                        {freebuffModelBadgeLabel(currentItem, language.t("model.tag.free"))}
+                      </Badge>
+                    </Show>
+                    <Show when={qoderModelBadgeLabel(currentItem)}>
+                      {(rate) => <Badge class="shrink-0">{rate()}</Badge>}
+                    </Show>
+                    <Show when={currentItem.latest}>
+                      <Badge class="shrink-0">{language.t("model.tag.latest")}</Badge>
+                    </Show>
+                  </span>
+                  {/* The active row shows its variant instead; its flyout leads with the budget. */}
+                  <Show when={!active() && budget()}>
+                    {(value) => (
+                      <span data-slot="model-dialog-variant">
+                        <ModelUsageTag usage={value()} />
+                        {/* Holds the chevron's space, so the tag ends where the active row's variant label does. */}
+                        <Icon name="chevron-right" class="invisible" />
+                      </span>
+                    )}
+                  </Show>
+                  <Show when={active()}>
+                    <span data-slot="model-dialog-variant">
+                      <span class="truncate capitalize">
+                        {controller.variant(currentItem) ?? language.t("common.default")}
+                      </span>
+                      <Icon name="chevron-right" />
+                    </span>
+                  </Show>
+                </button>
+              )
+            }}
+          </Show>
+        }
       >
-        <span data-slot="model-dialog-check">
-          <Show when={selected()}>
-            <Icon name="check" />
-          </Show>
-        </span>
-        <span data-slot="model-dialog-name">
-          <span class="min-w-0 truncate">
-            <SearchHighlight text={item().name} />
-          </span>
-          {/* Favorites and Recent mix providers, so their rows name one, with its workspace when its header has one. */}
-          <Show when={row.model.title}>
-            <span class="min-w-0 shrink-[999] truncate text-v2-text-text-faint">{labels.name(item().provider)}</span>
-            <Show when={labels.workspace(item().provider)}>
-              {(workspace) => <Badge class="shrink-0">{workspace()}</Badge>}
-            </Show>
-          </Show>
-          <Show when={isFreeModel(item())}>
-            <Badge class="shrink-0">
-              {freebuffModelBadgeLabel(item(), language.t("model.tag.free"))}
-            </Badge>
-          </Show>
-          <Show when={qoderModelBadgeLabel(item())}>
-            {(rate) => <Badge class="shrink-0">{rate()}</Badge>}
-          </Show>
-          <Show when={item().latest}>
-            <Badge class="shrink-0">{language.t("model.tag.latest")}</Badge>
-          </Show>
-        </span>
-        {/* The active row shows its variant instead; its flyout leads with the budget. */}
-        <Show when={!active() && budget()}>
-          {(value) => (
-            <span data-slot="model-dialog-variant">
-              <ModelUsageTag usage={value()} />
-              {/* Holds the chevron's space, so the tag ends where the active row's variant label does. */}
-              <Icon name="chevron-right" class="invisible" />
+        {(local) => (
+          <button
+            type="button"
+            {...row.attrs}
+            data-option-key={row.model.id}
+            aria-current={selected() ? "true" : undefined}
+            onMouseMove={() => {
+              if (flyoutId()) dispatch({ type: "dismissed" })
+            }}
+          >
+            <span data-slot="model-dialog-check">
+              <Show when={selected()}>
+                <Icon name="check" />
+              </Show>
             </span>
-          )}
-        </Show>
-        <Show when={active()}>
-          <span data-slot="model-dialog-variant">
-            <span class="truncate capitalize">{controller.variant(item()) ?? language.t("common.default")}</span>
-            <Icon name="chevron-right" />
-          </span>
-        </Show>
-      </button>
+            <span data-slot="model-dialog-name">
+              <span class="min-w-0 truncate">
+                <SearchHighlight text={local().label} />
+              </span>
+              <Badge class="shrink-0">{localSourceBadgeLabel(local().source, local().providerName)}</Badge>
+              <Show when={local().sizeBytes}>
+                {(size) => <Badge class="shrink-0">{formatBytesGiB(size())}</Badge>}
+              </Show>
+              <Badge class="shrink-0">{language.t("dialog.model.autoStartTag")}</Badge>
+            </span>
+          </button>
+        )}
+      </Show>
     )
   }
 
@@ -1299,14 +1478,23 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
             section={(row) => row.section}
             header={(row) => (
               <span data-slot="model-dialog-header-label" class="flex min-w-0 items-center gap-1.5">
-                <span class="min-w-0 truncate">{row.title ?? labels.name(row.item.provider)}</span>
-                <Show when={!row.title && labels.workspace(row.item.provider)}>
+                <span class="min-w-0 truncate">
+                  {row.title ?? (row.item ? labels.name(row.item.provider) : language.t("dialog.model.localAutoStart"))}
+                </span>
+                <Show when={!row.title && row.item && labels.workspace(row.item.provider)}>
                   {(workspace) => <Badge class="shrink-0">{workspace()}</Badge>}
                 </Show>
               </span>
             )}
             empty={language.t("dialog.model.empty")}
-            onSelect={(row) => controller.select(row.item)}
+            onSelect={(row) => {
+              if (row.local) {
+                selectPendingLocalModel(row.local)
+                closeDialog()
+                return
+              }
+              if (row.item) controller.select(row.item)
+            }}
             onKeyDown={onKeyDown}
           >
             {(row, attrs) => <Row model={row()} attrs={attrs} />}

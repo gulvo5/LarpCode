@@ -86,6 +86,10 @@ export function createTimelineCache(
         const sessionTitle = select(() => markdown?.sessionTitle)
         const sessionMenu = select(() => markdown?.sessionMenu)
         const turnDiff = select(() => data.turnDiff)
+        const botProfile = select(() => data.botProfile)
+        const groupActive = select(() => data.groupActive)
+        const reactions = select(() => data.reactions)
+        const speech = select(() => data.speech)
 
         const view = () =>
           render(
@@ -144,6 +148,18 @@ export function createTimelineCache(
                 },
                 get turnDiff() {
                   return turnDiff()
+                },
+                get botProfile() {
+                  return botProfile()
+                },
+                get groupActive() {
+                  return groupActive()
+                },
+                get reactions() {
+                  return reactions()
+                },
+                get speech() {
+                  return speech()
                 },
               },
               () =>

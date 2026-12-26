@@ -19,11 +19,15 @@ import { Api } from "../api"
 import { CorsConfig, isAllowedRequestOrigin } from "../cors"
 import { makeArtifact } from "./artifact"
 import { makeBlobGet } from "./blob"
+import { makeBot } from "./bot"
 import { makeAutomation } from "./automation"
+import { makeCollab } from "./collab"
 import { makeEgress } from "./egress"
 import { makeJob } from "./job"
 import { makeMachine, makeMachineLink } from "./machine"
 import { makeMediaGet } from "./media"
+import { makeProjectBackup } from "./project-backup"
+import { makeSkillCatalog } from "./skill-catalog"
 import { type Outbound, runPtySocket } from "./pty-socket"
 
 export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experimental", (handlers) =>
@@ -35,6 +39,10 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
     const job = yield* makeJob
     const mediaGet = yield* makeMediaGet
     const blobGet = yield* makeBlobGet
+    const projectBackup = yield* makeProjectBackup
+    const bot = yield* makeBot
+    const collab = yield* makeCollab
+    const skillCatalog = yield* makeSkillCatalog
     const automation = yield* makeAutomation
     const egress = yield* makeEgress
     const machine = yield* makeMachine
@@ -56,6 +64,37 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
       .handle("egress.enableIpv6", (ctx) => egress.enableIpv6(ctx.payload))
       .handle("job.list", (ctx) => job.list(ctx.query))
       .handle("job.cancel", (ctx) => job.cancel(ctx.params.id))
+      .handle("bot.list", () => bot.list())
+      .handle("bot.presets", () => bot.presets())
+      .handle("bot.create", (ctx) => bot.create(ctx.payload))
+      .handle("bot.update", (ctx) => bot.update(ctx.params.botID, ctx.payload))
+      .handle("bot.remove", (ctx) => bot.remove(ctx.params.botID))
+      .handle("bot.installPreset", (ctx) => bot.installPreset(ctx.params.presetID))
+      .handle("bot.installTeam", () => bot.installTeam())
+      .handle("bot.teamMemoryGet", () => bot.teamMemoryGet())
+      .handle("bot.teamMemorySet", (ctx) => bot.teamMemorySet(ctx.payload))
+      .handle("bot.exportYaml", () => bot.exportYaml())
+      .handle("bot.importYaml", (ctx) => bot.importYaml(ctx.payload))
+      .handle("bot.groupSet", (ctx) => bot.groupSet(ctx.payload))
+      .handle("bot.react", (ctx) => bot.react(ctx.payload))
+      .handle("bot.tts", (ctx) => bot.tts(ctx.payload))
+      .handle("bot.ttsVoices", (ctx) => bot.ttsVoices(ctx.payload))
+      .handle("bot.localTtsStatus", (ctx) => bot.localTtsStatus(ctx.query))
+      .handle("bot.localTtsInstall", (ctx) => bot.localTtsInstall(ctx.payload))
+      .handle("bot.localTtsConfig", (ctx) => bot.localTtsConfig(ctx.payload))
+      .handle("bot.localTtsRemove", (ctx) => bot.localTtsRemove(ctx.payload))
+      .handle("bot.groupCreate", (ctx) => bot.groupCreate(ctx.payload))
+      .handle("bot.groupPrompt", (ctx) => bot.groupPrompt(ctx.payload))
+      .handle("bot.thread", (ctx) => bot.thread(ctx.payload))
+      .handle("skill.catalog", (ctx) => skillCatalog.catalog(ctx.query, ctx.request))
+      .handle("skill.install", (ctx) => skillCatalog.install(ctx.query, ctx.payload, ctx.request))
+      .handle("skill.remove", (ctx) => skillCatalog.remove(ctx.query, ctx.payload, ctx.request))
+      .handle("collab.state", (ctx) => collab.state(ctx.params.sessionID))
+      .handle("collab.create", (ctx) => collab.create(ctx.payload))
+      .handle("collab.join", (ctx) => collab.join(ctx.payload))
+      .handle("collab.presence", (ctx) => collab.presence(ctx.payload))
+      .handle("collab.leave", (ctx) => collab.leave(ctx.payload))
+      .handle("project.backup", (ctx) => projectBackup.backup(ctx.query, ctx.payload, ctx.request))
       .handleRaw("machine.link", (ctx) => machineLink(ctx.request))
       .handle("machine.list", () => machine.list())
       .handle("machine.add", (ctx) => machine.add(ctx.payload))

@@ -17,7 +17,6 @@ import { useProjectNavigation } from "@/shell/project-navigation"
 import { useProjectBrowser } from "@/home/projects/browse"
 import { useProjectStart } from "@/home/projects/start"
 import { TitlebarActivityHud } from "./activity-hud"
-import { TitlebarDynamicNotch } from "./dynamic-notch"
 import { WindowsAppMenu } from "./windows-menu"
 import { createTitlebarHistory } from "./history"
 import { TitlebarTabStrip } from "@/shell/titlebar/tab-strip"
@@ -43,6 +42,7 @@ import { ActivityRing } from "@opencode/ui/activity-ring"
 import { RecentlyClosedTabsMenu } from "./recently-closed-tabs-menu"
 import { useSettingsCommand, useSettingsDialog } from "@/settings/command"
 import { ProfileChipButton } from "@/settings/profile-chip"
+import { TitlebarGroupChatButton } from "./group-chat-button"
 import { TitlebarItems, useTitlebarItems } from "@/runtime/plugin/titlebar-items"
 import { createRouteTabSync } from "./route-sync"
 import {
@@ -792,11 +792,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                           >
                             <MobileDrawerTrigger
                               data-slot="mobile-tabs-trigger"
-                              class="flex h-7 min-w-0 items-center gap-1.5 rounded-[8px] border border-v2-border-border-muted/60 bg-v2-background-bg-layer-01/75 px-2 text-[12px] leading-4 text-v2-text-text-base focus-visible:-outline-offset-2 [app-region:no-drag]"
-                              classList={{
-                                "max-w-[116px] shrink": settings.appearance.dynamicNotch(),
-                                "flex-1": !settings.appearance.dynamicNotch(),
-                              }}
+                              class="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-[8px] border border-v2-border-border-muted/60 bg-v2-background-bg-layer-01/75 px-2 text-[12px] leading-4 text-v2-text-text-base focus-visible:-outline-offset-2 [app-region:no-drag]"
                               aria-label={language.t("titlebar.tabs")}
                             >
                               <Show when={currentTab()} fallback={<Icon name="grid-plus" class="shrink-0" />}>
@@ -1046,9 +1042,12 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                                     </Switch>
                                   </div>
                                   <div data-slot="vertical-tabs-footer" class="mt-2 flex w-full shrink-0 flex-col gap-1">
-                                    <Show when={!settings.appearance.dynamicNotch() || mobile()}>
-                                      <TitlebarActivityHud compact />
-                                    </Show>
+                                    <TitlebarActivityHud compact />
+                                    <TitlebarGroupChatButton
+                                      variant="vertical"
+                                      currentTab={currentTab()}
+                                      session={session()}
+                                    />
                                     <ProfileChipButton variant="titlebar-vertical" />
                                     <Show when={!windows() && titlebarItems.ids().length > 0}>
                                       <TitlebarItems items={titlebarItems} vertical />
@@ -1061,22 +1060,17 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                         </Show>
                       </Show>
                       <div class="flex-1" data-titlebar-tabs-spacer />
-                      <Show when={settings.appearance.dynamicNotch()}>
-                        <div
-                          class="pointer-events-none fixed left-1/2 z-[60] flex h-10 -translate-x-1/2 items-start justify-center overflow-visible"
-                          style={{
-                            top: mobileTop() ? "env(safe-area-inset-top, 0px)" : "0px",
-                          }}
-                        >
-                          <TitlebarDynamicNotch />
-                        </div>
-                      </Show>
                       <Show when={!props.verticalTabs || windows()}>
                         <div class="relative z-20 flex shrink-0 items-center justify-end gap-1 overflow-visible">
-                          <Show when={!props.verticalTabs && !settings.appearance.dynamicNotch()}>
-                            <TitlebarActivityHud compact={mobile()} />
+                          <Show when={!props.verticalTabs}>
+                            <TitlebarActivityHud />
                           </Show>
                           <Show when={!props.verticalTabs}>
+                            <TitlebarGroupChatButton
+                              variant="horizontal"
+                              currentTab={currentTab()}
+                              session={session()}
+                            />
                             <ProfileChipButton variant="titlebar-horizontal" />
                           </Show>
                           <Show when={mobile()}>

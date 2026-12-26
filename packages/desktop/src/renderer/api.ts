@@ -71,6 +71,7 @@ export const api: ElectronAPI = {
   ensureOllamaReady: (input) => invoke("FilesEnsureOllamaReady", input ?? {}).then(mutable),
   pullLocalModel: (input) => invoke("FilesPullLocalModel", input).then(mutable),
   importLocalGgufModel: (input) => invoke("FilesImportLocalGguf", input).then(mutable),
+  ensureLocalModelReady: (input) => invoke("FilesEnsureLocalModelReady", input).then(mutable),
   deleteLocalOllamaModel: (input) => invoke("FilesDeleteLocalOllamaModel", input).then(mutable),
   getLocalAiTaskStatus: () => invoke("FilesGetLocalAiTaskStatus").then(mutable),
   cancelLocalAiTask: () => invoke("FilesCancelLocalAiTask").then(mutable),

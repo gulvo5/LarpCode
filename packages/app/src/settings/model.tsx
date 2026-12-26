@@ -161,6 +161,9 @@ export type AppearanceBackgroundKind = (typeof BACKGROUND_KINDS)[number]
 
 export type AutoThemeMode = "off" | "schedule"
 
+export const UI_SCALES = ["compact", "default", "comfortable", "large"] as const
+export type UiScale = (typeof UI_SCALES)[number]
+
 export type PromptSnippet = {
   id: string
   trigger: string
@@ -228,7 +231,7 @@ export type CustomAsciiModel = {
   color?: string
 }
 
-export type AsciiLayoutLayer = "inline" | "floating"
+export type AsciiLayoutLayer = "inline" | "floating" | "global"
 
 export type AsciiLayoutSetting = {
   x: number
@@ -445,7 +448,7 @@ const asciiLayoutSchema = Persistence.struct({
   scale: Persistence.optional(Schema.Number),
   opacity: Persistence.optional(Schema.Number),
   rotate: Persistence.optional(Schema.Number),
-  layer: Persistence.optional(Schema.Literals(["inline", "floating"])),
+  layer: Persistence.optional(Schema.Literals(["inline", "floating", "global"])),
 })
 
 export function sanitizeSendButtonImage(value: string | undefined): string | undefined {
@@ -506,9 +509,11 @@ const appearanceSchema = Persistence.struct({
   autoThemeDarkHour: Persistence.optional(Schema.Number),
   statusAccent: Persistence.optional(Schema.Boolean),
   sessionHud: Persistence.optional(Schema.Boolean),
-  dynamicNotch: Persistence.optional(Schema.Boolean),
   sendButtonImage: Persistence.optional(Schema.String),
   liquidGlass: Persistence.optional(Schema.Boolean),
+  eyeComfort: Persistence.optional(Schema.Boolean),
+  uiScale: Persistence.optional(Schema.Literals(UI_SCALES)),
+  compactComposer: Persistence.optional(Schema.Boolean),
   chatStyle: Persistence.optional(chatStyleSchema),
 })
 
@@ -875,8 +880,9 @@ export const {
       root.style.setProperty("--font-family-sans", sans)
       void ensureCustomFontsLoaded()
         .then(() => {
-          void document.fonts?.load(`440 13px ${mono}`).catch(() => undefined)
-          void document.fonts?.load(`440 14px ${sans}`).catch(() => undefined)
+          const weight = store.appearance?.eyeComfort === false ? "440" : "400"
+          void document.fonts?.load(`${weight} 13px ${mono}`).catch(() => undefined)
+          void document.fonts?.load(`${weight} 14px ${sans}`).catch(() => undefined)
           void document.fonts?.load(`400 13px ${terminal}`).catch(() => undefined)
         })
         .catch(() => undefined)
@@ -1708,26 +1714,28 @@ export const {
         },
         asciiLayout: (): AsciiLayoutSetting => {
           const current = store.appearance?.asciiLayout
+          const layer = current?.layer === "global" || current?.layer === "floating" ? current.layer : "inline"
           return {
-            x: clampRange(current?.x, -500, 500, DEFAULT_ASCII_LAYOUT.x),
-            y: clampRange(current?.y, -400, 400, DEFAULT_ASCII_LAYOUT.y),
-            scale: clampRange(current?.scale, 0.4, 2.5, DEFAULT_ASCII_LAYOUT.scale),
+            x: clampRange(current?.x, -2400, 2400, DEFAULT_ASCII_LAYOUT.x),
+            y: clampRange(current?.y, -1600, 1600, DEFAULT_ASCII_LAYOUT.y),
+            scale: clampRange(current?.scale, 0.25, 3.5, DEFAULT_ASCII_LAYOUT.scale),
             opacity: clampRange(current?.opacity, 0.1, 1, DEFAULT_ASCII_LAYOUT.opacity),
-            rotate: clampRange(current?.rotate, -45, 45, DEFAULT_ASCII_LAYOUT.rotate),
-            layer: current?.layer === "floating" ? "floating" : "inline",
+            rotate: clampRange(current?.rotate, -180, 180, DEFAULT_ASCII_LAYOUT.rotate),
+            layer,
           }
         },
         setAsciiLayout(patch: Partial<AsciiLayoutSetting>) {
           const prev = store.appearance?.asciiLayout
+          const fallbackLayer = prev?.layer === "global" || prev?.layer === "floating" ? prev.layer : "inline"
           setStore("appearance", "asciiLayout", {
-            x: Math.round(clampRange(patch.x ?? prev?.x, -500, 500, DEFAULT_ASCII_LAYOUT.x)),
-            y: Math.round(clampRange(patch.y ?? prev?.y, -400, 400, DEFAULT_ASCII_LAYOUT.y)),
-            scale: Number(clampRange(patch.scale ?? prev?.scale, 0.4, 2.5, DEFAULT_ASCII_LAYOUT.scale).toFixed(2)),
+            x: Math.round(clampRange(patch.x ?? prev?.x, -2400, 2400, DEFAULT_ASCII_LAYOUT.x)),
+            y: Math.round(clampRange(patch.y ?? prev?.y, -1600, 1600, DEFAULT_ASCII_LAYOUT.y)),
+            scale: Number(clampRange(patch.scale ?? prev?.scale, 0.25, 3.5, DEFAULT_ASCII_LAYOUT.scale).toFixed(2)),
             opacity: Number(
               clampRange(patch.opacity ?? prev?.opacity, 0.1, 1, DEFAULT_ASCII_LAYOUT.opacity).toFixed(2),
             ),
-            rotate: Math.round(clampRange(patch.rotate ?? prev?.rotate, -45, 45, DEFAULT_ASCII_LAYOUT.rotate)),
-            layer: patch.layer ?? (prev?.layer === "floating" ? "floating" : "inline"),
+            rotate: Math.round(clampRange(patch.rotate ?? prev?.rotate, -180, 180, DEFAULT_ASCII_LAYOUT.rotate)),
+            layer: patch.layer ?? fallbackLayer,
           })
         },
         resetAsciiLayout() {
@@ -1788,10 +1796,6 @@ export const {
         setSessionHud(value: boolean) {
           setStore("appearance", "sessionHud", value)
         },
-        dynamicNotch: withFallback(() => store.appearance?.dynamicNotch, true),
-        setDynamicNotch(value: boolean) {
-          setStore("appearance", "dynamicNotch", value)
-        },
         sendButtonImage: () => sanitizeSendButtonImage(store.appearance?.sendButtonImage),
         setSendButtonImage(value: string | undefined) {
           setStore("appearance", "sendButtonImage", sanitizeSendButtonImage(value))
@@ -1802,6 +1806,18 @@ export const {
         liquidGlass: () => Boolean(store.appearance?.liquidGlass),
         setLiquidGlass(value: boolean) {
           setStore("appearance", "liquidGlass", value ? true : undefined)
+        },
+        eyeComfort: withFallback(() => store.appearance?.eyeComfort, true),
+        setEyeComfort(value: boolean) {
+          setStore("appearance", "eyeComfort", value)
+        },
+        uiScale: withFallback<UiScale>(() => store.appearance?.uiScale, "default"),
+        setUiScale(value: UiScale) {
+          setStore("appearance", "uiScale", value)
+        },
+        compactComposer: withFallback(() => store.appearance?.compactComposer, true),
+        setCompactComposer(value: boolean) {
+          setStore("appearance", "compactComposer", value)
         },
         chatStyle: (): ChatStyleSetting => {
           const current = store.appearance?.chatStyle

@@ -422,3 +422,56 @@
     padding-block: 0;
   }
 }
+
+body {
+  font-size: var(--font-size-small, 13px);
+  font-weight: var(--font-weight-regular, 440);
+}
+
+:root[data-ui-scale="compact"] {
+  --font-size-small: 12.5px;
+  --font-size-base: 13px;
+  --font-size-large: 15px;
+  --font-size-x-large: 18px;
+  --line-height-large: 148%;
+}
+
+:root[data-ui-scale="comfortable"] {
+  --font-size-small: 13.5px;
+  --font-size-base: 15px;
+  --font-size-large: 17px;
+  --font-size-x-large: 21px;
+  --line-height-large: 162%;
+}
+
+:root[data-ui-scale="large"] {
+  --font-size-small: 14.5px;
+  --font-size-base: 16px;
+  --font-size-large: 18px;
+  --font-size-x-large: 22px;
+  --line-height-large: 166%;
+}
+
+:root[data-eye-comfort="true"] {
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-bold: 600;
+  font-synthesis-weight: none;
+}
+
+:root[data-eye-comfort="true"][data-color-scheme="light"] body {
+  -webkit-font-smoothing: auto;
+}
+
+:root[data-eye-comfort="true"] [data-component="markdown"] {
+  line-height: 164%;
+}
+
+:root[data-eye-comfort="true"]:not([data-liquid-glass="active"]) [data-component="composer"] {
+  box-shadow: var(--v2-elevation-input);
+}
+
+:root[data-eye-comfort="true"] .settings-screen,
+:root[data-eye-comfort="true"] [data-component="new-session"] {
+  box-shadow: 0 0 0 0.5px var(--v2-border-border-muted);
+}

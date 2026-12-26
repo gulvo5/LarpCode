@@ -9,6 +9,7 @@ import { projectSettingsKey, useSettings } from "@/settings/model"
 import { Persist, persisted, removePersisted } from "@/runtime/persistence/storage"
 import { Persistence } from "@/runtime/persistence/schema"
 import { playSoundById } from "@/shell/notifications/sound"
+import { clearAiCompleted, recordAiCompletion } from "@/shell/notifications/notch-store"
 import { dispatchWebhookAlerts, shouldDispatchWebhook, type WebhookNotifyKind } from "@/shell/notifications/webhooks"
 import type { createNotificationCoordinator } from "@/shell/notifications/coordinator"
 import { ServerConnection } from "@/runtime/server/registry"
@@ -299,6 +300,7 @@ export function createServerNotificationState(input: {
     const session = input.data.session.get(root)
     const idle = session?.time.idle
     platform.dismissNotification?.(sessionTag(root))
+    clearAiCompleted(root)
 
     if (idle === undefined || !isSessionUnread(session)) return
     dispatchView(root, { type: "view", idle })
@@ -376,6 +378,10 @@ export function createServerNotificationState(input: {
       const origin = started ?? session.time.busy
       const durationSec = origin ? Math.max(0, (Date.now() - origin) / 1000) : undefined
       const hasOpenTab = sessionIDHasOpenTab(tabs.store, input.key, sessionID)
+
+      if (hasOpenTab) {
+        recordAiCompletion(sessionID)
+      }
 
       if (hasOpenTab && settings.sounds.agentEnabled()) {
         void input.coordinator.sound(`${input.key}\0${eventID}`, () => playSoundById(settings.sounds.agent()))

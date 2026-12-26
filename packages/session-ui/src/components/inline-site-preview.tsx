@@ -9,8 +9,11 @@ import {
   dockSiteToSidebar,
   focusDockedSiteInSidebar,
   isSiteDocked,
+  isWidgetPinned,
+  pinWidgetToSidebar,
   syncDockedSiteIfPresent,
   undockSiteFromSidebar,
+  unpinWidgetFromSidebar,
 } from "./site-preview-store"
 
 /** Renders a live interactive BrowserWindow inline in chat with top-right dock-to-sidebar controls. */
@@ -22,6 +25,7 @@ export function InlineSitePreview(props: { readonly sessionID: string | undefine
   })
 
   const docked = createMemo(() => isSiteDocked(props.sessionID, props.site.id))
+  const pinned = createMemo(() => isWidgetPinned(props.site.id))
   const pages = createMemo(() => [
     {
       id: props.site.id,
@@ -30,6 +34,14 @@ export function InlineSitePreview(props: { readonly sessionID: string | undefine
       html: props.site.html,
     },
   ])
+
+  const togglePin = () => {
+    if (pinned()) {
+      unpinWidgetFromSidebar(props.site.id)
+      return
+    }
+    pinWidgetToSidebar(props.site, props.sessionID)
+  }
 
   return (
     <Show
@@ -43,6 +55,9 @@ export function InlineSitePreview(props: { readonly sessionID: string | undefine
           </div>
 
           <div class="bw-site-docked-actions">
+            <Button size="small" variant={pinned() ? "contrast" : "ghost"} icon="pin" onClick={togglePin}>
+              {pinned() ? "Pinned" : "Pin"}
+            </Button>
             <Button
               size="small"
               variant="ghost"
@@ -75,6 +90,8 @@ export function InlineSitePreview(props: { readonly sessionID: string | undefine
           loader
           controls
           showResponsiveToggle
+          pinned={pinned()}
+          onTogglePin={togglePin}
           dockLabel={i18n.t("ui.sitePreview.hideToSidebar")}
           copyLabel={i18n.t("ui.sitePreview.copyHtml")}
           copiedLabel={i18n.t("ui.message.copied")}

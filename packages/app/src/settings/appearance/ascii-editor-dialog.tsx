@@ -6,6 +6,7 @@ import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitleGroup } from
 import { TextInput } from "@opencode/ui/text-input"
 import { useLanguage } from "@/runtime/i18n/language"
 import { showToast } from "@/shell/notifications/toast"
+import { startAsciiScreenPlacement } from "@/settings/appearance/global-ascii"
 import { useSettings, type CustomAsciiModel } from "@/settings/model"
 import {
   CUSTOM_ASCII_TEMPLATES,
@@ -55,26 +56,65 @@ export function DialogAsciiEditor(props: { initialTab?: EditorTab }) {
   const snappedX = () => snapEnabled() && layout().x === 0
   const snappedY = () => snapEnabled() && layout().y === 0
 
-  let dragStart: { pointerX: number; pointerY: number; baseX: number; baseY: number } | undefined
+  let dragStart:
+    | { pointerX: number; pointerY: number; baseX: number; baseY: number; scaleX: number; scaleY: number }
+    | undefined
+  let stageRef: HTMLDivElement | undefined
   let fileInputRef: HTMLInputElement | undefined
+
+  const maxX = () => Math.max(960, typeof window !== "undefined" ? Math.round(window.innerWidth * 0.6) : 960)
+  const maxY = () => Math.max(600, typeof window !== "undefined" ? Math.round(window.innerHeight * 0.6) : 600)
+
+  const stageScale = () => {
+    const rect = stageRef?.getBoundingClientRect()
+    const winW = typeof window !== "undefined" ? window.innerWidth : 1440
+    const winH = typeof window !== "undefined" ? window.innerHeight : 900
+    if (!rect || rect.width <= 0 || rect.height <= 0) return { x: 0.4, y: 0.4 }
+    return {
+      x: Math.min(0.6, rect.width / Math.max(640, winW)),
+      y: Math.min(0.6, rect.height / Math.max(480, winH)),
+    }
+  }
 
   const startDrag = (event: PointerEvent & { currentTarget: HTMLDivElement }) => {
     event.preventDefault()
     event.currentTarget.setPointerCapture(event.pointerId)
+    const ratio = stageScale()
     dragStart = {
       pointerX: event.clientX,
       pointerY: event.clientY,
       baseX: layout().x,
       baseY: layout().y,
+      scaleX: ratio.x,
+      scaleY: ratio.y,
     }
     setDragging(true)
   }
 
   const moveDrag = (event: PointerEvent) => {
     if (!dragStart) return
-    const nextX = snapCoordinate(dragStart.baseX + (event.clientX - dragStart.pointerX), snapEnabled())
-    const nextY = snapCoordinate(dragStart.baseY + (event.clientY - dragStart.pointerY), snapEnabled())
+    const nextX = snapCoordinate(dragStart.baseX + (event.clientX - dragStart.pointerX) / dragStart.scaleX, snapEnabled())
+    const nextY = snapCoordinate(dragStart.baseY + (event.clientY - dragStart.pointerY) / dragStart.scaleY, snapEnabled())
     settings.appearance.setAsciiLayout({ x: nextX.value, y: nextY.value })
+  }
+
+  const launchDirectScreenPlacement = () => {
+    if (layout().layer === "inline") {
+      settings.appearance.setAsciiLayout({ layer: "global" })
+    }
+    dialog.close()
+    startAsciiScreenPlacement()
+  }
+
+  const moveToCorner = (rx: number, ry: number) => {
+    const w = typeof window !== "undefined" ? window.innerWidth : 1440
+    const h = typeof window !== "undefined" ? window.innerHeight : 900
+    const layer = layout().layer === "inline" ? "global" : layout().layer
+    settings.appearance.setAsciiLayout({
+      layer,
+      x: Math.round(rx * (w * 0.36)),
+      y: Math.round(ry * (h * 0.34)),
+    })
   }
 
   const endDrag = () => {
@@ -166,6 +206,7 @@ export function DialogAsciiEditor(props: { initialTab?: EditorTab }) {
         <div class="ascii-editor-grid">
           <div class="ascii-stage-shell">
             <div
+              ref={stageRef}
               class="ascii-stage-viewport"
               tabIndex={0}
               onKeyDown={handleStageKeyDown}
@@ -188,7 +229,7 @@ export function DialogAsciiEditor(props: { initialTab?: EditorTab }) {
                 data-layer={layout().layer}
                 style={{
                   opacity: String(layout().opacity),
-                  transform: `translate(calc(-50% + ${layout().x * 0.55}px), calc(-50% + ${layout().y * 0.55}px)) scale(${layout().scale}) rotate(${layout().rotate}deg)`,
+                  transform: `translate(calc(-50% + ${layout().x * stageScale().x}px), calc(-50% + ${layout().y * stageScale().y}px)) scale(${layout().scale}) rotate(${layout().rotate}deg)`,
                 }}
                 onPointerDown={startDrag}
                 onPointerMove={moveDrag}
@@ -213,6 +254,9 @@ export function DialogAsciiEditor(props: { initialTab?: EditorTab }) {
                 {language.t("settings.appearance.asciiEditor.dragHint")}
               </span>
               <div class="flex flex-wrap items-center gap-1.5">
+                <Button size="small" variant="contrast" onClick={launchDirectScreenPlacement}>
+                  {language.t("settings.appearance.asciiEditor.dragOnScreen")}
+                </Button>
                 <Button
                   size="small"
                   variant={snapEnabled() ? "neutral" : "ghost"}
@@ -380,19 +424,49 @@ export function DialogAsciiEditor(props: { initialTab?: EditorTab }) {
                   <span class="text-12-medium text-v2-text-text-strong">
                     {language.t("settings.appearance.asciiEditor.layer")}
                   </span>
-                  <div class="grid grid-cols-2 gap-1.5">
-                    <For each={["inline", "floating"] as const}>
+                  <div class="grid grid-cols-1 gap-1">
+                    <For each={["inline", "floating", "global"] as const}>
                       {(mode) => (
-                          <Button
-                            size="small"
-                            variant={layout().layer === mode ? "neutral" : "ghost"}
-                            onClick={() => settings.appearance.setAsciiLayout({ layer: mode })}
-                          >
+                        <Button
+                          size="small"
+                          variant={layout().layer === mode ? "neutral" : "ghost"}
+                          onClick={() => settings.appearance.setAsciiLayout({ layer: mode })}
+                        >
                           {language.t(`settings.appearance.asciiEditor.layer.${mode}`)}
                         </Button>
                       )}
                     </For>
                   </div>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-1">
+                  <Button size="small" variant="ghost" onClick={() => moveToCorner(-1, -1)}>
+                    ↖
+                  </Button>
+                  <Button size="small" variant="ghost" onClick={() => moveToCorner(0, -1)}>
+                    ↑
+                  </Button>
+                  <Button size="small" variant="ghost" onClick={() => moveToCorner(1, -1)}>
+                    ↗
+                  </Button>
+                  <Button size="small" variant="ghost" onClick={() => moveToCorner(-1, 0)}>
+                    ←
+                  </Button>
+                  <Button size="small" variant="ghost" onClick={() => settings.appearance.setAsciiLayout({ x: 0, y: 0 })}>
+                    ·
+                  </Button>
+                  <Button size="small" variant="ghost" onClick={() => moveToCorner(1, 0)}>
+                    →
+                  </Button>
+                  <Button size="small" variant="ghost" onClick={() => moveToCorner(-1, 1)}>
+                    ↙
+                  </Button>
+                  <Button size="small" variant="ghost" onClick={() => moveToCorner(0, 1)}>
+                    ↓
+                  </Button>
+                  <Button size="small" variant="ghost" onClick={() => moveToCorner(1, 1)}>
+                    ↘
+                  </Button>
                 </div>
 
                 <label class="flex flex-col gap-1">
@@ -402,9 +476,9 @@ export function DialogAsciiEditor(props: { initialTab?: EditorTab }) {
                   </div>
                   <input
                     type="range"
-                    min="-450"
-                    max="450"
-                    step="2"
+                    min={-maxX()}
+                    max={maxX()}
+                    step="4"
                     value={layout().x}
                     onInput={(event) => settings.appearance.setAsciiLayout({ x: Number(event.currentTarget.value) })}
                     class="accent-[var(--surface-interactive-base)]"
@@ -418,9 +492,9 @@ export function DialogAsciiEditor(props: { initialTab?: EditorTab }) {
                   </div>
                   <input
                     type="range"
-                    min="-350"
-                    max="350"
-                    step="2"
+                    min={-maxY()}
+                    max={maxY()}
+                    step="4"
                     value={layout().y}
                     onInput={(event) => settings.appearance.setAsciiLayout({ y: Number(event.currentTarget.value) })}
                     class="accent-[var(--surface-interactive-base)]"
@@ -434,8 +508,8 @@ export function DialogAsciiEditor(props: { initialTab?: EditorTab }) {
                   </div>
                   <input
                     type="range"
-                    min="0.4"
-                    max="2.5"
+                    min="0.25"
+                    max="3.5"
                     step="0.05"
                     value={layout().scale}
                     onInput={(event) => settings.appearance.setAsciiLayout({ scale: Number(event.currentTarget.value) })}
@@ -466,8 +540,8 @@ export function DialogAsciiEditor(props: { initialTab?: EditorTab }) {
                   </div>
                   <input
                     type="range"
-                    min="-45"
-                    max="45"
+                    min="-180"
+                    max="180"
                     step="1"
                     value={layout().rotate}
                     onInput={(event) => settings.appearance.setAsciiLayout({ rotate: Number(event.currentTarget.value) })}

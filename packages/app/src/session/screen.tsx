@@ -50,6 +50,13 @@ import { useServer } from "@/runtime/server/current"
 import { reviewGlyphFill, SessionReviewToggle } from "./header/session-header-actions"
 import { createTimelineCache } from "./timeline/cache"
 import { createPanelMotion, holdLandingWidth, panelOpacity, setPanelResizing } from "@/shell/panel-motion"
+import {
+  layoutEditMode,
+  panelLayout,
+  startPointerDrag,
+  updatePanelLayout,
+} from "@/shell/panel-layout-editor"
+import { MainScreenBotsPanel } from "@/bots/home-panel"
 
 export function SessionScreenView(props: { session: SessionModel }) {
   // Link handling for the rest of the screen; each cached timeline provides its own for its session.
@@ -477,20 +484,98 @@ function SessionScreenContent(props: {
     </>
   )
 
+  const layoutCfg = () => panelLayout()
+
   return (
     <>
-      <div class="flex-1 min-h-0 flex flex-col gap-2 px-[var(--shell-inline-inset,8px)] pb-[var(--shell-bottom-inset,8px)] pt-[var(--shell-top-inset,8px)]">
-        <div ref={screen.panel.ref} data-pane-row class="relative flex-1 min-h-0 flex flex-col md:flex-row gap-2">
+      <div
+        class="flex-1 min-h-0 flex gap-2 px-[var(--shell-inline-inset,8px)] pb-[var(--shell-bottom-inset,8px)] pt-[var(--shell-top-inset,8px)]"
+        classList={{ "flex-row-reverse": layoutCfg().botsSide === "right" }}
+      >
+        <Show
+          when={
+            isDesktop() &&
+            (!session.data.isChild() || session.data.info()?.metadata?.threadKind === "bot-chat")
+          }
+        >
+          <MainScreenBotsPanel framed composer={composer.active()?.composer} sessionID={session.identity.sessionID()} />
+        </Show>
+        <div
+          class="flex-1 min-w-0 min-h-0 flex flex-col gap-2"
+          classList={{ "flex-col-reverse": layoutCfg().timelineDock === "top" }}
+        >
+          <div
+            ref={screen.panel.ref}
+            data-pane-row
+            class="relative flex-1 min-h-0 flex flex-col md:flex-row gap-2"
+            classList={{ "md:flex-row-reverse": layoutCfg().sessionOrder === "side-first" }}
+          >
           <div
             ref={chat}
             class="relative z-10 min-w-0 shrink-0 flex flex-col min-h-0 h-full flex-1 md:flex-none"
             data-slot="session-chat-panel"
+            data-layout-editable=""
+            style={
+              layoutCfg().chatOffsetX !== 0 || layoutCfg().chatOffsetY !== 0
+                ? { transform: `translate(${layoutCfg().chatOffsetX}px, ${layoutCfg().chatOffsetY}px)` }
+                : undefined
+            }
             data-scrollbar-hidden={store.timelineScrollbarHidden}
             onPointerMove={revealTimelineScrollbar}
             onPointerDown={revealTimelineScrollbar}
             on:wheel={{ passive: true, handleEvent: revealTimelineScrollbar }}
             onKeyDown={revealTimelineScrollbar}
           >
+            <Show when={layoutEditMode()}>
+              <div class="pointer-events-none absolute inset-x-0 top-2 z-[90] flex justify-center">
+                <div
+                  class="panel-layout-drag-bar pointer-events-auto"
+                  onPointerDown={(event) => {
+                    if (event.target instanceof Element && event.target.closest("button")) return
+                    const startX = layoutCfg().chatOffsetX
+                    const startY = layoutCfg().chatOffsetY
+                    startPointerDrag(event, (dx, dy) =>
+                      updatePanelLayout({ chatOffsetX: startX + dx, chatOffsetY: startY + dy }),
+                    )
+                  }}
+                  onDblClick={() => updatePanelLayout({ chatOffsetX: 0, chatOffsetY: 0 })}
+                >
+                  <Icon name="sliders" size="small" />
+                  <span>
+                    {language.t("layout.editor.chat")} ·{" "}
+                    {layoutCfg().chatWidthMode === "full" ||
+                    (layoutCfg().chatWidthMode === "auto" && layoutCfg().botsSide === "floating")
+                      ? "100%"
+                      : layoutCfg().chatWidthMode === "custom"
+                        ? `${layoutCfg().chatWidth}px`
+                        : language.t("layout.editor.auto")}
+                  </span>
+                  <button
+                    type="button"
+                    class="panel-layout-inline-btn"
+                    data-active={layoutCfg().chatWidthMode === "full" ? "true" : undefined}
+                    onClick={() =>
+                      updatePanelLayout({
+                        chatWidthMode: layoutCfg().chatWidthMode === "full" ? "auto" : "full",
+                      })
+                    }
+                  >
+                    {language.t("layout.editor.full")}
+                  </button>
+                </div>
+              </div>
+              <Show when={!sideVisible()}>
+                <ResizeHandle
+                  class="end-0"
+                  edge="end"
+                  direction="horizontal"
+                  size={layoutCfg().chatWidth}
+                  min={460}
+                  max={1800}
+                  onResize={(width) => updatePanelLayout({ chatWidth: width, chatWidthMode: "custom" })}
+                />
+              </Show>
+            </Show>
             <Show when={!!session.identity.params.id}>
               <SessionPanelFrame raised>
                 <ErrorBoundary fallback={sessionErrorFallback}>{sessionPanelContent()}</ErrorBoundary>
@@ -504,7 +589,8 @@ function SessionScreenContent(props: {
                 selectors in the transcript then restyle every element in it as the side panel starts to close. */}
             <div classList={{ hidden: !screen.panel.resizable() }} onPointerDown={(event) => screen.size.start(event)}>
               <ResizeHandle
-                class="-end-1"
+                class={layoutCfg().sessionOrder === "side-first" ? "-start-1" : "-end-1"}
+                edge={layoutCfg().sessionOrder === "side-first" ? "start" : "end"}
                 direction="horizontal"
                 size={screen.panel.resizedWidth()}
                 min={SESSION_PANEL_WIDTH_MIN}
@@ -522,6 +608,7 @@ function SessionScreenContent(props: {
             <div
               ref={sidePresence}
               data-slot="session-side-panel-presence"
+              data-layout-editable=""
               class={`z-0 min-w-0 h-full overflow-visible ${
                 !sideMotion.present()
                   ? // Out of the row, so a closed panel takes no space or gap.
@@ -617,6 +704,7 @@ function SessionScreenContent(props: {
             </section>
           </div>
         </Show>
+        </div>
       </div>
       <drag.Layer />
     </>

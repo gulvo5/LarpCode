@@ -1990,6 +1990,79 @@ ToolRegistry.register({
   },
 })
 
+ToolRegistry.register({
+  name: "coordinate_bots",
+  render(props) {
+    const data = useData()
+    const i18n = useI18n()
+
+    const assignments = createMemo(() => {
+      const meta = toolMetadata(props.metadata) as Record<string, unknown>
+      if (Array.isArray(meta.assignments)) {
+        return meta.assignments
+          .filter((item): item is Record<string, unknown> => !!item && typeof item === "object")
+          .map((item) => ({
+            bot: typeof item.bot === "string" ? item.bot : "Bot",
+            handle: typeof item.handle === "string" ? item.handle : "",
+            sessionID: typeof item.sessionID === "string" ? item.sessionID : "",
+          }))
+      }
+      const rawInput = props.input as Record<string, unknown>
+      if (Array.isArray(rawInput.assignments)) {
+        return rawInput.assignments
+          .filter((item): item is Record<string, unknown> => !!item && typeof item === "object")
+          .map((item) => ({
+            bot: typeof item.bot === "string" ? item.bot : "Bot",
+            handle: typeof item.bot === "string" ? `@${item.bot.replace(/^@+/, "")}` : "",
+            sessionID: typeof item.sessionID === "string" ? item.sessionID : "",
+          }))
+      }
+      return []
+    })
+
+    return (
+      <BasicTool
+        icon="task"
+        status={props.status}
+        defaultOpen
+        trigger={{
+          title: i18n.t("ui.tool.agent.default"),
+          subtitle: `${assignments().length} bot(s)`,
+        }}
+      >
+        <div class="flex flex-col gap-1.5 py-1">
+          <For each={assignments()}>
+            {(row) => {
+              const running = () => !!row.sessionID && (data.store.session_status[row.sessionID]?.type ?? "idle") !== "idle"
+              return (
+                <button
+                  type="button"
+                  disabled={!row.sessionID || !data.navigateToSession}
+                  onClick={() => row.sessionID && data.navigateToSession?.(row.sessionID)}
+                  class="flex items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-[12px] bg-v2-background-bg-layer-02 hover:bg-v2-background-bg-layer-03 transition-colors disabled:opacity-65"
+                >
+                  <span class="flex items-center gap-2 min-w-0">
+                    <Show when={running()}>
+                      <SessionProgressIndicatorV2 />
+                    </Show>
+                    <span class="font-medium text-v2-text-text-strong truncate">{row.bot}</span>
+                    <Show when={row.handle}>
+                      <span class="text-v2-text-text-faint truncate">{row.handle}</span>
+                    </Show>
+                  </span>
+                  <Show when={row.sessionID}>
+                    <Icon name="chevron-right" size="small" />
+                  </Show>
+                </button>
+              )
+            }}
+          </For>
+        </div>
+      </BasicTool>
+    )
+  },
+})
+
 export function ConsoleOutput(props: { command?: string; output: string }) {
   const i18n = useI18n()
 

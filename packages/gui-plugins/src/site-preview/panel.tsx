@@ -4,14 +4,18 @@ import {
   activeDockedSite,
   activeDockedSiteId,
   dockedSitesForSession,
+  isWidgetPinned,
+  pinWidgetToSidebar,
+  pinnedWidgets,
   selectDockedSite,
   undockSiteFromSidebar,
+  unpinWidgetFromSidebar,
 } from "@opencode/session-ui/site-preview"
 import { usePlugin } from "@opencode/plugin/gui"
 import { createMemo, Show } from "solid-js"
 import type SitePreview from "./index"
 
-/** Renders the session's docked AI-generated websites inside the BrowserWindow showcase frame. */
+/** Renders the session's docked AI-generated websites & globally pinned widgets inside the BrowserWindow showcase frame. */
 export default function SitePreviewPanel(props: {
   readonly sessionID: string
   readonly onCollapseSidebar: () => void
@@ -19,14 +23,23 @@ export default function SitePreviewPanel(props: {
 }) {
   const ctx = usePlugin<typeof SitePreview>()
 
-  const sites = createMemo(() => dockedSitesForSession(props.sessionID))
+  const sites = createMemo(() => {
+    const docked = dockedSitesForSession(props.sessionID)
+    const pinned = pinnedWidgets()
+    const seen = new Set(docked.map((item) => item.id))
+    return [...docked, ...pinned.filter((item) => !seen.has(item.id))]
+  })
   const activeId = createMemo(() => activeDockedSiteId(props.sessionID))
-  const activeSite = createMemo(() => activeDockedSite(props.sessionID))
+  const activeSite = createMemo(() => {
+    const list = sites()
+    const id = activeId()
+    return (id ? list.find((item) => item.id === id) : undefined) ?? activeDockedSite(props.sessionID) ?? list[0]
+  })
 
   const activeIndex = createMemo(() => {
-    const id = activeId()
+    const current = activeSite()
     const list = sites()
-    const idx = id ? list.findIndex((item) => item.id === id) : -1
+    const idx = current ? list.findIndex((item) => item.id === current.id) : -1
     return idx >= 0 ? idx : 0
   })
 
@@ -43,9 +56,23 @@ export default function SitePreviewPanel(props: {
     const site = activeSite()
     if (!site) return
     undockSiteFromSidebar(props.sessionID, site.id)
-    if (dockedSitesForSession(props.sessionID).length === 0) {
+    unpinWidgetFromSidebar(site.id)
+    if (sites().length <= 1) {
       props.onEmpty()
     }
+  }
+
+  const toggleActivePin = () => {
+    const site = activeSite()
+    if (!site) return
+    if (isWidgetPinned(site.id)) {
+      unpinWidgetFromSidebar(site.id)
+      if (dockedSitesForSession(props.sessionID).length === 0 && pinnedWidgets().length === 0) {
+        props.onEmpty()
+      }
+      return
+    }
+    pinWidgetToSidebar(site, props.sessionID)
   }
 
   return (
@@ -77,6 +104,10 @@ export default function SitePreviewPanel(props: {
           loader
           controls
           showResponsiveToggle
+          pinned={activeSite() ? isWidgetPinned(activeSite()!.id) : false}
+          pinLabel={ctx.t("actions.pin")}
+          unpinLabel={ctx.t("actions.unpin")}
+          onTogglePin={toggleActivePin}
           restoreLabel={ctx.t("actions.restoreChat")}
           collapseLabel={ctx.t("actions.collapsePanel")}
           copyLabel={ctx.t("actions.copyHtml")}

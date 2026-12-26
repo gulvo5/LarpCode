@@ -27,6 +27,7 @@ type DesktopFileAPI = Pick<
   | "ensureOllamaReady"
   | "pullLocalModel"
   | "importLocalGgufModel"
+  | "ensureLocalModelReady"
   | "deleteLocalOllamaModel"
   | "getLocalAiTaskStatus"
   | "cancelLocalAiTask"
@@ -161,6 +162,9 @@ export function createDesktopFiles(api: DesktopFileAPI, os: DesktopOS) {
     },
     importLocalGgufModel(input: { filePath: string; modelName?: string; ollamaUrl?: string }) {
       return api.importLocalGgufModel(input)
+    },
+    ensureLocalModelReady(input: Parameters<DesktopFileAPI["ensureLocalModelReady"]>[0]) {
+      return api.ensureLocalModelReady(input)
     },
     deleteLocalOllamaModel(input: { modelTag: string; ollamaUrl?: string }) {
       return api.deleteLocalOllamaModel(input)

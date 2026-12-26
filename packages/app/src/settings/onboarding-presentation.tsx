@@ -281,7 +281,6 @@ function FullscreenOnboardingPresentation() {
   const memoryEnabled = () => settings.memory.enabled()
   const memoryAutoCapture = () => settings.memory.autoCapture()
   const shareProfileWithAi = () => settings.profile.includeInPrompt()
-  const dynamicNotchEnabled = () => settings.appearance.dynamicNotch()
 
   const backgroundState = () => settings.appearance.background()
   const backgroundKind = () => backgroundState().kind
@@ -291,10 +290,6 @@ function FullscreenOnboardingPresentation() {
 
   const toggleMemory = (value: boolean) => {
     settings.memory.answerOnboarding(value)
-  }
-
-  const toggleDynamicNotch = (value: boolean) => {
-    settings.appearance.setDynamicNotch(value)
   }
 
   const setQuickBackground = (kind: AppearanceBackgroundKind) => {
@@ -323,7 +318,6 @@ function FullscreenOnboardingPresentation() {
     toggleMemory(true)
     settings.memory.setAutoCapture(true)
     settings.profile.setIncludeInPrompt(true)
-    toggleDynamicNotch(true)
 
     if (backgroundKind() === "none") setQuickBackground("aurora")
     toggleChatBubbles(true)
@@ -348,14 +342,6 @@ function FullscreenOnboardingPresentation() {
       description: language.t("onboarding.presentation.feature.memory.description"),
       checked: memoryEnabled,
       onToggle: toggleMemory,
-    },
-    {
-      id: "dynamicNotch",
-      icon: "waveform",
-      title: language.t("onboarding.presentation.feature.dynamicNotch.title"),
-      description: language.t("onboarding.presentation.feature.dynamicNotch.description"),
-      checked: dynamicNotchEnabled,
-      onToggle: toggleDynamicNotch,
     },
     {
       id: "background",
@@ -869,98 +855,6 @@ function FullscreenOnboardingPresentation() {
                                   onChange={(checked) => settings.profile.setIncludeInPrompt(checked)}
                                 />
                               </label>
-                            </div>
-                          </div>
-                        </Match>
-
-                        <Match when={activeFeature() === "dynamicNotch"}>
-                          <div class="flex flex-col gap-3">
-                            <div class="welcome-notch-demo-stage" data-notch={dynamicNotchEnabled() ? "true" : undefined}>
-                              <div class="welcome-notch-mock-bar">
-                                <div class="welcome-notch-mock-tabs">
-                                  <span class="welcome-notch-mock-tab" data-active="true">
-                                    dev
-                                  </span>
-                                  <span class="welcome-notch-mock-tab">app</span>
-                                </div>
-
-                                <Show when={dynamicNotchEnabled()}>
-                                  <button
-                                    type="button"
-                                    class="welcome-notch-preview-island"
-                                    onClick={() => toggleDynamicNotch(false)}
-                                    title={language.t("onboarding.presentation.feature.dynamicNotch.modeNotch")}
-                                  >
-                                    <span class="welcome-notch-preview-dots" aria-hidden="true">
-                                      ⠿
-                                    </span>
-                                    <span class="welcome-notch-preview-text">{language.t("activity.phase.editing")}</span>
-                                  </button>
-                                </Show>
-
-                                <div class="welcome-notch-mock-right">
-                                  <Show when={!dynamicNotchEnabled()}>
-                                    <button
-                                      type="button"
-                                      class="welcome-notch-preview-pill"
-                                      onClick={() => toggleDynamicNotch(true)}
-                                      title={language.t("onboarding.presentation.feature.dynamicNotch.modeClassic")}
-                                    >
-                                      <span class="welcome-notch-preview-dots" aria-hidden="true">
-                                        ⠿
-                                      </span>
-                                      <span class="welcome-notch-preview-text">{language.t("activity.phase.editing")}</span>
-                                    </button>
-                                  </Show>
-                                  <span class="welcome-notch-mock-avatar" aria-hidden="true">
-                                    {profileInitials(displayName())}
-                                  </span>
-                                </div>
-                              </div>
-
-                              <div class="welcome-notch-preview-canvas">
-                                <div class="welcome-notch-preview-caption">
-                                  <span class="text-13-semibold text-v2-text-text-strong">
-                                    {dynamicNotchEnabled()
-                                      ? language.t("onboarding.presentation.feature.dynamicNotch.modeNotch")
-                                      : language.t("onboarding.presentation.feature.dynamicNotch.modeClassic")}
-                                  </span>
-                                  <span class="text-12-regular text-v2-text-text-muted">
-                                    {dynamicNotchEnabled()
-                                      ? language.t("onboarding.presentation.feature.dynamicNotch.previewOn")
-                                      : language.t("onboarding.presentation.feature.dynamicNotch.previewOff")}
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-
-                            <div class="welcome-subcontrols">
-                              <div class="welcome-preset-strip">
-                                <span class="text-12-medium text-v2-text-text-muted">
-                                  {language.t("onboarding.presentation.feature.dynamicNotch.modeLabel")}
-                                </span>
-                                <div class="welcome-bg-preset-row">
-                                  <button
-                                    type="button"
-                                    class="profile-chip"
-                                    data-active={dynamicNotchEnabled() ? "true" : undefined}
-                                    onClick={() => toggleDynamicNotch(true)}
-                                  >
-                                    {language.t("onboarding.presentation.feature.dynamicNotch.modeNotch")}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    class="profile-chip"
-                                    data-active={!dynamicNotchEnabled() ? "true" : undefined}
-                                    onClick={() => toggleDynamicNotch(false)}
-                                  >
-                                    {language.t("onboarding.presentation.feature.dynamicNotch.modeClassic")}
-                                  </button>
-                                </div>
-                                <span class="text-11-regular text-v2-text-text-faint">
-                                  {language.t("onboarding.presentation.feature.dynamicNotch.hint")}
-                                </span>
-                              </div>
                             </div>
                           </div>
                         </Match>

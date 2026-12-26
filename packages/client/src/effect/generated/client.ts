@@ -301,6 +301,63 @@ import type {
   ExperimentalMachineAddOutput,
   ExperimentalMachineRemoveInput,
   ExperimentalMachineRemoveOutput,
+  ExperimentalBotListOutput,
+  ExperimentalBotPresetsOutput,
+  ExperimentalBotCreateInput,
+  ExperimentalBotCreateOutput,
+  ExperimentalBotUpdateInput,
+  ExperimentalBotUpdateOutput,
+  ExperimentalBotRemoveInput,
+  ExperimentalBotRemoveOutput,
+  ExperimentalBotInstallPresetInput,
+  ExperimentalBotInstallPresetOutput,
+  ExperimentalBotInstallTeamOutput,
+  ExperimentalBotTeamMemoryGetOutput,
+  ExperimentalBotTeamMemorySetInput,
+  ExperimentalBotTeamMemorySetOutput,
+  ExperimentalBotExportYamlOutput,
+  ExperimentalBotImportYamlInput,
+  ExperimentalBotImportYamlOutput,
+  ExperimentalBotGroupSetInput,
+  ExperimentalBotGroupSetOutput,
+  ExperimentalBotReactInput,
+  ExperimentalBotReactOutput,
+  ExperimentalBotTtsInput,
+  ExperimentalBotTtsOutput,
+  ExperimentalBotTtsVoicesInput,
+  ExperimentalBotTtsVoicesOutput,
+  ExperimentalBotLocalTtsStatusInput,
+  ExperimentalBotLocalTtsStatusOutput,
+  ExperimentalBotLocalTtsInstallInput,
+  ExperimentalBotLocalTtsInstallOutput,
+  ExperimentalBotLocalTtsConfigInput,
+  ExperimentalBotLocalTtsConfigOutput,
+  ExperimentalBotLocalTtsRemoveInput,
+  ExperimentalBotLocalTtsRemoveOutput,
+  ExperimentalBotGroupCreateInput,
+  ExperimentalBotGroupCreateOutput,
+  ExperimentalBotGroupPromptInput,
+  ExperimentalBotGroupPromptOutput,
+  ExperimentalBotThreadInput,
+  ExperimentalBotThreadOutput,
+  ExperimentalProjectBackupInput,
+  ExperimentalProjectBackupOutput,
+  ExperimentalSkillCatalogInput,
+  ExperimentalSkillCatalogOutput,
+  ExperimentalSkillInstallInput,
+  ExperimentalSkillInstallOutput,
+  ExperimentalSkillRemoveInput,
+  ExperimentalSkillRemoveOutput,
+  ExperimentalCollabStateInput,
+  ExperimentalCollabStateOutput,
+  ExperimentalCollabCreateInput,
+  ExperimentalCollabCreateOutput,
+  ExperimentalCollabJoinInput,
+  ExperimentalCollabJoinOutput,
+  ExperimentalCollabPresenceInput,
+  ExperimentalCollabPresenceOutput,
+  ExperimentalCollabLeaveInput,
+  ExperimentalCollabLeaveOutput,
   ExperimentalLocalUsageLocalOutput,
   ExperimentalLocalUsageExportOutput,
   ExperimentalLocalUsageResetInput,
@@ -391,7 +448,9 @@ const EndpointServerPair = (raw: RawClient["server.server"]) => () =>
 
 const EndpointServerConnect = (raw: RawClient["server.server"]) => (input: ServerConnectInput) =>
   preserveEffect<ServerConnectOutput>()(
-    raw["server.connect"]({ params: { code: input["code"] } }).pipe(Effect.mapError(mapClientError)),
+    raw["server.connect"]({ params: { code: input["code"] }, query: { redirect: input["redirect"] } }).pipe(
+      Effect.mapError(mapClientError),
+    ),
   )
 
 const adaptGroupServer = (raw: RawClient["server.server"]) => ({
@@ -1906,6 +1965,386 @@ const EndpointExperimentalMachineRemove =
       raw["machine.remove"]({ params: { name: input["name"] } }).pipe(Effect.mapError(mapClientError)),
     )
 
+const EndpointExperimentalBotList = (raw: RawClient["server.experimental"]) => () =>
+  preserveEffect<ExperimentalBotListOutput>()(
+    raw["bot.list"]({}).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExperimentalBotPresets = (raw: RawClient["server.experimental"]) => () =>
+  preserveEffect<ExperimentalBotPresetsOutput>()(
+    raw["bot.presets"]({}).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExperimentalBotCreate = (raw: RawClient["server.experimental"]) => (input: ExperimentalBotCreateInput) =>
+  preserveEffect<ExperimentalBotCreateOutput>()(
+    raw["bot.create"]({
+      payload: {
+        id: input["id"],
+        name: input["name"],
+        handle: input["handle"],
+        role: input["role"],
+        description: input["description"],
+        instructions: input["instructions"],
+        model: input["model"],
+        color: input["color"],
+        avatar: input["avatar"],
+        mood: input["mood"],
+        voice: input["voice"],
+        permissionMode: input["permissionMode"],
+        mode: input["mode"],
+        chiefOfStaff: input["chiefOfStaff"],
+        memory: input["memory"],
+        presetID: input["presetID"],
+        steps: input["steps"],
+      },
+    }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExperimentalBotUpdate = (raw: RawClient["server.experimental"]) => (input: ExperimentalBotUpdateInput) =>
+  preserveEffect<ExperimentalBotUpdateOutput>()(
+    raw["bot.update"]({
+      params: { botID: input["botID"] },
+      payload: {
+        name: input["name"],
+        handle: input["handle"],
+        role: input["role"],
+        description: input["description"],
+        instructions: input["instructions"],
+        model: input["model"],
+        clearModel: input["clearModel"],
+        color: input["color"],
+        avatar: input["avatar"],
+        mood: input["mood"],
+        voice: input["voice"],
+        clearVoice: input["clearVoice"],
+        permissionMode: input["permissionMode"],
+        mode: input["mode"],
+        chiefOfStaff: input["chiefOfStaff"],
+        memory: input["memory"],
+        steps: input["steps"],
+      },
+    }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExperimentalBotRemove = (raw: RawClient["server.experimental"]) => (input: ExperimentalBotRemoveInput) =>
+  preserveEffect<ExperimentalBotRemoveOutput>()(
+    raw["bot.remove"]({ params: { botID: input["botID"] } }).pipe(Effect.mapError(mapClientError)),
+  )
+
+const EndpointExperimentalBotInstallPreset =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalBotInstallPresetInput) =>
+    preserveEffect<ExperimentalBotInstallPresetOutput>()(
+      raw["bot.installPreset"]({ params: { presetID: input["presetID"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalBotInstallTeam = (raw: RawClient["server.experimental"]) => () =>
+  preserveEffect<ExperimentalBotInstallTeamOutput>()(
+    raw["bot.installTeam"]({}).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExperimentalBotTeamMemoryGet = (raw: RawClient["server.experimental"]) => () =>
+  preserveEffect<ExperimentalBotTeamMemoryGetOutput>()(
+    raw["bot.teamMemoryGet"]({}).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExperimentalBotTeamMemorySet =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalBotTeamMemorySetInput) =>
+    preserveEffect<ExperimentalBotTeamMemorySetOutput>()(
+      raw["bot.teamMemorySet"]({ payload: { content: input["content"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalBotExportYaml = (raw: RawClient["server.experimental"]) => () =>
+  preserveEffect<ExperimentalBotExportYamlOutput>()(
+    raw["bot.exportYaml"]({}).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExperimentalBotImportYaml =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalBotImportYamlInput) =>
+    preserveEffect<ExperimentalBotImportYamlOutput>()(
+      raw["bot.importYaml"]({ payload: { yaml: input["yaml"], mode: input["mode"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalBotGroupSet =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalBotGroupSetInput) =>
+    preserveEffect<ExperimentalBotGroupSetOutput>()(
+      raw["bot.groupSet"]({
+        payload: {
+          sessionID: input["sessionID"],
+          name: input["name"],
+          mode: input["mode"],
+          members: input["members"],
+          paused: input["paused"],
+          addMember: input["addMember"],
+          removeMember: input["removeMember"],
+          pauseBot: input["pauseBot"],
+          resumeBot: input["resumeBot"],
+        },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalBotReact = (raw: RawClient["server.experimental"]) => (input: ExperimentalBotReactInput) =>
+  preserveEffect<ExperimentalBotReactOutput>()(
+    raw["bot.react"]({
+      payload: {
+        sessionID: input["sessionID"],
+        messageID: input["messageID"],
+        emoji: input["emoji"],
+        author: input["author"],
+      },
+    }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExperimentalBotTts = (raw: RawClient["server.experimental"]) => (input: ExperimentalBotTtsInput) =>
+  preserveEffect<ExperimentalBotTtsOutput>()(
+    raw["bot.tts"]({ payload: { text: input["text"], botID: input["botID"], voiceConfig: input["voiceConfig"] } }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExperimentalBotTtsVoices =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalBotTtsVoicesInput) =>
+    preserveEffect<ExperimentalBotTtsVoicesOutput>()(
+      raw["bot.ttsVoices"]({
+        payload: {
+          engine: input["engine"],
+          botID: input["botID"],
+          endpoint: input["endpoint"],
+          apiKey: input["apiKey"],
+        },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalBotLocalTtsStatus =
+  (raw: RawClient["server.experimental"]) => (input?: ExperimentalBotLocalTtsStatusInput) =>
+    preserveEffect<ExperimentalBotLocalTtsStatusOutput>()(
+      raw["bot.localTtsStatus"]({ query: { extended: input?.["extended"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalBotLocalTtsInstall =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalBotLocalTtsInstallInput) =>
+    preserveEffect<ExperimentalBotLocalTtsInstallOutput>()(
+      raw["bot.localTtsInstall"]({
+        payload: {
+          mode: input["mode"],
+          modelID: input["modelID"],
+          autoConfigureBots: input["autoConfigureBots"],
+          overwriteCloudBots: input["overwriteCloudBots"],
+        },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalBotLocalTtsConfig =
+  (raw: RawClient["server.experimental"]) => (input?: ExperimentalBotLocalTtsConfigInput) =>
+    preserveEffect<ExperimentalBotLocalTtsConfigOutput>()(
+      raw["bot.localTtsConfig"]({
+        payload: {
+          autoDownload: input?.["autoDownload"],
+          defaultVoice: input?.["defaultVoice"],
+          applyToBots: input?.["applyToBots"],
+          overwriteCloudBots: input?.["overwriteCloudBots"],
+        },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalBotLocalTtsRemove =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalBotLocalTtsRemoveInput) =>
+    preserveEffect<ExperimentalBotLocalTtsRemoveOutput>()(
+      raw["bot.localTtsRemove"]({ payload: { modelID: input["modelID"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalBotGroupCreate =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalBotGroupCreateInput) =>
+    preserveEffect<ExperimentalBotGroupCreateOutput>()(
+      raw["bot.groupCreate"]({
+        payload: { directory: input["directory"], name: input["name"], mode: input["mode"], members: input["members"] },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalBotGroupPrompt =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalBotGroupPromptInput) =>
+    preserveEffect<ExperimentalBotGroupPromptOutput>()(
+      raw["bot.groupPrompt"]({
+        payload: { sessionID: input["sessionID"], text: input["text"], bots: input["bots"], author: input["author"] },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalBotThread = (raw: RawClient["server.experimental"]) => (input: ExperimentalBotThreadInput) =>
+  preserveEffect<ExperimentalBotThreadOutput>()(
+    raw["bot.thread"]({
+      payload: {
+        parentSessionID: input["parentSessionID"],
+        botID: input["botID"],
+        createIfMissing: input["createIfMissing"],
+      },
+    }).pipe(
+      Effect.mapError(mapClientError),
+      Effect.map((value) => value.data),
+    ),
+  )
+
+const EndpointExperimentalProjectBackup =
+  (raw: RawClient["server.experimental"]) => (input?: ExperimentalProjectBackupInput) =>
+    preserveEffect<ExperimentalProjectBackupOutput>()(
+      raw["project.backup"]({
+        query: { location: input?.["location"] },
+        payload: { directory: input?.["directory"], label: input?.["label"] },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalSkillCatalog =
+  (raw: RawClient["server.experimental"]) => (input?: ExperimentalSkillCatalogInput) =>
+    preserveEffect<ExperimentalSkillCatalogOutput>()(
+      raw["skill.catalog"]({
+        query: { location: input?.["location"], q: input?.["q"], registry: input?.["registry"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalSkillInstall =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalSkillInstallInput) =>
+    preserveEffect<ExperimentalSkillInstallOutput>()(
+      raw["skill.install"]({
+        query: { location: input["location"] },
+        payload: {
+          id: input["id"],
+          source: input["source"],
+          skillId: input["skillId"],
+          name: input["name"],
+          scope: input["scope"],
+          rawUrl: input["rawUrl"],
+        },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalSkillRemove =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalSkillRemoveInput) =>
+    preserveEffect<ExperimentalSkillRemoveOutput>()(
+      raw["skill.remove"]({
+        query: { location: input["location"] },
+        payload: { id: input["id"], path: input["path"] },
+      }).pipe(Effect.mapError(mapClientError)),
+    )
+
+const EndpointExperimentalCollabState =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalCollabStateInput) =>
+    preserveEffect<ExperimentalCollabStateOutput>()(
+      raw["collab.state"]({ params: { sessionID: input["sessionID"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalCollabCreate =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalCollabCreateInput) =>
+    preserveEffect<ExperimentalCollabCreateOutput>()(
+      raw["collab.create"]({
+        payload: { sessionID: input["sessionID"], hostName: input["hostName"], hostColor: input["hostColor"] },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalCollabJoin =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalCollabJoinInput) =>
+    preserveEffect<ExperimentalCollabJoinOutput>()(
+      raw["collab.join"]({
+        payload: { sessionID: input["sessionID"], roomId: input["roomId"], name: input["name"], color: input["color"] },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalCollabPresence =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalCollabPresenceInput) =>
+    preserveEffect<ExperimentalCollabPresenceOutput>()(
+      raw["collab.presence"]({
+        payload: {
+          sessionID: input["sessionID"],
+          participantId: input["participantId"],
+          typing: input["typing"],
+          name: input["name"],
+          color: input["color"],
+        },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
+const EndpointExperimentalCollabLeave =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalCollabLeaveInput) =>
+    preserveEffect<ExperimentalCollabLeaveOutput>()(
+      raw["collab.leave"]({ payload: { sessionID: input["sessionID"], participantId: input["participantId"] } }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
 const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
   persistentPty: {
     read: EndpointExperimentalPersistentPtyRead(raw),
@@ -1953,6 +2392,43 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
     list: EndpointExperimentalMachineList(raw),
     add: EndpointExperimentalMachineAdd(raw),
     remove: EndpointExperimentalMachineRemove(raw),
+  },
+  bot: {
+    list: EndpointExperimentalBotList(raw),
+    presets: EndpointExperimentalBotPresets(raw),
+    create: EndpointExperimentalBotCreate(raw),
+    update: EndpointExperimentalBotUpdate(raw),
+    remove: EndpointExperimentalBotRemove(raw),
+    installPreset: EndpointExperimentalBotInstallPreset(raw),
+    installTeam: EndpointExperimentalBotInstallTeam(raw),
+    teamMemoryGet: EndpointExperimentalBotTeamMemoryGet(raw),
+    teamMemorySet: EndpointExperimentalBotTeamMemorySet(raw),
+    exportYaml: EndpointExperimentalBotExportYaml(raw),
+    importYaml: EndpointExperimentalBotImportYaml(raw),
+    groupSet: EndpointExperimentalBotGroupSet(raw),
+    react: EndpointExperimentalBotReact(raw),
+    tts: EndpointExperimentalBotTts(raw),
+    ttsVoices: EndpointExperimentalBotTtsVoices(raw),
+    localTtsStatus: EndpointExperimentalBotLocalTtsStatus(raw),
+    localTtsInstall: EndpointExperimentalBotLocalTtsInstall(raw),
+    localTtsConfig: EndpointExperimentalBotLocalTtsConfig(raw),
+    localTtsRemove: EndpointExperimentalBotLocalTtsRemove(raw),
+    groupCreate: EndpointExperimentalBotGroupCreate(raw),
+    groupPrompt: EndpointExperimentalBotGroupPrompt(raw),
+    thread: EndpointExperimentalBotThread(raw),
+  },
+  project: { backup: EndpointExperimentalProjectBackup(raw) },
+  skill: {
+    catalog: EndpointExperimentalSkillCatalog(raw),
+    install: EndpointExperimentalSkillInstall(raw),
+    remove: EndpointExperimentalSkillRemove(raw),
+  },
+  collab: {
+    state: EndpointExperimentalCollabState(raw),
+    create: EndpointExperimentalCollabCreate(raw),
+    join: EndpointExperimentalCollabJoin(raw),
+    presence: EndpointExperimentalCollabPresence(raw),
+    leave: EndpointExperimentalCollabLeave(raw),
   },
 })
 

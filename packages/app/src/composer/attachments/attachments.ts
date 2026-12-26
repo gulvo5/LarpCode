@@ -6,7 +6,7 @@ import { uuid } from "@opencode/util/uuid"
 import type { ComposerPrompt } from "../types"
 import type { ImageAttachmentPart, PathAttachmentPart } from "../state"
 import type { AttachmentDestination } from "./destination"
-import { uploads } from "./uploads"
+import { uploads, recordDroppedFileProgress } from "./uploads"
 
 type PromptTarget = {
   /** The draft the prompt belongs to, which owns uploads started for it across composer remounts. */
@@ -228,7 +228,11 @@ export function createComposerAttachments(
 
     const files = event.dataTransfer?.files
 
-    if (files) await addAttachments(Array.from(files))
+    if (files) {
+      const list = Array.from(files)
+      list.slice(-3).forEach((file) => recordDroppedFileProgress(file.name))
+      await addAttachments(list)
+    }
   }
 
   onMount(() => {

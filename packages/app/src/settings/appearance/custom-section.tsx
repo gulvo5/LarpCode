@@ -21,6 +21,7 @@ import {
   type ChatBubbleStyle,
   type CustomThemeSetting,
 } from "@/settings/model"
+import { SettingsAppearanceDrawer } from "@/settings/appearance/drawer"
 import { SettingsList } from "@/settings/list"
 import { SettingsRow } from "@/settings/row"
 import { formatCssUrl, isProceduralBackground, sanitizeBackgroundImageUrl } from "@/shell/background"
@@ -268,6 +269,16 @@ export function CustomAppearanceSection() {
         current.border ||
         current.radius !== undefined,
     )
+  })
+
+  const activeColorsPreview = createMemo(() => {
+    const current = customTheme()
+    const dark = isDark()
+    return {
+      surface: current.surface ?? (dark ? "#141417" : "#f6f5f1"),
+      accent: current.accent ?? (dark ? "#38bdf8" : "#2563eb"),
+      text: current.text ?? (dark ? "#f1ece8" : "#18181b"),
+    }
   })
 
   const colorFields = createMemo<readonly ColorFieldSpec[]>(() => [
@@ -905,10 +916,26 @@ export function CustomAppearanceSection() {
       </div>
 
       <div class="settings-section settings-appearance-extra-section">
-        <h3 class="settings-section-title">{language.t("settings.appearance.customTheme.section")}</h3>
-        <SettingsList>
-          <SettingsRow
-            title={language.t("settings.appearance.customTheme.presets.title")}
+        <SettingsAppearanceDrawer
+          title={language.t("settings.appearance.customTheme.section")}
+          description={language.t("settings.appearance.customTheme.drawerDescription")}
+          summary={
+            hasCustomColors()
+              ? language.t("settings.appearance.customTheme.drawerCustom")
+              : language.t("settings.appearance.customTheme.drawerDefault")
+          }
+          meta={
+            <span class="settings-preset-swatches" aria-hidden="true">
+              <span class="settings-preset-dot" style={{ background: activeColorsPreview().surface }} />
+              <span class="settings-preset-dot" style={{ background: activeColorsPreview().accent }} />
+              <span class="settings-preset-dot" style={{ background: activeColorsPreview().text }} />
+            </span>
+          }
+          action="settings-colors-drawer"
+        >
+          <SettingsList>
+            <SettingsRow
+              title={language.t("settings.appearance.customTheme.presets.title")}
             description={language.t("settings.appearance.customTheme.presets.description")}
             align="start"
           >
@@ -1051,42 +1078,6 @@ export function CustomAppearanceSection() {
           </SettingsRow>
 
           <SettingsRow
-            title={language.t("settings.appearance.sessionHud.title")}
-            description={language.t("settings.appearance.sessionHud.description")}
-          >
-            <div data-action="settings-session-hud">
-              <Switch
-                checked={settings.appearance.sessionHud()}
-                onChange={(checked) => settings.appearance.setSessionHud(checked)}
-              />
-            </div>
-          </SettingsRow>
-
-          <SettingsRow
-            title={language.t("settings.appearance.dynamicNotch.title")}
-            description={language.t("settings.appearance.dynamicNotch.description")}
-          >
-            <div data-action="settings-dynamic-notch">
-              <Switch
-                checked={settings.appearance.dynamicNotch()}
-                onChange={(checked) => settings.appearance.setDynamicNotch(checked)}
-              />
-            </div>
-          </SettingsRow>
-
-          <SettingsRow
-            title={language.t("settings.appearance.zenMode.title")}
-            description={language.t("settings.appearance.zenMode.description")}
-          >
-            <div data-action="settings-zen-mode">
-              <Switch
-                checked={settings.appearance.zenMode()}
-                onChange={(checked) => settings.appearance.setZenMode(checked)}
-              />
-            </div>
-          </SettingsRow>
-
-          <SettingsRow
             title={language.t("settings.appearance.bundle.title")}
             description={language.t("settings.appearance.bundle.description")}
           >
@@ -1160,6 +1151,36 @@ export function CustomAppearanceSection() {
               </Button>
             </SettingsRow>
           </Show>
+          </SettingsList>
+        </SettingsAppearanceDrawer>
+      </div>
+
+      <div class="settings-section settings-appearance-extra-section">
+        <h3 class="settings-section-title">{language.t("settings.appearance.workspace.section")}</h3>
+        <SettingsList>
+          <SettingsRow
+            title={language.t("settings.appearance.sessionHud.title")}
+            description={language.t("settings.appearance.sessionHud.description")}
+          >
+            <div data-action="settings-session-hud">
+              <Switch
+                checked={settings.appearance.sessionHud()}
+                onChange={(checked) => settings.appearance.setSessionHud(checked)}
+              />
+            </div>
+          </SettingsRow>
+
+          <SettingsRow
+            title={language.t("settings.appearance.zenMode.title")}
+            description={language.t("settings.appearance.zenMode.description")}
+          >
+            <div data-action="settings-zen-mode">
+              <Switch
+                checked={settings.appearance.zenMode()}
+                onChange={(checked) => settings.appearance.setZenMode(checked)}
+              />
+            </div>
+          </SettingsRow>
         </SettingsList>
       </div>
     </>

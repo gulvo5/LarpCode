@@ -3,6 +3,8 @@ export * as EventManifest from "./event-manifest.js"
 import { Schema } from "effect"
 import { Agent } from "./agent.js"
 import { Artifact } from "./artifact.js"
+import { Bot } from "./bot.js"
+import { Collab } from "./collab.js"
 import { Command } from "./command.js"
 import { Config } from "./config.js"
 import { Credential } from "./credential.js"
@@ -69,6 +71,8 @@ const featureDefinitions = Event.inventory(
   ...Form.Event.Definitions,
   ...WebSearch.Event.Definitions,
   ...Artifact.Event.Definitions,
+  ...Bot.Event.Definitions,
+  ...Collab.Event.Definitions,
 )
 
 export const ServerDefinitions = Event.inventory(

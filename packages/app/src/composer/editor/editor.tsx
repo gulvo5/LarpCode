@@ -23,17 +23,19 @@ import { FileIcon } from "@opencode/ui/file-icon"
 import { Icon } from "@opencode/ui/icon"
 import { IconButton } from "@opencode/ui/icon-button"
 import { Loader } from "@opencode/ui/loader"
+import { GooeyPlusMenu, MagneticSlider } from "@opencode/ui/transitions"
 import { ProviderModelIcon } from "@/providers/models/provider-group"
 import { useI18n } from "@opencode/ui/context/i18n"
 import { Button } from "@opencode/ui/button"
 import { Keybind } from "@opencode/ui/keybind"
 import { Menu } from "@opencode/ui/menu"
 import { MenuScroll } from "@opencode/ui/menu-scroll"
+import { Popover } from "@opencode/ui/popover"
 import { Tooltip } from "@opencode/ui/tooltip"
 import { AttachmentCard } from "@opencode/session-ui/attachment-card"
 import { useMarkdown } from "@opencode/session-ui/context/markdown"
 import { ProgressCircle } from "@opencode/ui/progress-circle"
-import type { Upload } from "../attachments/uploads"
+import { recentDroppedFiles, type Upload } from "../attachments/uploads"
 import { CommentCard, commentCardTarget, quoteTooltip } from "@opencode/session-ui/comment-card"
 import { typeLabel } from "@opencode/session-ui/message-file"
 import { getFilename } from "@opencode/util/path"
@@ -97,6 +99,8 @@ export type ComposerEditorProps = {
   modelControlsVisible?: boolean
   attachKeybind?: string[]
   attachShortcut?: string
+  extraMenu?: () => JSX.Element
+  extraActiveCount?: number
   alternateKeybind?: string[]
   queueFirstKeybind?: string[]
   queueFirstLabel?: string
@@ -286,6 +290,37 @@ export function ComposerEditor(props: ComposerEditorProps) {
           style={{ "--composer-fade-bottom": `${fadeBottom()}px` }}
           onScroll={updateScroll}
         >
+          <Show when={mode() === "normal" && recentDroppedFiles().length > 0}>
+            <div class="px-3 pt-2.5">
+              <div class="t-dropzone-files">
+                <For each={recentDroppedFiles()}>
+                  {(file) => (
+                    <div
+                      class="t-dropzone-file"
+                      data-state={file.leaving ? "closed" : "open"}
+                      data-done={file.done ? "true" : undefined}
+                    >
+                      <div class="t-dropzone-row">
+                        <Icon name="archive" size="small" class="shrink-0 text-v2-icon-icon-muted" />
+                        <div class="t-dropzone-meta">
+                          <div class="t-dropzone-name">{file.filename}</div>
+                          <div class="t-dropzone-bar">
+                            <i style={{ scale: `${Math.max(0.02, file.percent / 100)} 1` }} />
+                          </div>
+                        </div>
+                        <div class="t-dropzone-status">
+                          <span class="t-dropzone-pct">{file.percent}%</span>
+                          <span class="t-dropzone-check">
+                            <Icon name="check" size="small" />
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </div>
+          </Show>
           <Show when={mode() === "normal"}>
             <ComposerAttachments
               attachments={props.controller.attachments()}
@@ -482,6 +517,8 @@ export function ComposerEditor(props: ComposerEditorProps) {
                 commandsLabel={i18n.t("ui.promptInput.commands")}
                 contextLabel={i18n.t("ui.promptInput.context")}
                 shellLabel={i18n.t("ui.promptInput.shell")}
+                extraMenu={props.extraMenu}
+                extraActiveCount={props.extraActiveCount}
                 onAttach={props.controller.attach}
                 onCommands={props.controller.openCommands}
                 onContext={props.controller.openContext}
@@ -519,12 +556,11 @@ export function ComposerEditor(props: ComposerEditorProps) {
                 <Show when={view.variant} keyed>
                   {(control) => (
                     <Show when={control.options().length > 1}>
-                      <ComposerEditorConfiguredSelect
+                      <ComposerVariantMagneticControl
                         mobileDrawer
                         title={i18n.t("ui.promptInput.chooseVariant")}
                         keybind={["Shift", "Mod", "D"]}
                         control={control}
-                        class={control.current() === "default" ? "composer-variant-default" : undefined}
                       />
                     </Show>
                   )}
@@ -589,10 +625,24 @@ export function ComposerEditor(props: ComposerEditorProps) {
         </div>
       </form>
       <Show when={showTouchBar()}>
-        <Show when={dock()} fallback={<ComposerEditorTouchBar controller={props.controller} />}>
+        <Show
+          when={dock()}
+          fallback={
+            <ComposerEditorTouchBar
+              controller={props.controller}
+              extraMenu={props.extraMenu}
+              extraActiveCount={props.extraActiveCount}
+            />
+          }
+        >
           {(mount) => (
             <Portal mount={mount()}>
-              <ComposerEditorTouchBar controller={props.controller} docked />
+              <ComposerEditorTouchBar
+                controller={props.controller}
+                docked
+                extraMenu={props.extraMenu}
+                extraActiveCount={props.extraActiveCount}
+              />
             </Portal>
           )}
         </Show>
@@ -1016,57 +1066,218 @@ function ComposerEditorAddMenu(props: {
   commandsLabel: string
   contextLabel: string
   shellLabel: string
+  triggerClass?: string
+  onMouseDown?: (event: MouseEvent) => void
+  extraMenu?: () => JSX.Element
+  extraActiveCount?: number
   onAttach: () => void
   onCommands: () => void
   onContext: () => void
   onShell: () => void
 }) {
-  const focus = pointerFocusReturn()
+  const i18n = useI18n()
+
+  return (
+    <GooeyPlusMenu
+      disabled={props.disabled}
+      title={props.title}
+      keybind={props.keybind}
+      triggerClass={props.triggerClass}
+      onMouseDown={props.onMouseDown}
+      extraLabel={i18n.t("common.moreOptions")}
+      extraActiveCount={props.extraActiveCount}
+      extraMenu={props.extraMenu}
+      items={[
+        {
+          id: "attach",
+          label: props.attachLabel,
+          icon: "plus",
+          shortcut: props.attachShortcut,
+          onSelect: props.onAttach,
+        },
+        {
+          id: "commands",
+          label: props.commandsLabel,
+          icon: "bolt",
+          shortcut: "/",
+          onSelect: props.onCommands,
+        },
+        {
+          id: "context",
+          label: props.contextLabel,
+          icon: "folder",
+          shortcut: "@",
+          onSelect: props.onContext,
+        },
+        {
+          id: "shell",
+          label: props.shellLabel,
+          icon: "terminal",
+          shortcut: "!",
+          onSelect: props.onShell,
+        },
+      ]}
+    />
+  )
+}
+
+function ComposerVariantSliderPanel(props: {
+  title: string
+  activeLabel: string
+  stops: readonly { id: string; label: string }[]
+  current: string
+  onSelect: (id: string) => void
+}) {
+  return (
+    <div class="flex flex-col gap-2.5 min-w-[236px]">
+      <div class="flex items-center justify-between gap-3">
+        <span class="text-[12px] font-medium text-v2-text-text-strong">{props.title}</span>
+        <span class="inline-flex items-center rounded-md border border-v2-border-border-muted/60 bg-v2-background-bg-layer-02 px-1.5 py-0.5 text-[11px] font-medium capitalize text-v2-text-text-base">
+          {props.activeLabel}
+        </span>
+      </div>
+      <MagneticSlider stops={props.stops} current={props.current} title={props.title} onSelect={props.onSelect} />
+      <div class="flex flex-wrap items-center justify-between gap-1">
+        <For each={props.stops}>
+          {(stop) => {
+            const active = () => stop.id === props.current
+            return (
+              <button
+                type="button"
+                class="cursor-pointer whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] capitalize transition-colors"
+                classList={{
+                  "bg-v2-background-bg-layer-02 font-semibold text-v2-text-text-strong": active(),
+                  "text-v2-text-text-muted hover:bg-v2-overlay-simple-overlay-hover hover:text-v2-text-text-strong":
+                    !active(),
+                }}
+                aria-pressed={active()}
+                onClick={() => props.onSelect(stop.id)}
+              >
+                {stop.label}
+              </button>
+            )
+          }}
+        </For>
+      </div>
+    </div>
+  )
+}
+
+function ComposerVariantMagneticControl(props: {
+  mobileDrawer?: boolean
+  title: string
+  keybind: string[]
+  control: ComposerSelectControl
+}) {
+  const mobile = createMediaQuery("(max-width: 767px)")
+  const [store, setStore] = createStore({ open: false, loaded: false })
+  let trigger: HTMLButtonElement | undefined
+
+  const setOpen = (open: boolean) => {
+    setStore("open", open)
+    if (open) setStore("loaded", true)
+  }
+
+  const stops = createMemo(() =>
+    props.control.options().map((option) => ({
+      id: option.id,
+      label: option.label,
+    })),
+  )
+  const activeLabel = createMemo(
+    () => stops().find((stop) => stop.id === props.control.current())?.label ?? props.control.current(),
+  )
+
+  const content = () => (
+    <>
+      <span class="truncate capitalize leading-5">{activeLabel()}</span>
+      <span class="-ms-0.5 -me-1 flex shrink-0">
+        <Icon name="chevron-down" />
+      </span>
+    </>
+  )
 
   return (
     <Tooltip
+      inactive={store.open || (props.mobileDrawer && mobile())}
       placement="top"
       value={
-        <>
-          {props.title}
-          <Keybind keys={props.keybind ?? []} variant="neutral" />
-        </>
+        <div class="flex items-center gap-2">
+          <span>
+            {props.title}: <strong class="capitalize">{activeLabel()}</strong>
+          </span>
+          <Keybind keys={props.keybind} variant="neutral" />
+        </div>
       }
     >
-      <Menu gutter={6} modal={false} placement="top-start">
-        <Menu.Trigger
-          {...focus.trigger}
-          as={IconButton}
-          data-action="composer-attach"
-          type="button"
-          icon={<Icon name="plus" />}
-          variant="ghost-muted"
-          size="large"
-          disabled={props.disabled}
-          aria-label={props.title}
-        />
-        <Menu.Portal>
-          <Menu.Content
-            onCloseAutoFocus={focus.onCloseAutoFocus}
-            class="[&_[data-slot=menu-v2-item-shortcut]]:w-5 [&_[data-slot=menu-v2-item-shortcut]]:justify-center"
-            style={{ "min-width": "180px" }}
+      <Show
+        when={props.mobileDrawer && mobile()}
+        fallback={
+          <Popover
+            open={store.open}
+            onOpenChange={setOpen}
+            placement="top-start"
+            gutter={6}
+            class="composer-variant-popover"
+            triggerAs={Button}
+            triggerProps={{
+              variant: "ghost-muted",
+              size: "normal",
+              "data-action": "composer-variant",
+              "aria-label": props.title,
+              class: `max-w-[180px] justify-start ![font-weight:440] ${
+                props.control.current() === "default" ? "composer-variant-default" : ""
+              }`,
+            }}
+            trigger={content()}
           >
-            <Menu.Item onSelect={props.onAttach} shortcut={props.attachShortcut}>
-              {props.attachLabel}
-            </Menu.Item>
-            <Menu.Separator />
-            <Menu.Item onSelect={props.onCommands} shortcut="/">
-              {props.commandsLabel}
-            </Menu.Item>
-            <Menu.Item onSelect={props.onContext} shortcut="@">
-              {props.contextLabel}
-            </Menu.Item>
-            <Menu.Item onSelect={props.onShell} shortcut="!">
-              {props.shellLabel}
-            </Menu.Item>
-          </Menu.Content>
-        </Menu.Portal>
-      </Menu>
+            <ComposerVariantSliderPanel
+              title={props.title}
+              activeLabel={activeLabel()}
+              stops={stops()}
+              current={props.control.current()}
+              onSelect={props.control.onSelect}
+            />
+          </Popover>
+        }
+      >
+        <Button
+          ref={(element: HTMLButtonElement) => {
+            trigger = element
+          }}
+          variant="ghost-muted"
+          size="normal"
+          data-action="composer-variant"
+          class={`max-w-[180px] justify-start ![font-weight:440] ${
+            props.control.current() === "default" ? "composer-variant-default" : ""
+          }`}
+          aria-label={props.title}
+          aria-haspopup="dialog"
+          aria-expanded={store.open}
+          onClick={() => setOpen(true)}
+        >
+          {content()}
+        </Button>
+        <Show when={store.loaded}>
+          <Suspense>
+            <MobilePanelDrawer
+              hideHeader
+              title={props.title}
+              open={store.open}
+              onOpenChange={setOpen}
+              returnFocus={() => trigger}
+            >
+              <ComposerVariantSliderPanel
+                title={props.title}
+                activeLabel={activeLabel()}
+                stops={stops()}
+                current={props.control.current()}
+                onSelect={props.control.onSelect}
+              />
+            </MobilePanelDrawer>
+          </Suspense>
+        </Show>
+      </Show>
     </Tooltip>
   )
 }
@@ -1612,7 +1823,12 @@ function ComposerEditorSubmitButton(props: {
 // The composer's actions on a touch device, where Return only adds a line: this bar is the one way to send, steer,
 // queue or stop, and every target is at least 44px. Docked, it spans the bottom of the shell, which is the top of the
 // keyboard while one is open. Buttons keep the editor focused so the keyboard stays open.
-function ComposerEditorTouchBar(props: { controller: ComposerEditorModel; docked?: boolean }) {
+function ComposerEditorTouchBar(props: {
+  controller: ComposerEditorModel
+  docked?: boolean
+  extraMenu?: () => JSX.Element
+  extraActiveCount?: number
+}) {
   const i18n = useI18n()
   const view = props.controller.view
   const keep = (event: MouseEvent) => event.preventDefault()
@@ -1682,15 +1898,21 @@ function ComposerEditorTouchBar(props: { controller: ComposerEditorModel; docked
           </Button>
         }
       >
-        <IconButton
-          data-action="composer-attach-file"
-          variant="ghost-muted"
-          class="size-11 rounded-lg"
-          icon={<Icon name="plus" />}
-          aria-label={i18n.t("ui.promptInput.add")}
+        <ComposerEditorAddMenu
           disabled={view.draftOnly}
+          title={i18n.t("ui.promptInput.add")}
+          attachLabel={i18n.t("ui.promptInput.attachments")}
+          commandsLabel={i18n.t("ui.promptInput.commands")}
+          contextLabel={i18n.t("ui.promptInput.context")}
+          shellLabel={i18n.t("ui.promptInput.shell")}
+          triggerClass="size-11 rounded-lg"
           onMouseDown={keep}
-          onClick={props.controller.attach}
+          extraMenu={props.extraMenu}
+          extraActiveCount={props.extraActiveCount}
+          onAttach={props.controller.attach}
+          onCommands={props.controller.openCommands}
+          onContext={props.controller.openContext}
+          onShell={props.controller.openShell}
         />
         <For
           each={

@@ -8,7 +8,9 @@ const en = {
   "actions.forward": "Forward",
   "actions.reload": "Reload",
   "actions.responsive": "Toggle desktop/mobile view",
-  "empty": "No website previews docked in this session yet.",
+  "actions.pin": "Pin to sidebar (max 6)",
+  "actions.unpin": "Unpin from sidebar",
+  "empty": "No website previews or pinned widgets yet.",
 } satisfies Record<string, string>
 
 export default en

@@ -33,7 +33,7 @@ export function ComposerDropzone(props: {
       <div
         data-slot="session-dropzone-blur"
         data-visible={props.active}
-        class="pointer-events-none absolute inset-0 z-[79] rounded-[inherit] opacity-0 transition-[opacity,backdrop-filter] duration-200 ease-[cubic-bezier(0.215,0.61,0.355,1)] data-[visible=true]:opacity-100 data-[visible=true]:backdrop-blur-[1.5px] data-[visible=true]:will-change-[opacity,backdrop-filter] motion-reduce:transition-none"
+        class="pointer-events-none absolute inset-0 z-[79] rounded-[inherit] opacity-0 transition-[opacity,backdrop-filter] duration-200 ease-[cubic-bezier(0.215,0.61,0.355,1)] data-[visible=true]:opacity-100 data-[visible=true]:backdrop-blur-[2px] data-[visible=true]:will-change-[opacity,backdrop-filter] motion-reduce:transition-none"
         style={{
           "-webkit-mask-image":
             "linear-gradient(to right, transparent 0%, black 25%, black 75%, transparent 100%), linear-gradient(to bottom, transparent 0%, black 28%, black 72%, transparent 100%)",
@@ -73,17 +73,18 @@ export function ComposerDropzone(props: {
           </div>
           <div
             data-slot="session-dropzone-content"
-            class="relative flex translate-y-0 flex-col items-center gap-5 opacity-100 transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.215,0.61,0.355,1)] data-[visible=false]:translate-y-1 data-[visible=false]:opacity-0 motion-reduce:transition-none"
+            class="t-dropzone-card relative flex translate-y-0 flex-col items-center gap-3 opacity-100 transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.215,0.61,0.355,1)] data-[visible=false]:translate-y-1 data-[visible=false]:opacity-0 motion-reduce:transition-none"
             data-visible={props.active}
+            data-drag-over={props.active ? "true" : undefined}
           >
             <div
               data-slot="session-dropzone-upload"
-              class="flex size-10 items-center justify-center rounded-full bg-[var(--session-dropzone-card)] text-v2-icon-icon-muted shadow-[var(--v2-elevation-floating)]"
+              class="t-dropzone-icon flex size-10 items-center justify-center rounded-full bg-[var(--session-dropzone-card)] text-v2-icon-icon-muted shadow-[var(--v2-elevation-floating)]"
               aria-hidden="true"
             >
               <Icon name="arrow-up" size="normal" class="text-v2-icon-icon-muted" />
             </div>
-            <div class="text-[15px] font-[530] leading-6 text-v2-text-text-base">{presence.value()}</div>
+            <div class="text-[14px] font-[530] leading-6 text-v2-text-text-base">{presence.value()}</div>
           </div>
         </div>
       </Show>

@@ -1,20 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
-  <defs>
-    <linearGradient id="lp-bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0b0d14" />
-      <stop offset="100%" stop-color="#141824" />
-    </linearGradient>
-    <linearGradient id="lp-beam" x1="252" y1="242" x2="480" y2="294" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ff3b4e" />
-      <stop offset="28%" stop-color="#ffd538" />
-      <stop offset="56%" stop-color="#38f58c" />
-      <stop offset="80%" stop-color="#38bdf8" />
-      <stop offset="100%" stop-color="#a855f7" />
-    </linearGradient>
-  </defs>
-  <rect width="512" height="512" rx="96" fill="url(#lp-bg)" />
-  <polygon points="258,244 472,208 472,334" fill="url(#lp-beam)" fill-opacity="0.82" />
-  <line x1="40" y1="306" x2="200" y2="254" stroke="#f8fafc" stroke-width="14" stroke-linecap="round" />
-  <polygon points="256,104 396,386 116,386" fill="#0d111a" fill-opacity="0.92" stroke="#ffffff" stroke-width="20" stroke-linejoin="round" />
-  <line x1="196" y1="254" x2="268" y2="246" stroke="#e2e8f0" stroke-width="10" stroke-linecap="round" />
+  <rect x="44" y="44" width="424" height="424" rx="108" fill="#181819" />
+  <path
+    d="M158 264C202 332 310 332 354 264"
+    stroke="#ffffff"
+    stroke-width="26"
+    stroke-linecap="round"
+  />
 </svg>

@@ -273,6 +273,27 @@ export const clientSettings: Entry<SettingsRootTab>[] = [
   },
   {
     tab: "appearance",
+    label: "settings.appearance.row.eyeComfort.title",
+    description: "settings.appearance.row.eyeComfort.description",
+    target: "settings-eye-comfort",
+    keywords: "eye comfort low glare soft contrast shadows font weights",
+  },
+  {
+    tab: "appearance",
+    label: "settings.appearance.row.uiScale.title",
+    description: "settings.appearance.row.uiScale.description",
+    target: "settings-ui-scale",
+    keywords: "text size font scale comfortable large compact",
+  },
+  {
+    tab: "appearance",
+    label: "settings.appearance.row.compactComposer.title",
+    description: "settings.appearance.row.compactComposer.description",
+    target: "settings-compact-composer",
+    keywords: "clean composer bar compact tools rules bots workflows",
+  },
+  {
+    tab: "appearance",
     label: "settings.appearance.row.zoom.title",
     target: "settings-zoom",
     keywords: "scale size text font larger bigger accessibility",
@@ -370,14 +391,6 @@ export const clientSettings: Entry<SettingsRootTab>[] = [
     target: "settings-session-hud",
     section: "settings.appearance.customTheme.section",
     keywords: "hud session tokens cost branch stats checkpoints",
-  },
-  {
-    tab: "appearance",
-    label: "settings.appearance.dynamicNotch.title",
-    description: "settings.appearance.dynamicNotch.description",
-    target: "settings-dynamic-notch",
-    section: "settings.appearance.customTheme.section",
-    keywords: "dynamic notch island titlebar status indicator pill activity",
   },
   {
     tab: "appearance",
@@ -637,6 +650,12 @@ export const serverSettings: Entry<SettingsServerTab | "servers">[] = [
     description: "settings.localAi.image.studio.description",
     target: "settings-local-ai-image-btn",
     keywords: "image generation flux sdxl lora forge comfyui huggingface civitai civitai red 18+ adult nsfw z-image",
+  },
+  {
+    tab: "bots",
+    label: "settings.bots.title",
+    description: "settings.bots.description",
+    keywords: "bots subagents team agents mention chief scout dev vera @handle soul memory",
   },
   { tab: "extensions", label: "settings.tab.extensions" },
   {

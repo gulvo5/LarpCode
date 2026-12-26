@@ -24,6 +24,7 @@ import { pluginLabels } from "@/providers/catalog/plugin"
 import { ExternalLink } from "@/runtime/platform/external-link"
 import { usePlatform } from "@/runtime/platform/platform"
 import { ConsoleName, ConsoleReplaced, createConsoleSources } from "@/settings/providers/console-link"
+import { SkillsCatalogSection } from "@/settings/providers/skills-catalog"
 import { ProjectFolderMissing } from "./project-folder-missing"
 import { configuredLanguageServers } from "./project-lsp"
 import { SettingsList } from "@/settings/list"
@@ -505,6 +506,12 @@ export const ProjectSettingsExtensions: Component<{
 
           <Tabs.Content value="skills">
             <div class="project-settings-extension-section">
+              <SkillsCatalogSection
+                directory={directorySDK().directory}
+                defaultScope="project"
+                installedSkills={[...projectSkills(), ...serverSkills()]}
+              />
+
               <ProjectSectionHeader
                 kind="skills"
                 empty={projectSkills().length === 0}

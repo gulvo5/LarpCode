@@ -41,6 +41,8 @@ export {
   type LocalImageModel,
   type LocalImageRuntimeProbe,
   type LocalLmStudioModelInfo,
+  type LocalModelEnsureReadyInput,
+  type LocalModelEnsureReadyResult,
   type LocalOllamaModelInfo,
   type LocalRuntimesProbe,
   type LocalVoicePhase,

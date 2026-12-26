@@ -64,6 +64,7 @@ describe("OllamaPlugin", () => {
                   models: [
                     summary("gemma3:4b", "gemma-digest", "gemma3"),
                     summary("unknown-context", "unknown-digest"),
+                    summary("custom-gguf:latest", "gguf-digest"),
                     summary("nomic-embed", "embed-digest"),
                     summary("removed-model", "removed-digest"),
                   ],
@@ -80,7 +81,9 @@ describe("OllamaPlugin", () => {
                     }
                   : body.model === "unknown-context"
                     ? show({ family: "unknown", capabilities: ["completion"], context: 0 })
-                    : show({ family: "nomic-bert", capabilities: ["embedding"], context: 8192 }),
+                    : body.model === "custom-gguf:latest"
+                      ? { details: { family: "qwen3", format: "gguf", parameter_size: "9B", quantization_level: "Q4_K_M" } }
+                      : show({ family: "nomic-bert", capabilities: ["embedding"], context: 8192 }),
               )
             },
           }),
@@ -115,6 +118,9 @@ describe("OllamaPlugin", () => {
           })
           expect(yield* modelState.get(providerID, Model.ID.make("unknown-context"))).toMatchObject({
             limit: { context: 200_000, output: 32_000 },
+          })
+          expect(yield* modelState.get(providerID, Model.ID.make("custom-gguf:latest"))).toMatchObject({
+            family: "qwen3",
           })
           expect(yield* modelState.get(providerID, Model.ID.make("nomic-embed"))).toBeUndefined()
           expect(requests).toContainEqual({ method: "GET", path: "/api/tags" })

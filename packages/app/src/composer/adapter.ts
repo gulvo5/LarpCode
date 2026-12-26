@@ -9,7 +9,7 @@ import type { ComposerModelLabel } from "./model-label"
 
 export type ComposerControls = {
   agents: {
-    available: { name: string; hidden?: boolean; mode: string }[]
+    available: { name: string; description?: string; hidden?: boolean; mode: string }[]
     options: string[]
     current: string
     visible: boolean
@@ -86,6 +86,9 @@ export type ComposerSession = {
         input: Parameters<ServerSDK["api"]["session"]["revert"]["commit"]>[0],
       ) => ReturnType<ServerSDK["api"]["session"]["revert"]["commit"]>
     }
+    groupPrompt?: (
+      input: Parameters<ServerSDK["api"]["experimental"]["bot"]["groupPrompt"]>[0],
+    ) => ReturnType<ServerSDK["api"]["experimental"]["bot"]["groupPrompt"]>
   }
   file: {
     list: (
@@ -108,6 +111,7 @@ export type ComposerSession = {
         agent?: string
         model?: { id: string; providerID: string; variant?: string }
         revert?: { messageID: string }
+        metadata?: Record<string, unknown>
       }
     | undefined
   >

@@ -28,10 +28,21 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { useWorkspaceLocation } from "@/workspaces/location"
 import { createProviderTip, ProviderTip } from "@/providers/connect/tip"
 import { NEW_SESSION_CONTENT_WIDTH } from "@/new-session/layout"
+import { ResizeHandle } from "@opencode/ui/resize-handle"
+import {
+  layoutEditMode,
+  panelLayout,
+  resolvedChatContainerWidth,
+  startPointerDrag,
+  updatePanelLayout,
+} from "@/shell/panel-layout-editor"
 import { Persist, persisted } from "@/runtime/persistence/storage"
 import { Persistence } from "@/runtime/persistence/schema"
 import { useSettings } from "@/settings/model"
+import { ProjectBackupButton } from "@/session/project-backup-button"
+import { HomeCollabRoomsBar } from "@/collab/room-bar"
 import type { NewSessionWorkspaceController } from "./workspace/controller"
+import { MainScreenBotsPanel } from "@/bots/home-panel"
 import {
   CHECKOUT_PLACEHOLDER_DELAY_MS,
   INITIAL_CHECKOUT_LABEL_STATE,
@@ -44,6 +55,7 @@ import { NewSessionBrickBreaker } from "./brick-breaker"
 import { NewSessionPinBoard } from "./pin-board"
 import { NewSessionWordmark } from "./wordmark"
 import { ConfiguredAsciiWordmark } from "@/settings/ascii-wordmark"
+import { isAsciiScreenPlacing } from "@/settings/appearance/global-ascii"
 import {
   createWordmarkState,
   selectBrickBreaker,
@@ -69,6 +81,7 @@ export function NewSessionView(props: {
   )
 
   const settings = useSettings()
+  const language = useLanguage()
 
   const [wordmark, setWordmark] = createSignal(createWordmarkState(false))
   const [logo, setLogo] = createSignal<HTMLDivElement>()
@@ -91,95 +104,142 @@ export function NewSessionView(props: {
 
   let panel!: HTMLDivElement
   const asciiLayout = () => settings.appearance.asciiLayout()
-  const isFloatingAscii = () => asciiLayout().layer === "floating"
+  const isLocalFloatingAscii = () => !isAsciiScreenPlacing() && asciiLayout().layer === "floating"
+  const isInlineAscii = () => !isAsciiScreenPlacing() && asciiLayout().layer === "inline"
+
+  const layout = () => panelLayout()
 
   return (
     <div class="@container relative flex flex-col min-h-0 h-full flex-1">
       <div
-        ref={panel}
         data-component="new-session"
         data-focus-scope
-        class="relative isolate flex-1 min-h-0 overflow-hidden rounded-[10px] bg-v2-background-bg-base shadow-[var(--v2-elevation-raised)]"
+        class="relative isolate flex flex-1 min-h-0 overflow-hidden rounded-[10px] bg-v2-background-bg-base shadow-[var(--v2-elevation-raised)]"
+        classList={{ "flex-row-reverse": layout().botsSide === "right" }}
       >
-        <ComposerDropzone
-          active={props.composer.state.drag === "active"}
-          input={props.composer.model.selection.current()?.capabilities.input}
-        />
-        <Show when={isFloatingAscii()}>
-          <div
-            data-slot="floating-ascii-wordmark"
-            aria-hidden="true"
-            class="pointer-events-none absolute left-1/2 top-1/2 z-[1] text-v2-background-bg-inverse"
-            style={{
-              opacity: String(asciiLayout().opacity),
-              transform: `translate(calc(-50% + ${asciiLayout().x}px), calc(-50% + ${asciiLayout().y}px)) scale(${asciiLayout().scale}) rotate(${asciiLayout().rotate}deg)`,
-              "transform-origin": "center center",
-            }}
-          >
-            <ConfiguredAsciiWordmark class="wordmark-ascii" />
-          </div>
-        </Show>
-        <div class="absolute inset-x-0 top-[25.375%] max-md:top-[32%] z-10 flex justify-center px-6 max-md:px-3 max-md:pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-          <div class={NEW_SESSION_CONTENT_WIDTH}>
-            <Show when={!isFloatingAscii()}>
-              <NewSessionWordmark
-                ref={setLogo}
-                state={wordmark}
-                onEvent={dispatchWordmark}
-                play
-                sound={settings.sounds.interfaceEnabled}
-              />
-            </Show>
-            <div class="mt-8 flex flex-col gap-3">
-              <div data-slot="new-session-composer" class="flex flex-col gap-1">
-                <div class="relative z-10">
-                  <SessionComposerLane>
-                    <SessionEgressPill />
-                  </SessionComposerLane>
-                  <Composer model={props.composer} />
+        <MainScreenBotsPanel composer={props.composer} />
+        <div ref={panel} class="relative flex-1 min-w-0 min-h-0 overflow-hidden">
+          <ComposerDropzone
+            active={props.composer.state.drag === "active"}
+            input={props.composer.model.selection.current()?.capabilities.input}
+          />
+          <Show when={isLocalFloatingAscii()}>
+            <div
+              data-slot="floating-ascii-wordmark"
+              aria-hidden="true"
+              class="pointer-events-none absolute left-1/2 top-1/2 z-[1] text-v2-background-bg-inverse"
+              style={{
+                opacity: String(asciiLayout().opacity),
+                transform: `translate(calc(-50% + ${asciiLayout().x}px), calc(-50% + ${asciiLayout().y}px)) scale(${asciiLayout().scale}) rotate(${asciiLayout().rotate}deg)`,
+                "transform-origin": "center center",
+              }}
+            >
+              <ConfiguredAsciiWordmark class="wordmark-ascii" />
+            </div>
+          </Show>
+          <div class="absolute inset-x-0 top-[25.375%] max-md:top-[32%] z-10 flex justify-center px-6 max-md:px-3 max-md:pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+            <div
+              data-layout-editable=""
+              class={`${NEW_SESSION_CONTENT_WIDTH} relative`}
+              style={{
+                "max-width": resolvedChatContainerWidth(layout()) ?? `${layout().chatWidth}px`,
+                transform: `translate(${layout().chatOffsetX}px, ${layout().chatOffsetY}px)`,
+              }}
+            >
+              <Show when={layoutEditMode()}>
+                <div class="mb-2 flex justify-center">
+                  <div
+                    class="panel-layout-drag-bar"
+                    onPointerDown={(event) => {
+                      const startX = layout().chatOffsetX
+                      const startY = layout().chatOffsetY
+                      startPointerDrag(event, (dx, dy) =>
+                        updatePanelLayout({ chatOffsetX: startX + dx, chatOffsetY: startY + dy }),
+                      )
+                    }}
+                    onDblClick={() => updatePanelLayout({ chatOffsetX: 0, chatOffsetY: 0 })}
+                  >
+                    <Icon name="sliders" size="small" />
+                    <span>
+                      {language.t("layout.editor.dragChat", {
+                        width: resolvedChatContainerWidth(layout()) ?? `${layout().chatWidth}px`,
+                      })}
+                    </span>
+                  </div>
                 </div>
-                <Show when={props.project.selected()}>
-                  {(project) => (
-                    <NewSessionLocation
-                      project={project()}
-                      workspace={props.workspace}
-                      onDone={props.composer.restoreFocus}
-                      onboarding={onboardingReady() && !onboarding.used && props.workspace.bar.visible()}
-                      onProjects={() => location()}
-                      onWorktree={project().id && project().vcs === "git" ? () => location(project()) : undefined}
-                    />
-                  )}
+              </Show>
+              <div class="hidden md:block">
+                <ResizeHandle
+                  direction="horizontal"
+                  edge="end"
+                  class="-end-2"
+                  size={layout().chatWidth}
+                  min={420}
+                  max={1800}
+                  onResize={(width) => updatePanelLayout({ chatWidth: width, chatWidthMode: "custom" })}
+                />
+              </div>
+              <Show when={isInlineAscii()}>
+                <NewSessionWordmark
+                  ref={setLogo}
+                  state={wordmark}
+                  onEvent={dispatchWordmark}
+                  play
+                  sound={settings.sounds.interfaceEnabled}
+                />
+              </Show>
+              <div class="mt-8 flex flex-col gap-3">
+                <div data-slot="new-session-composer" class="flex flex-col gap-1">
+                  <div class="relative z-10">
+                    <SessionComposerLane>
+                      <SessionEgressPill />
+                    </SessionComposerLane>
+                    <Composer model={props.composer} />
+                  </div>
+                  <Show when={props.project.selected()}>
+                    {(project) => (
+                      <NewSessionLocation
+                        project={project()}
+                        workspace={props.workspace}
+                        onDone={props.composer.restoreFocus}
+                        onboarding={onboardingReady() && !onboarding.used && props.workspace.bar.visible()}
+                        onProjects={() => location()}
+                        onWorktree={project().id && project().vcs === "git" ? () => location(project()) : undefined}
+                      />
+                    )}
+                  </Show>
+                  <HomeCollabRoomsBar directory={props.workspace.project.root()} />
+                </div>
+                <Show when={props.project.empty()}>
+                  <PromptProjectAddButton controller={props.project} />
                 </Show>
               </div>
-              <Show when={props.project.empty()}>
-                <PromptProjectAddButton controller={props.project} />
-              </Show>
             </div>
           </div>
+          <Show when={selectPinBoard(wordmark(), logo())}>
+            {(board) => (
+              <NewSessionPinBoard
+                logo={board().logo}
+                sound={settings.sounds.interfaceEnabled}
+                entrance={board().entrance}
+                closing={board().closing}
+                ref={(handle) => dispatchWordmark({ type: "board.mounted", board: handle })}
+              />
+            )}
+          </Show>
+          <Show when={selectBrickBreaker(wordmark())}>
+            {(game) => (
+              <NewSessionBrickBreaker
+                panel={panel}
+                board={game().board}
+                ball={game().ball}
+                sound={settings.sounds.interfaceEnabled}
+                onDone={() => dispatchWordmark({ type: "game.done" })}
+              />
+            )}
+          </Show>
+          <NewSessionTips selection={props.composer.model.selection} onDone={props.composer.restoreFocus} />
         </div>
-        <Show when={selectPinBoard(wordmark(), logo())}>
-          {(board) => (
-            <NewSessionPinBoard
-              logo={board().logo}
-              sound={settings.sounds.interfaceEnabled}
-              entrance={board().entrance}
-              closing={board().closing}
-              ref={(handle) => dispatchWordmark({ type: "board.mounted", board: handle })}
-            />
-          )}
-        </Show>
-        <Show when={selectBrickBreaker(wordmark())}>
-          {(game) => (
-            <NewSessionBrickBreaker
-              panel={panel}
-              board={game().board}
-              ball={game().ball}
-              sound={settings.sounds.interfaceEnabled}
-              onDone={() => dispatchWordmark({ type: "game.done" })}
-            />
-          )}
-        </Show>
-        <NewSessionTips selection={props.composer.model.selection} onDone={props.composer.restoreFocus} />
       </div>
     </div>
   )
@@ -405,7 +465,7 @@ function NewSessionLocation(props: {
       <Show when={path()} keyed>
         {(directory) => (
           <div
-            class="flex min-w-0 flex-1 justify-end pe-1.5 @max-[560px]:hidden"
+            class="flex min-w-0 flex-1 items-center justify-end gap-2 pe-1.5 @max-[560px]:hidden"
             style={{ "min-width": `min(50%, ${Math.ceil(fitted().minimum) + 6}px)` }}
           >
             <Tooltip
@@ -440,6 +500,7 @@ function NewSessionLocation(props: {
                 </span>
               </span>
             </Tooltip>
+            <ProjectBackupButton compact directory={directory} projectName={displayName(props.project)} />
           </div>
         )}
       </Show>

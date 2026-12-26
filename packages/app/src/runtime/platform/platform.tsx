@@ -82,6 +82,21 @@ export type LocalGgufFileInfo = {
   sizeBytes: number
 }
 
+export type LocalModelEnsureReadyInput = {
+  source: "ollama" | "lmstudio" | "gguf" | "provider"
+  modelID?: string
+  filePath?: string
+  ollamaUrl?: string
+  lmstudioUrl?: string
+}
+
+export type LocalModelEnsureReadyResult = {
+  ok: boolean
+  providerID?: string
+  modelID?: string
+  error?: string
+}
+
 export type LocalRuntimesProbe = {
   ollama: {
     status: "running" | "stopped" | "not_installed"
@@ -585,6 +600,9 @@ type PlatformBase = {
     modelName?: string
     ollamaUrl?: string
   }): Promise<LocalAiTaskSnapshot>
+
+  /** Ensure runtime & model weights are started/imported/loaded for any downloaded local model (desktop only) */
+  ensureLocalModelReady?(input: LocalModelEnsureReadyInput): Promise<LocalModelEnsureReadyResult>
 
   /** Delete a locally pulled Ollama model (desktop only) */
   deleteLocalOllamaModel?(input: { modelTag: string; ollamaUrl?: string }): Promise<{ ok: boolean; error?: string }>

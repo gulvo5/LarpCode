@@ -8,7 +8,9 @@ const ru = {
   "actions.forward": "Вперёд",
   "actions.reload": "Обновить",
   "actions.responsive": "Режим ПК / Телефон",
-  "empty": "В боковой панели пока нет скрытых сайтов.",
+  "actions.pin": "Закрепить в панели (до 6)",
+  "actions.unpin": "Открепить",
+  "empty": "В боковой панели пока нет скрытых сайтов или закреплённых виджетов.",
 } satisfies Record<string, string>
 
 export default ru

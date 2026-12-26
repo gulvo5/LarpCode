@@ -1,6 +1,7 @@
 import "@/index.css"
 import { VoiceProvider } from "@/voice/context"
 import { VoiceOverlay } from "@/voice/composer"
+import { BotVoiceCallOverlay } from "@/bots/voice-player"
 import { DialogProvider } from "@opencode/ui/context/dialog"
 import { FileComponentProvider } from "@opencode/ui/context/file"
 import { installFocusRescue } from "@opencode/ui/context/focus-rescue"
@@ -54,8 +55,8 @@ function QueryProvider(props: ParentProps) {
 function BodyTypography() {
   createRenderEffect(() => {
     if (typeof document === "undefined") return
-    document.body.classList.remove("text-12-regular")
-    document.body.classList.add("font-(family-name:--font-family-text)", "text-[13px]", "font-[440]")
+    document.body.classList.remove("text-12-regular", "text-[13px]", "font-[440]")
+    document.body.classList.add("font-(family-name:--font-family-text)")
   })
 
   return null
@@ -119,6 +120,7 @@ export function AppInterface(props: {
               {props.children}
               {rootProps.children}
               <VoiceOverlay />
+              <BotVoiceCallOverlay />
             </VoiceProvider>
             <KeySequenceHint />
           </CommandProvider>

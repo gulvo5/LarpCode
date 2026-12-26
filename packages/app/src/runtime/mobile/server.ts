@@ -25,6 +25,8 @@ import type {
   SessionRevert,
   SessionStructuredError,
   ShellInfo,
+  SkillCatalogEntry,
+  SkillInfo,
   TokenUsageInfo,
 } from "@opencode/client/promise"
 import { ascending, descending } from "@opencode/schema/identifier"
@@ -172,6 +174,94 @@ function newPermissionId() {
 
 function newShellId() {
   return `sh_${ascending()}`
+}
+
+const MOBILE_CURATED_SKILLS: readonly SkillCatalogEntry[] = [
+  {
+    id: "vercel-labs/skills/find-skills",
+    source: "vercel-labs/skills",
+    skillId: "find-skills",
+    name: "find-skills",
+    description: "Discover and search open agent skills directly from skills.sh.",
+    author: "vercel-labs",
+    installs: 4919509,
+    registry: "skills.sh",
+    tags: ["discovery", "skills.sh"],
+    url: "https://skills.sh/vercel-labs/skills/find-skills",
+  },
+  {
+    id: "vercel-labs/agent-skills/vercel-react-best-practices",
+    source: "vercel-labs/agent-skills",
+    skillId: "vercel-react-best-practices",
+    name: "vercel-react-best-practices",
+    description: "70+ prioritized React and Next.js performance, bundle, and architecture rules.",
+    author: "vercel-labs",
+    installs: 1017968,
+    registry: "vercel",
+    tags: ["react", "nextjs", "frontend"],
+    url: "https://skills.sh/vercel-labs/agent-skills/vercel-react-best-practices",
+  },
+  {
+    id: "anthropics/skills/frontend-design",
+    source: "anthropics/skills",
+    skillId: "frontend-design",
+    name: "frontend-design",
+    description: "Anthropic frontend-design skill for cohesive, high-craft interfaces.",
+    author: "anthropics",
+    installs: 1296199,
+    registry: "anthropic",
+    tags: ["frontend", "design", "ui"],
+    url: "https://skills.sh/anthropics/skills/frontend-design",
+  },
+  {
+    id: "mattpocock/skills/tdd",
+    source: "mattpocock/skills",
+    skillId: "tdd",
+    name: "tdd",
+    description: "Strict red-green-refactor test-driven development discipline.",
+    author: "mattpocock",
+    installs: 1394873,
+    registry: "community",
+    tags: ["testing", "tdd"],
+    url: "https://skills.sh/mattpocock/skills/tdd",
+  },
+  {
+    id: "obra/superpowers/brainstorming",
+    source: "obra/superpowers",
+    skillId: "brainstorming",
+    name: "brainstorming",
+    description: "Explore requirements, edge cases, and design alternatives before implementation.",
+    author: "obra",
+    installs: 510000,
+    registry: "community",
+    tags: ["planning", "workflow"],
+    url: "https://skills.sh/obra/superpowers/brainstorming",
+  },
+]
+
+function sanitizeSkillFolder(raw: string): string {
+  const clean = raw
+    .trim()
+    .toLowerCase()
+    .replace(/\.\.+/g, "-")
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^[.-]+|[.-]+$/g, "")
+  if (!clean || clean === "." || clean === "..") return "skill"
+  return clean.slice(0, 64)
+}
+
+function inferMobileSkillRegistry(source: string): SkillCatalogEntry["registry"] {
+  const lower = source.toLowerCase()
+  if (lower.startsWith("anthropics/")) return "anthropic"
+  if (lower.startsWith("vercel-labs/") || lower.startsWith("vercel/")) return "vercel"
+  return "skills.sh"
+}
+
+function parseSkillDescription(content: string): string | undefined {
+  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content)
+  if (!frontmatter) return undefined
+  const match = /^description:\s*["']?([^\r\n"']+)["']?/m.exec(frontmatter[1] ?? "")
+  return match?.[1]?.trim() || undefined
 }
 
 function folderBaseName(dir: string) {
@@ -706,8 +796,9 @@ class MobileAgentRuntime {
 
     const preferredOrder = [
       "claude-sonnet-4-5",
-      "gemini-2.5-pro",
-      "gemini-2.5-flash",
+      "gemini-4-hydrogen",
+      "gemini-helium",
+      "gemini-4-neon",
       "gpt-4.1",
       "gpt-4o",
       "deepseek-chat",
@@ -1279,7 +1370,7 @@ class MobileAgentRuntime {
           sessionID: session.id,
           assistantMessageID,
           agent: agentMode,
-          model: { providerID: "google", id: "gemini-2.5-flash" },
+          model: { providerID: "google", id: "gemini-4-hydrogen" },
           started: Date.now(),
         },
         session.location,
@@ -1297,7 +1388,7 @@ class MobileAgentRuntime {
         id: assistantMessageID,
         type: "assistant",
         agent: agentMode,
-        model: { providerID: "google", id: "gemini-2.5-flash" },
+        model: { providerID: "google", id: "gemini-4-hydrogen" },
         content: [],
         finish: "error",
         error: missingError,
@@ -2380,7 +2471,206 @@ class MobileAgentRuntime {
 
     if (method === "GET" && pathname === "/api/command") return jsonResponse({ location: { directory }, data: [] })
 
-    if (method === "GET" && pathname === "/api/skill") return jsonResponse({ location: { directory }, data: [] })
+    if (method === "GET" && pathname === "/api/skill") {
+      const skills = await this.listMobileSkills(directory)
+      return jsonResponse({ location: { directory }, data: skills })
+    }
+
+    if (method === "GET" && pathname === "/api/experimental/skill/catalog") {
+      const query = url.searchParams.get("q")?.trim() ?? ""
+      const registry = url.searchParams.get("registry")?.trim() ?? "all"
+      const installed = await this.listMobileSkills(directory)
+      const byName = new Map(installed.map((item) => [item.name.toLowerCase(), item.path]))
+      let items: SkillCatalogEntry[] = [...MOBILE_CURATED_SKILLS]
+
+      if (query.length >= 2) {
+        const res = await mobileNativeHttpFetch(`https://skills.sh/api/search?q=${encodeURIComponent(query)}`, {
+          headers: { Accept: "application/json" },
+        }).catch(() => undefined)
+        if (res?.ok) {
+          const parsed = parseJsonObject(await res.text().catch(() => ""))
+          const rows = parsed && Array.isArray(parsed.skills) ? parsed.skills : []
+          const seen = new Set(items.map((item) => item.id))
+          for (const row of rows) {
+            if (!isJsonObject(row)) continue
+            const source = readJsonString(row, "source")
+            const skillId = readJsonString(row, "skillId")
+            const name = readJsonString(row, "name")
+            if (!source || !skillId || !name) continue
+            const id = readJsonString(row, "id") ?? `${source}/${skillId}`
+            if (seen.has(id)) continue
+            seen.add(id)
+            const installs = readJsonNumber(row, "installs")
+            items.unshift({
+              id,
+              source,
+              skillId,
+              name,
+              author: source.split("/")[0] || undefined,
+              ...(installs !== undefined ? { installs } : {}),
+              registry: inferMobileSkillRegistry(source),
+              url: `https://skills.sh/${source}/${skillId}`,
+            })
+          }
+        }
+      }
+
+      if (query) {
+        const needle = query.toLowerCase()
+        items = items.filter(
+          (entry) =>
+            entry.name.toLowerCase().includes(needle) ||
+            entry.source.toLowerCase().includes(needle) ||
+            (entry.description?.toLowerCase().includes(needle) ?? false),
+        )
+      }
+
+      if (registry !== "all") {
+        items = items.filter((entry) => entry.registry === registry)
+      }
+
+      const enriched = items.slice(0, 80).map((entry) => {
+        const matchPath = byName.get(entry.name.toLowerCase()) ?? byName.get(entry.skillId.toLowerCase())
+        return matchPath ? { ...entry, installed: true, installedPath: matchPath } : entry
+      })
+
+      return jsonResponse({ data: enriched, registries: ["skills.sh", "anthropic", "vercel", "community"] })
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/skill/install") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const source = readJsonString(body, "source")?.trim() ?? ""
+      const skillId = readJsonString(body, "skillId")?.trim() ?? ""
+      const name = readJsonString(body, "name")?.trim() || skillId
+      const rawUrl = readJsonString(body, "rawUrl")?.trim()
+      const scope = readJsonString(body, "scope") === "project" ? "project" : "global"
+      if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(source) || !skillId) {
+        return apiError(400, "InvalidRequestError", "Invalid skill source")
+      }
+
+      const folder = sanitizeSkillFolder(name)
+      const candidates = [
+        ...(rawUrl?.startsWith("https://raw.githubusercontent.com/") ? [rawUrl] : []),
+        `https://raw.githubusercontent.com/${source}/main/skills/${skillId}/SKILL.md`,
+        `https://raw.githubusercontent.com/${source}/main/${skillId}/SKILL.md`,
+        `https://raw.githubusercontent.com/${source}/master/skills/${skillId}/SKILL.md`,
+        `https://raw.githubusercontent.com/${source}/main/SKILL.md`,
+      ]
+      let content: string | undefined
+      for (const candidate of candidates) {
+        const res = await mobileNativeHttpFetch(candidate).catch(() => undefined)
+        if (res?.ok) {
+          const text = await res.text().catch(() => "")
+          if (text.trim()) {
+            content = text
+            break
+          }
+        }
+      }
+      if (!content) {
+        return apiError(400, "InvalidRequestError", `Unable to fetch SKILL.md for ${source}/${skillId}`)
+      }
+
+      const baseRoot =
+        scope === "project" ? `${normalizePosixPath(directory)}/.opencode/skills` : `${this.currentPaths().root}/skills`
+      const skillDir = `${baseRoot}/${folder}`
+      const skillFile = `${skillDir}/SKILL.md`
+      await this.bridge.mkdir({ path: skillDir })
+      await this.bridge.writeFile({ path: skillFile, content })
+      this.emit("skill.updated", {}, { directory })
+      const installed: SkillInfo = {
+        id: folder,
+        name,
+        description: parseSkillDescription(content),
+        autoinvoke: false,
+        path: skillFile,
+        content,
+      }
+      return jsonResponse({ data: { installed, path: skillDir, files: 1 } })
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/skill/remove") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const rawPath = normalizePosixPath(readJsonString(body, "path") ?? "")
+      const projectRoot = `${normalizePosixPath(directory)}/.opencode/skills/`
+      const globalRoot = `${normalizePosixPath(this.currentPaths().root)}/skills/`
+      const target = rawPath.endsWith("/SKILL.md") ? rawPath.slice(0, -"/SKILL.md".length) : rawPath
+      if (!rawPath.startsWith(projectRoot) && !rawPath.startsWith(globalRoot)) {
+        return apiError(400, "InvalidRequestError", "Invalid skill removal path")
+      }
+      await this.bridge.deletePath({ path: rawPath }).catch(() => undefined)
+      await this.bridge.deletePath({ path: target }).catch(() => undefined)
+      this.emit("skill.updated", {}, { directory })
+      return emptyResponse()
+    }
+
+    if (method === "GET" && pathname === "/api/experimental/bot") return jsonResponse({ data: [] })
+
+    if (method === "GET" && pathname === "/api/experimental/bot/preset") return jsonResponse({ data: [] })
+
+    if (method === "GET" && pathname === "/api/experimental/bot/team-memory") {
+      return jsonResponse({ data: { content: "" } })
+    }
+
+    if (method === "GET" && pathname === "/api/experimental/bot/tts/local/status") {
+      return jsonResponse({
+        data: {
+          runtimeInstalled: false,
+          modelsDir: `${this.currentPaths().root}/tts`,
+          autoDownload: false,
+          task: { phase: "idle", updatedAt: Date.now() },
+          models: [],
+        },
+      })
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/bot/tts/voices") {
+      return jsonResponse({ data: { voices: [] } })
+    }
+
+    if (method === "GET" && pathname.startsWith("/api/experimental/collab/")) {
+      return jsonResponse({ data: undefined })
+    }
+
+    if (method === "POST" && pathname === "/api/experimental/project/backup") {
+      const body = parseJsonObject(await request.text()) ?? {}
+      const requestedDir = normalizePosixPath(readJsonString(body, "directory")?.trim() || directory)
+      const paths = this.currentPaths()
+      const projectSlug =
+        requestedDir
+          .split(/[\\/]+/)
+          .filter(Boolean)
+          .at(-1)
+          ?.replace(/[^a-zA-Z0-9._-]+/g, "-") || "project"
+      const now = Date.now()
+      const backupDir = `${paths.root}/backups/${projectSlug}-${now}`
+      await this.bridge.mkdir({ path: backupDir })
+      const listed = await this.bridge.findFiles({ root: requestedDir }).catch(() => ({ entries: [] }))
+      let fileCount = 0
+      let totalBytes = 0
+      for (const entry of listed.entries) {
+        if (entry.type !== "file") continue
+        if (/^(?:\.git|node_modules|dist|build|\.turbo)\//.test(entry.path)) continue
+        const target = `${backupDir}/${entry.path}`
+        const parent = target.slice(0, target.lastIndexOf("/"))
+        if (parent) await this.bridge.mkdir({ path: parent })
+        const file = await this.bridge.readFile({ path: entry.absolute, encoding: "base64" }).catch(() => undefined)
+        if (!file?.dataBase64) continue
+        await this.bridge.writeFile({ path: target, dataBase64: file.dataBase64 })
+        fileCount += 1
+        totalBytes += file.size
+      }
+      return jsonResponse({
+        data: {
+          backupDir,
+          projectDir: requestedDir,
+          projectName: readJsonString(body, "label")?.trim() || projectSlug,
+          fileCount,
+          totalBytes,
+          createdAt: now,
+        },
+      })
+    }
 
     if (method === "GET" && pathname === "/api/mcp") return jsonResponse({ location: { directory }, data: [] })
 
@@ -3545,6 +3835,41 @@ class MobileAgentRuntime {
     this.emit("model.updated", {})
 
     return { path: `${this.currentPaths().root}/opencode.json` }
+  }
+
+  /** Scans workspace `.opencode/skills` and mobile root `skills` directories for installed SKILL.md entries. */
+  private async listMobileSkills(directory: string): Promise<SkillInfo[]> {
+    const roots = [
+      `${normalizePosixPath(directory)}/.opencode/skills`,
+      `${normalizePosixPath(this.currentPaths().root)}/skills`,
+    ]
+    const seen = new Set<string>()
+    const found: SkillInfo[] = []
+
+    for (const root of roots) {
+      const listing = await this.bridge.listDir({ path: root }).catch(() => undefined)
+      if (!listing) continue
+      for (const entry of listing.entries) {
+        if (entry.type !== "directory") continue
+        const filePath = `${entry.path}/SKILL.md`
+        const read = await this.bridge.readFile({ path: filePath, encoding: "utf8" }).catch(() => undefined)
+        const content = read?.content
+        if (!content) continue
+        const id = entry.name.toLowerCase()
+        if (seen.has(id)) continue
+        seen.add(id)
+        found.push({
+          id: entry.name,
+          name: entry.name,
+          description: parseSkillDescription(content),
+          autoinvoke: false,
+          path: filePath,
+          content,
+        })
+      }
+    }
+
+    return found
   }
 
   /** Helper used by platform voice transcription to reuse a connected OpenAI/Google key cleanly. */

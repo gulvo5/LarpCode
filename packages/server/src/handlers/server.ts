@@ -9,6 +9,15 @@ import { ServerAuth } from "../auth"
 import { ServerInfo } from "../server-info"
 import { ServerPairing } from "../pairing"
 
+function safeRedirectTarget(value: string | undefined) {
+  if (!value) return "/"
+  const trimmed = value.trim()
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.includes("://") || trimmed.includes("\\")) {
+    return "/"
+  }
+  return trimmed
+}
+
 export const ServerHandler = HttpApiBuilder.group(Api, "server.server", (handlers) =>
   Effect.gen(function* () {
     const pairing = yield* ServerPairing.Service
@@ -44,7 +53,7 @@ export const ServerHandler = HttpApiBuilder.group(Api, "server.server", (handler
             )
           }
           if (!browser) return { token }
-          return HttpServerResponse.redirect("/").pipe(
+          return HttpServerResponse.redirect(safeRedirectTarget(ctx.query.redirect)).pipe(
             HttpServerResponse.setCookieUnsafe(ServerAuth.sessionCookieName(request.headers.host), token, {
               path: "/",
               httpOnly: true,

@@ -13,6 +13,10 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { useSettings } from "@/settings/model"
 import { DialogSnippets } from "./snippets-dialog"
 import { orderedSpeeds } from "@/providers/models/speed"
+import { ensureLocalModelReadyForPrompt, pendingLocalModel } from "@/providers/models/local-launch"
+import { isLocalProviderEndpoint } from "@/settings/local-ai"
+import { clearNotchLiveTask, setNotchLiveTask } from "@/shell/notifications/notch-store"
+import { useGlobal } from "@/runtime/server/runtime"
 import { usePluginHost } from "@/runtime/plugin/host"
 import { usePluginAttachment } from "@/runtime/plugin/host-apis"
 import { usePlatform } from "@/runtime/platform/platform"
@@ -97,8 +101,11 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
   const settings = useSettings()
   const platform = usePlatform()
   const serverSDK = useServerSDK()
+  const global = useGlobal()
   const tabs = useTabs()
   const prompt = adapter.state
+  const [activatingLocalModel, setActivatingLocalModel] = createSignal(false)
+  onCleanup(() => clearNotchLiveTask("local:autostart"))
   // Editor actions write the captured store directly, rather than going through the context methods.
   createEffect(
     on(
@@ -286,6 +293,7 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
         id: `agent:${agent.name}`,
         kind: "agent" as const,
         label: `@${agent.name}`,
+        description: agent.description,
         mention: { type: "agent" as const, name: agent.name, content: `@${agent.name}`, start: 0, end: 0 },
       })),
     ...recent().map((path) => ({
@@ -791,8 +799,8 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
         available,
         stopping,
         held: () => submitView().held,
-        busy: () => submitView().busy,
-        canSubmit: () => submitView().canSubmit,
+        busy: () => submitView().busy || activatingLocalModel(),
+        canSubmit: () => submitView().canSubmit && !activatingLocalModel(),
         working: adapter.working,
         queue: options?.queue,
         quote:
@@ -835,7 +843,78 @@ export function createComposerModel(adapter: ComposerAdapter, options?: { queue?
             return
           }
 
-          void submission.submit(new Event("submit"), submitOptions)
+          if (activatingLocalModel()) return
+
+          const pending = pendingLocalModel()
+          const controls = adapter.controls()
+          const cur = controls.model.selection.current()
+          const selectedKey = controls.model.selection.key()
+          const isLocalSelected =
+            pending !== undefined ||
+            (selectedKey !== undefined &&
+              (selectedKey.providerID === "ollama" || selectedKey.providerID === "lmstudio") &&
+              isLocalProviderEndpoint({
+                providerID: selectedKey.providerID,
+                providerName: cur?.provider.name,
+                apiUrl: cur?.api.url,
+              }))
+          const rawText = prompt
+            .current()
+            .map((part) => ("content" in part ? part.content : ""))
+            .join("")
+          const isClientCmd = mode() === "normal" && Boolean(parseClientSlashCommand(slashCommands(), rawText))
+
+          if (!isLocalSelected || blank() || isClientCmd || !platform.ensureLocalModelReady) {
+            void submission.submit(new Event("submit"), submitOptions)
+            return
+          }
+
+          setActivatingLocalModel(true)
+          const dir = sdk().directory || data.location.default()?.directory
+          void ensureLocalModelReadyForPrompt({
+            platform,
+            pending,
+            currentModel: cur,
+            selectedKey,
+            syncProvider: (loc) => data.location.provider.sync(loc),
+            syncModel: (loc) => data.location.model.sync(loc),
+            syncConfig: (loc) => data.location.config.sync(loc),
+            listModels: () => adapter.controls().model.selection.list(),
+            showModels: (keys) => global.models.show(keys),
+            selectModel: (selected) => adapter.controls().model.selection.set(selected, { recent: true }),
+            location: dir ? { directory: dir } : undefined,
+            onProgressStart: (label) =>
+              setNotchLiveTask({
+                id: "local:autostart",
+                label: language.t("composer.localAi.starting"),
+                detail: label,
+                variant: "loading",
+              }),
+            onProgressEnd: () => clearNotchLiveTask("local:autostart"),
+          })
+            .then((ensured) => {
+              setActivatingLocalModel(false)
+              if (!ensured.ok) {
+                showToast({
+                  variant: "error",
+                  icon: "circle-exclamation",
+                  title: language.t("composer.localAi.startFailed"),
+                  description: ensured.error,
+                })
+                return
+              }
+              void submission.submit(new Event("submit"), submitOptions)
+            })
+            .catch((error: unknown) => {
+              setActivatingLocalModel(false)
+              clearNotchLiveTask("local:autostart")
+              showToast({
+                variant: "error",
+                icon: "circle-exclamation",
+                title: language.t("composer.localAi.startFailed"),
+                description: error instanceof Error ? error.message : String(error),
+              })
+            })
         },
         onStop: () => void submission.stop(),
       },

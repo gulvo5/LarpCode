@@ -6,6 +6,7 @@ import { useDialog } from "@opencode/ui/context/dialog"
 import { prefersReducedMotion } from "@opencode/ui/motion"
 import { AppBackground } from "@/shell/background"
 import { ZenOverlay } from "@/shell/zen-overlay"
+import { GlobalAsciiOverlay } from "@/settings/appearance/global-ascii"
 import { Titlebar } from "@/shell/titlebar/titlebar"
 import { usePlatform } from "@/runtime/platform/platform"
 import { ToastRegion } from "@/shell/notifications/toast"
@@ -30,6 +31,7 @@ import {
 import { createPanelMotion, guardClosingFocus, panelOpacity, setPanelResizing } from "@/shell/panel-motion"
 import { createSidebarPeek } from "@/shell/sidebar-peek"
 import { windowDragEnabled } from "@/session/header/drag-area"
+import { LayoutEditToolbar, layoutEditMode, panelLayout, toggleLayoutEditMode } from "@/shell/panel-layout-editor"
 
 type SidebarPose = { closed: number; peek: number | undefined }
 
@@ -221,6 +223,12 @@ export default function Layout(props: ParentProps) {
       category: language.t("command.category.view"),
       onSelect: () => settings.open("local-ai"),
     },
+    {
+      id: "layout.editor",
+      title: language.t("command.layoutEditor"),
+      category: language.t("command.category.view"),
+      onSelect: toggleLayoutEditMode,
+    },
   ])
   // Every surface has a palette: routes with their own register under the same key, and the newest wins.
   command.register("palette", () => [
@@ -266,6 +274,7 @@ export default function Layout(props: ParentProps) {
 
   return (
     <div
+      data-layout-edit={layoutEditMode() ? "true" : undefined}
       class="relative bg-v2-background-bg-deep flex-1 min-h-0 min-w-0 flex flex-col select-none [&_input]:select-text [&_textarea]:select-text [&_[contenteditable]]:select-text"
       style={{
         // Mobile panels only need clearance for their outer border.
@@ -289,8 +298,12 @@ export default function Layout(props: ParentProps) {
     >
       <AppBackground />
       <ZenOverlay />
+      <GlobalAsciiOverlay />
       <Titlebar verticalTabs={verticalTabs() ? { mount: state.tabsMount } : undefined} />
-      <div class="relative flex flex-1 min-h-0 min-w-0 flex-row">
+      <div
+        class="relative flex flex-1 min-h-0 min-w-0 flex-row"
+        classList={{ "flex-row-reverse": !mobile() && panelLayout().sidebarSide === "right" }}
+      >
         {/* The empty inset above the panels moves the window, as the titlebar does. */}
         <Show when={dragInset()}>
           <div
@@ -354,6 +367,7 @@ export default function Layout(props: ParentProps) {
             <Show when={preferences.appearance.sidebarOpen()}>
               <ResizeHandle
                 direction="horizontal"
+                edge={panelLayout().sidebarSide === "right" ? "start" : "end"}
                 size={state.tabsWidth}
                 min={136}
                 max={640}
@@ -388,6 +402,7 @@ export default function Layout(props: ParentProps) {
           Last in order, so it stays below a bottom titlebar (also order-last, but earlier in the DOM). */}
       <div data-slot="composer-touch-bar-mount" class="order-last shrink-0" />
       <PluginSlot at="window.bottom" input={{}} />
+      <LayoutEditToolbar />
       <ToastRegion />
       <UploadToastHost />
     </div>

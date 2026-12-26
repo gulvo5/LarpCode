@@ -42,6 +42,7 @@ import {
   type PluginUpdateEvent,
 } from "./plugin-update-machine"
 import { PluginStoreSection } from "./plugin-store-view"
+import { SkillsCatalogSection } from "./skills-catalog"
 import "@/settings/settings.css"
 import "@/shell/search-list.css"
 
@@ -398,6 +399,10 @@ export const SettingsExtensions: Component<{
 
           <Tabs.Content value="skills">
             <div class="settings-section">
+              <SkillsCatalogSection installedSkills={skills()} />
+
+              <div class="plugin-store-divider" />
+
               <div class="flex items-center justify-between">
                 <span class="settings-extension-heading text-13-medium">
                   {language.t("settings.extensions.availableAll")}

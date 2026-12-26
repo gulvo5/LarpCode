@@ -2,7 +2,6 @@ export type PresentationStep = "intro" | "account" | "features"
 
 export type QuickFeatureId =
   | "memory"
-  | "dynamicNotch"
   | "background"
   | "chatStyle"
   | "workflow"

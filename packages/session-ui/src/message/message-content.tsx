@@ -16,7 +16,9 @@ import {
 } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createMediaQuery } from "@solid-primitives/media"
-import { useData } from "../context"
+import { useData, type MessageReactionItem } from "../context"
+import { BotAvatar } from "@opencode/ui/bot-avatar"
+import { ModelAvatar } from "@opencode/ui/model-avatar"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { useI18n } from "@opencode/ui/context/i18n"
 import { Markdown } from "../components/markdown"
@@ -98,6 +100,8 @@ import {
 } from "./paced-text-machine"
 import { createCopyFeedback, writeClipboard } from "../components/copy"
 import type { UserMessageReceipt } from "./current-tool-state"
+
+const REACTION_EMOJIS: readonly MessageReactionItem["emoji"][] = ["👍", "👎", "❤️", "😂", "🎉", "👀"]
 
 type MetaItem = { label: string; variant?: boolean }
 
@@ -363,6 +367,21 @@ export function CurrentUserMessageDisplay(props: {
   // Inline quotes give a message without text a bubble of its own.
   const bubble = createMemo(() => !!props.text || inline())
   const copyText = () => (props.voice ? props.text : props.message.text)
+
+  const collabAuthor = createMemo(() => {
+    const raw = props.message.metadata?.author
+
+    if (!raw || typeof raw !== "object") return undefined
+    const rec = raw as Record<string, unknown>
+
+    if (typeof rec.name !== "string" || !rec.name.trim()) return undefined
+
+    return {
+      name: rec.name.trim(),
+      color: typeof rec.color === "string" ? rec.color : "#3b82f6",
+      role: rec.role === "guest" ? "guest" : "host",
+    }
+  })
 
   // Mobile shows the current agent and model in the composer and switch notices, so repeating them per message is noise.
   const mobile = createMediaQuery("(max-width: 767px)")
@@ -758,6 +777,15 @@ export function CurrentUserMessageDisplay(props: {
       data-timeline-part-id={props.text ? `${props.message.id}:text:0` : undefined}
     >
       {renderAttachments()}
+      <Show when={collabAuthor()}>
+        {(author) => (
+          <div data-slot="collab-author-badge" style={{ "--collab-color": author().color }}>
+            <span data-slot="collab-author-dot" />
+            <span>{author().name}</span>
+            <span data-slot="collab-author-role">{author().role}</span>
+          </div>
+        )}
+      </Show>
       <Show
         when={bubble()}
         fallback={
@@ -1302,8 +1330,10 @@ export function AssistantTextContent(props: {
   const qoderContext = createMemo(() => {
     if (props.message.model?.providerID !== "qoder") return ""
     const input = props.message.tokens?.input ?? 0
+
     if (input <= 0) return ""
     const pct = Math.min(100, Math.round((input / 200_000) * 100))
+
     return pct > 0 ? `${pct}% ctx` : ""
   })
 
@@ -1326,9 +1356,31 @@ export function AssistantTextContent(props: {
   })
 
   const copy = createCopyFeedback()
+  const bot = createMemo(() => (props.message.agent ? data.botProfile?.(props.message.agent) : undefined))
+  const hasAvatar = createMemo(() => Boolean(bot() || data.assistantAvatar || props.message.model?.id))
+
+  const sentTime = () =>
+    new Intl.DateTimeFormat(i18n.locale(), { timeStyle: "short" }).format(
+      new Date(props.message.time.completed ?? props.message.time.created),
+    )
+
+  const speakingThis = createMemo(() => data.speech?.speakingMessageID() === props.message.id)
+  const messageReactions = createMemo(() => data.reactions?.list(props.message.id) ?? [])
+
+  const reactionCounts = createMemo(() => {
+    const counts = new Map<MessageReactionItem["emoji"], number>()
+
+    for (const item of messageReactions()) {
+      counts.set(item.emoji, (counts.get(item.emoji) ?? 0) + 1)
+    }
+
+    return counts
+  })
+
   const inlineSite = createMemo(() => {
     if (props.footerOnly) return undefined
     const streaming = props.message.time.completed === undefined
+
     return extractWebsiteFromAssistantText(props.text, props.id, streaming)
   })
 
@@ -1337,17 +1389,70 @@ export function AssistantTextContent(props: {
       <div
         data-component="text-part"
         data-footer-only={props.footerOnly ? "" : undefined}
+        data-has-avatar={hasAvatar() ? "true" : undefined}
         data-timeline-part-id={props.id}
       >
         <Show when={!props.footerOnly}>
-          <div data-slot="assistant-message-row" data-has-avatar={data.assistantAvatar ? "true" : undefined}>
-            <Show when={data.assistantAvatar}>
-              {(avatar) => <img data-slot="assistant-message-avatar" src={avatar()} alt="" draggable={false} />}
+          <div data-slot="assistant-message-row" data-has-avatar={hasAvatar() ? "true" : undefined}>
+            <Show
+              when={bot()}
+              fallback={
+                <Show
+                  when={data.assistantAvatar}
+                  fallback={
+                    <Show when={props.message.model?.id}>
+                      <ModelAvatar
+                        modelID={props.message.model?.id}
+                        providerID={props.message.model?.providerID}
+                        size={30}
+                        class="shrink-0"
+                      />
+                    </Show>
+                  }
+                >
+                  {(avatar) => <img data-slot="assistant-message-avatar" src={avatar()} alt="" draggable={false} />}
+                </Show>
+              }
+            >
+              {(activeBot) => (
+                <BotAvatar
+                  name={activeBot().name}
+                  shape={activeBot().avatar}
+                  mood={activeBot().mood}
+                  color={activeBot().color}
+                  state={props.message.time.completed === undefined ? "working" : "idle"}
+                  animated={props.message.time.completed === undefined}
+                  chief={activeBot().chief}
+                  size={32}
+                  class="shrink-0"
+                />
+              )}
             </Show>
             <div data-slot="text-part-body">
+              <Show when={data.groupActive?.() ? bot() : undefined}>
+                {(activeBot) => (
+                  <div data-slot="bot-group-author" style={{ "--bot-color": activeBot().color }}>
+                    <span data-slot="bot-group-name">{activeBot().name}</span>
+                    <span data-slot="bot-group-handle">@{activeBot().handle}</span>
+                    <Show when={activeBot().role}>
+                      <span data-slot="bot-group-role">· {activeBot().role}</span>
+                    </Show>
+                  </div>
+                )}
+              </Show>
               <PacedMarkdown text={props.text} cacheKey={props.id} streaming={props.message.time.completed === undefined} />
               <Show when={inlineSite()}>
                 {(site) => <InlineSitePreview sessionID={data.sessionID} site={site()} />}
+              </Show>
+              <Show when={props.showCopy}>
+                <div data-slot="assistant-message-receipt">
+                  <time
+                    data-slot="assistant-message-receipt-time"
+                    dateTime={new Date(props.message.time.completed ?? props.message.time.created).toISOString()}
+                  >
+                    {sentTime()}
+                  </time>
+                </div>
               </Show>
             </div>
           </div>
@@ -1364,6 +1469,31 @@ export function AssistantTextContent(props: {
               {copyFooter()}
             </div>
           )}
+        </Show>
+        <Show when={props.showCopy && data.reactions}>
+          <div data-slot="message-reactions-bar" data-has-active={reactionCounts().size > 0 ? "true" : undefined}>
+            <For each={REACTION_EMOJIS}>
+              {(emoji) => {
+                const count = () => reactionCounts().get(emoji) ?? 0
+
+                return (
+                  <button
+                    type="button"
+                    data-slot="message-reaction-pill"
+                    data-active={count() > 0 ? "true" : undefined}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => data.reactions?.toggle(props.message.id, emoji)}
+                    aria-label={emoji}
+                  >
+                    <span>{emoji}</span>
+                    <Show when={count() > 0}>
+                      <span data-slot="message-reaction-count">{count()}</span>
+                    </Show>
+                  </button>
+                )
+              }}
+            </For>
+          </div>
         </Show>
       </div>
     </Show>
@@ -1384,6 +1514,29 @@ export function AssistantTextContent(props: {
           onClick={() => copy.copy(props.text)}
           aria-label={copy.copied() ? i18n.t("ui.message.copied") : i18n.t("ui.message.copyResponse")}
         />
+        <Show when={data.speech && props.text.trim().length > 0}>
+          <Tooltip
+            appearance="compact"
+            value={speakingThis() ? i18n.t("ui.message.stopSpeaking") : i18n.t("ui.message.readAloud")}
+            placement="top"
+            gutter={4}
+          >
+            <IconButton
+              icon={<Icon name={speakingThis() ? "stop" : "waveform"} />}
+              size="small"
+              variant="ghost-muted"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() =>
+                data.speech?.toggle({
+                  messageID: props.message.id,
+                  agentID: props.message.agent,
+                  text: props.text,
+                })
+              }
+              aria-label={speakingThis() ? i18n.t("ui.message.stopSpeaking") : i18n.t("ui.message.readAloud")}
+            />
+          </Tooltip>
+        </Show>
         <Show when={meta().length > 0}>
           <span data-slot="text-part-meta">
             <MetaItems items={meta()} slot="text-part" />

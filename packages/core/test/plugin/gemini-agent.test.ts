@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import type { LanguageModelV3Prompt, LanguageModelV3StreamPart } from "@ai-sdk/provider"
-import { Effect, Schedule } from "effect"
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { Effect } from "effect"
 import type { ChildProcess } from "node:child_process"
 import { EventEmitter } from "node:events"
-import { mkdir, writeFile } from "node:fs/promises"
+import { chmod, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { PassThrough } from "node:stream"
 import { Credential } from "@opencode/core/credential"
@@ -50,514 +49,398 @@ function createMockChildProcess() {
   return { proc: proc as unknown as ChildProcess, stdin, stdout, stderr, emitter }
 }
 
-describe("GeminiRuntime", () => {
-  test("reads local OAuth credentials and account email from GEMINI_CLI_HOME", async () => {
+async function createFakeAntigravityCli(dir: string): Promise<string> {
+  const scriptPath = path.join(dir, "fake-agy.mjs")
+  const script = [
+    "import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';",
+    "import { join } from 'node:path';",
+    "import readline from 'node:readline';",
+    "const args = process.argv.slice(2);",
+    "if (args.includes('--version')) { console.log('1.5.16'); process.exit(0); }",
+    "const gemIdx = args.indexOf('--gemini-dir');",
+    "const profileDir = gemIdx !== -1 ? args[gemIdx + 1] : process.env.GEMINI_HOME;",
+    "const tokenFile = join(profileDir, 'antigravity-acp', 'antigravity-oauth-token');",
+    "if (args.includes('--login')) {",
+    "  const stateToken = 'state-' + Math.random().toString(36).slice(2, 10);",
+    "  console.log('Open this link to sign in:');",
+    "  console.log(`https://accounts.google.com/o/oauth2/v2/auth?client_id=agy&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&state=${stateToken}`);",
+    "  const rl = readline.createInterface({ input: process.stdin });",
+    "  rl.once('line', (line) => {",
+    "    const trimmed = line.trim();",
+    "    const code = trimmed.includes('code=') ? new URL(trimmed).searchParams.get('code') : trimmed;",
+    "    const email = code === 'code-2' ? 'second@gmail.com' : 'first@gmail.com';",
+    "    const payload = Buffer.from(JSON.stringify({ email })).toString('base64url');",
+    "    const idToken = `a.${payload}.c`;",
+    "    mkdirSync(join(profileDir, 'antigravity-acp'), { recursive: true });",
+    "    writeFileSync(tokenFile, JSON.stringify({ auth_method: 'consumer', token: { access_token: 'antigravity-' + code, expiry: Date.now() + 3600000, id_token: idToken } }));",
+    "    process.exit(0);",
+    "  });",
+    "} else {",
+    "  const rl = readline.createInterface({ input: process.stdin });",
+    "  rl.on('line', (line) => {",
+    "    if (!line.trim()) return;",
+    "    const req = JSON.parse(line);",
+    "    if (req.method === 'initialize') {",
+    "      console.log(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { protocolVersion: 1, agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } } } }));",
+    "      return;",
+    "    }",
+    "    if (req.method === 'session/new') {",
+    "      if (!existsSync(tokenFile)) {",
+    "        console.log(JSON.stringify({ jsonrpc: '2.0', id: req.id, error: { code: -32000, message: 'Authentication required' } }));",
+    "        return;",
+    "      }",
+    "      console.log(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { sessionId: 'sess-1', configOptions: [{ id: 'model', type: 'select', currentValue: 'gemini-4-hydrogen', options: [{ value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' }, { value: 'gemini-helium', name: 'Gemini Helium' }, { value: 'gemini-4-argon', name: 'Gemini 4 Argon' }, { value: 'gemini-4-neon', name: 'Gemini 4 Neon' }, { value: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' }, { value: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' }] }, { id: 'variant', type: 'select', currentValue: 'medium', options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }, { value: 'xhigh', name: 'Extra' }] }] } }));",
+    "      return;",
+    "    }",
+    "    if (req.method === 'logout') {",
+    "      rmSync(tokenFile, { force: true });",
+    "      console.log(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: {} }));",
+    "      return;",
+    "    }",
+    "    console.log(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: {} }));",
+    "  });",
+    "}",
+  ].join("\n")
+  await writeFile(scriptPath, script, "utf8")
+  if (process.platform === "win32") {
+    const cmdPath = path.join(dir, "agy.cmd")
+    await writeFile(cmdPath, `@echo off\r\n"${process.execPath}" "${scriptPath}" %*\r\n`, "utf8")
+    return cmdPath
+  }
+  const shPath = path.join(dir, "antigravity")
+  await writeFile(shPath, `#!/bin/sh\nexec "${process.execPath}" "${scriptPath}" "$@"\n`, "utf8")
+  await chmod(shPath, 0o755)
+  return shPath
+}
+
+describe("GeminiRuntime (Antigravity)", () => {
+  test("isolates per-account profiles, reads native antigravity-oauth-token, and sets SSH/file-storage env", async () => {
     await using dir = await tmpdir()
     await Effect.runPromise(
       withEnv(
         {
           GEMINI_CLI_HOME: dir.path,
-          GOOGLE_GENAI_USE_GCA: undefined,
-          GOOGLE_CLOUD_ACCESS_TOKEN: undefined,
+          GEMINI_API_KEY: "should-be-stripped",
+          GOOGLE_CLOUD_PROJECT: "should-be-stripped",
         },
         () =>
           Effect.promise(async () => {
-            const missing = await GeminiRuntime.readLocalAuthState()
-            expect(missing.authenticated).toBe(false)
+            const p1 = GeminiRuntime.profileDirForAccount("acct-alpha")
+            const p2 = GeminiRuntime.profileDirForAccount("acct-beta")
+            expect(p1).not.toBe(p2)
+            expect(p1).toContain(path.join(dir.path, "antigravity", "profiles"))
 
-            const geminiDir = GeminiRuntime.configDir()
-            expect(geminiDir).toBe(path.join(dir.path, ".gemini"))
-            await mkdir(geminiDir, { recursive: true })
+            const empty = await GeminiRuntime.readLocalAuthState(p1)
+            expect(empty.authenticated).toBe(false)
+
+            await GeminiRuntime.prepareProfileDir(p1)
+            const settingsRaw = await Bun.file(GeminiRuntime.settingsPath(p1)).text()
+            expect(JSON.parse(settingsRaw)).toEqual({ auth: { type: "oauth-personal" } })
+
+            const payload = Buffer.from(JSON.stringify({ email: "operator@gmail.com" })).toString("base64url")
             await writeFile(
-              GeminiRuntime.oauthCredsPath(),
+              GeminiRuntime.nativeTokenPath(p1),
               JSON.stringify({
-                access_token: "access-123",
-                refresh_token: "refresh-456",
-                expiry_date: Date.now() + 3_600_000,
+                auth_method: "consumer",
+                token: {
+                  access_token: "access-123",
+                  expiry: Date.now() + 3_600_000,
+                  id_token: `hdr.${payload}.sig`,
+                },
               }),
             )
-            await writeFile(
-              GeminiRuntime.accountsPath(),
-              JSON.stringify({ active: "operator@gmail.com", old: [] }),
-            )
 
-            const ready = await GeminiRuntime.readLocalAuthState()
+            const ready = await GeminiRuntime.readLocalAuthState(p1)
             expect(ready.authenticated).toBe(true)
             expect(ready.email).toBe("operator@gmail.com")
-            expect(ready.refreshToken).toBe("refresh-456")
+            expect(ready.accessToken).toBe("access-123")
 
-            await GeminiRuntime.ensureOAuthPersonalSettings()
-            const settingsRaw = await Bun.file(GeminiRuntime.settingsPath()).text()
-            expect(JSON.parse(settingsRaw)).toEqual({
-              security: { auth: { selectedType: "oauth-personal" } },
-            })
+            expect((await GeminiRuntime.readLocalAuthState(p2)).authenticated).toBe(false)
 
-            await GeminiRuntime.clearLocalAuth()
-            const cleared = await GeminiRuntime.readLocalAuthState()
-            expect(cleared.authenticated).toBe(false)
-            expect(await Bun.file(GeminiRuntime.settingsPath()).exists()).toBe(true)
+            const env = GeminiRuntime.antigravityEnv(p1, { login: true, defaultModel: "gemini-4-hydrogen" })
+            expect(env.GEMINI_HOME).toBe(p1)
+            expect(env.AGY_ACP_FORCE_FILE_STORAGE).toBe("1")
+            expect(env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1")
+            expect(env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true")
+            expect(env.AGY_ACP_DEFAULT_MODEL).toBe("gemini-4-hydrogen")
+            expect(env.SSH_CONNECTION).toBeTruthy()
+            expect(env.GEMINI_API_KEY).toBeUndefined()
+            expect(env.GOOGLE_CLOUD_PROJECT).toBeUndefined()
 
-            expect(GeminiRuntime.geminiEnv().GEMINI_CLI_NO_RELAUNCH).toBe("1")
-            await GeminiRuntime.saveLocalAuth({
-              accessToken: "saved-access",
-              refreshToken: "saved-refresh",
-              expires: 1234567890,
-              email: "saved@gmail.com",
-            })
-            const saved = await GeminiRuntime.readLocalAuthState()
-            expect(saved.authenticated).toBe(true)
-            expect(saved.email).toBe("saved@gmail.com")
-            expect(saved.refreshToken).toBe("saved-refresh")
-            expect(JSON.parse(await Bun.file(GeminiRuntime.accountsPath()).text())).toEqual({
-              active: "saved@gmail.com",
-              old: [],
-            })
-            expect(JSON.parse(await Bun.file(GeminiRuntime.settingsPath()).text())).toEqual({
-              security: { auth: { selectedType: "oauth-personal" } },
-            })
+            await GeminiRuntime.clearLocalAuth(p1)
+            expect((await GeminiRuntime.readLocalAuthState(p1)).authenticated).toBe(false)
           }),
       ),
     )
   })
 
-  test("prefers bundled cli-tools gemini-cli and node.exe when present", async () => {
-    await using dir = await tmpdir()
-    const toolsDir = path.join(dir.path, "cli-tools")
-    const entry = path.join(toolsDir, "gemini-cli", "bundle", "gemini.js")
-    const nodeBin = path.join(toolsDir, process.platform === "win32" ? "node.exe" : "node")
-    await mkdir(path.dirname(entry), { recursive: true })
-    await writeFile(entry, "console.log('gemini')\n")
-    await writeFile(nodeBin, "")
+  test("validates Antigravity CLI release manifests and enforces version >= 1.5.0 and Google origin", () => {
+    const sha = "a".repeat(128)
+    const win = GeminiRuntime.parseAntigravityCliRelease(
+      {
+        version: "1.5.16",
+        url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.16-12345/windows-x64/cli_windows_x64.exe",
+        sha512: sha,
+      },
+      "win32",
+      "x64",
+    )
+    expect(win).toEqual({
+      version: "1.5.16",
+      url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.16-12345/windows-x64/cli_windows_x64.exe",
+      sha512: sha,
+      executableName: "agy.exe",
+      format: "executable",
+    })
 
+    const tooOld = GeminiRuntime.parseAntigravityCliRelease(
+      {
+        version: "1.4.9",
+        url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.4.9-1/windows-x64/cli_windows_x64.exe",
+        sha512: sha,
+      },
+      "win32",
+      "x64",
+    )
+    expect(tooOld).toBeUndefined()
+
+    const badHost = GeminiRuntime.parseAntigravityCliRelease(
+      {
+        version: "1.5.16",
+        url: "https://evil.example/cli_windows_x64.exe",
+        sha512: sha,
+      },
+      "win32",
+      "x64",
+    )
+    expect(badHost).toBeUndefined()
+  })
+
+  test("resolves LARPCODE_ANTIGRAVITY_CLI_PATH and verifies --version >= 1.5.0", async () => {
+    await using dir = await tmpdir()
+    const fakeCli = await createFakeAntigravityCli(dir.path)
     await Effect.runPromise(
-      withEnv({ OPENCODE_CLI_TOOLS_DIR: toolsDir }, () =>
-        Effect.sync(() => {
-          const resolved = GeminiRuntime.resolveGeminiCommand()
-          expect(resolved.command).toBe(nodeBin)
-          expect(resolved.prefixArgs).toEqual([entry])
-          expect(resolved.useShell).toBe(false)
+      withEnv({ LARPCODE_ANTIGRAVITY_CLI_PATH: fakeCli }, () =>
+        Effect.promise(async () => {
+          const resolved = await GeminiRuntime.resolveExistingAntigravityCli()
+          expect(resolved).toMatchObject({
+            command: path.resolve(fakeCli),
+            source: "env",
+            version: "1.5.16",
+          })
         }),
       ),
     )
   })
 })
 
-describe("GeminiAcpClient prompt handoff and stream translation", () => {
-  test("builds first-turn handoff with system instructions, image data, and slash-command guard", () => {
+describe("GeminiAcpClient (Antigravity) prompt handoff and stream cleanup", () => {
+  test("extracts system prompt, strips &_a_m_p_;_ artifacts at run starts, and translates tool/usage parts", () => {
     const prompt: LanguageModelV3Prompt = [
-      { role: "system", content: "Follow LarpCode rules carefully." },
-      { role: "user", content: [{ type: "text", text: "Earlier question" }] },
-      { role: "assistant", content: [{ type: "text", text: "Earlier answer" }] },
+      { role: "system", content: "Follow LarpCode rules." },
+      { role: "user", content: [{ type: "text", text: "Earlier Q" }] },
+      { role: "assistant", content: [{ type: "text", text: "Earlier A" }] },
       {
         role: "user",
         content: [
-          { type: "text", text: "/compact explain this image" },
+          { type: "text", text: "/compact inspect" },
           { type: "file", mediaType: "image/png", data: new Uint8Array([1, 2, 3]) },
         ],
       },
     ]
 
-    const first = GeminiAcpClient.buildTurnPromptBlocks(prompt, 0, true)
-    expect(first.nextCount).toBe(4)
-    expect(first.blocks.length).toBe(2)
-    expect(first.blocks[0]).toEqual({
-      type: "text",
-      text: expect.stringContaining("<system_instructions>\nFollow LarpCode rules carefully.\n</system_instructions>"),
-    })
-    expect((first.blocks[0] as { text: string }).text).toContain("Prior conversation context:\nUser: Earlier question\n\nAssistant: Earlier answer")
-    expect(first.blocks[1]).toEqual({
-      type: "image",
-      mimeType: "image/png",
-      data: Buffer.from([1, 2, 3]).toString("base64"),
-    })
+    expect(GeminiAcpClient.extractSystemText(prompt)).toBe("Follow LarpCode rules.")
+    const noInline = GeminiAcpClient.buildTurnPromptBlocks(prompt, 0, false)
+    expect((noInline.blocks[0] as { text: string }).text).not.toContain("<system_instructions>")
 
-    // A follow-up turn in the same ACP session only sends newly added user messages and guards leading '/'.
-    const second = GeminiAcpClient.buildTurnPromptBlocks(
-      [{ role: "user", content: [{ type: "text", text: "/help run check" }] }],
-      1,
-      false,
-    )
-    expect(second.blocks[0]).toEqual({
-      type: "text",
-      text: "User prompt:\n/help run check",
-    })
-  })
+    const inlineFallback = GeminiAcpClient.buildTurnPromptBlocks(prompt, 0, true)
+    expect((inlineFallback.blocks[0] as { text: string }).text).toContain("<system_instructions>\nFollow LarpCode rules.")
 
-  test("translates ACP thoughts, text, tools, and usage into LanguageModelV3 stream parts", () => {
+    expect(GeminiAcpClient.antigravityTakesSystemPrompt({ agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } } })).toBe(true)
+    expect(GeminiAcpClient.cleanAntigravityTextStart("&_a_m_p_;_ &_a_m_p_;_Hello")).toBe("Hello")
+
     const parts: LanguageModelV3StreamPart[] = []
     const translator = GeminiAcpClient.createStreamTranslator((part) => parts.push(part))
-
-    translator.handleUpdate({
-      sessionUpdate: "agent_thought_chunk",
-      content: { type: "text", text: "Planning the change" },
-    })
-    translator.handleUpdate({
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: "[MODE_UPDATE] yolo" },
-    })
-    translator.handleUpdate({
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: "Reading file..." },
-    })
+    translator.handleUpdate({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Thinking..." } })
+    translator.handleUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "&_a_m_p_;_ [MODE_UPDATE] default" } })
+    translator.handleUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "&_a_m_p_;_ Ready!" } })
     translator.handleUpdate({
       sessionUpdate: "tool_call",
       toolCallId: "call-1",
       kind: "read",
       title: "ReadFile",
       locations: [{ path: "src/app.ts" }],
-      status: "in_progress",
-      content: [],
-    })
-    translator.handleUpdate({
-      sessionUpdate: "tool_call_update",
-      toolCallId: "call-1",
       status: "completed",
       content: [{ type: "content", content: { type: "text", text: "export const x = 1" } }],
     })
-    translator.handleUpdate({
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: "Done." },
-    })
-    translator.finish({
-      stopReason: "end_turn",
-      usage: { inputTokens: 120, cachedReadTokens: 20, outputTokens: 45, thoughtTokens: 10 },
-    })
+    translator.handleUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "&_a_m_p_;_ Done." } })
+    translator.finish({ stopReason: "end_turn", usage: { inputTokens: 100, cachedReadTokens: 10, outputTokens: 20, thoughtTokens: 5 } })
 
-    expect(parts.map((p) => p.type)).toEqual([
-      "reasoning-start",
-      "reasoning-delta",
-      "reasoning-end",
-      "text-start",
-      "text-delta",
-      "text-end",
-      "tool-call",
-      "tool-result",
-      "text-start",
-      "text-delta",
-      "text-end",
-      "finish",
-    ])
-
-    const toolCall = parts.find((p) => p.type === "tool-call")
-    expect(toolCall).toMatchObject({
-      type: "tool-call",
-      toolCallId: "call-1",
-      toolName: "read",
-      input: JSON.stringify({ filePath: "src/app.ts" }),
-      providerExecuted: true,
-    })
-
-    const finish = parts.at(-1)
-    expect(finish).toEqual({
-      type: "finish",
-      finishReason: { unified: "stop", raw: "end_turn" },
-      usage: {
-        inputTokens: { total: 120, noCache: 100, cacheRead: 20, cacheWrite: 0 },
-        outputTokens: { total: 55, text: 45, reasoning: 10 },
-      },
-    })
+    const textDeltas = parts.filter((p) => p.type === "text-delta").map((p) => p.delta)
+    expect(textDeltas).toEqual(["Ready!", "Done."])
   })
 })
 
 describe("AcpConnection JSON-RPC framing", () => {
-  test("correlates requests, notifications, and incoming permission prompts", async () => {
+  test("preserves -32000 rpcCode and correlates server requests", async () => {
     const mock = createMockChildProcess()
     const conn = new AcpConnection(mock.proc)
-    const updates: unknown[] = []
-    conn.onNotification((method, params) => {
-      if (method === "session/update") updates.push(params)
-    })
-    conn.onServerRequest(async (_method, _params) => ({
-      outcome: { outcome: "selected", optionId: "proceed_once" },
-    }))
+    conn.onServerRequest(async () => ({ outcome: { outcome: "selected", optionId: "proceed_once" } }))
 
-    const outbound: string[] = []
-    mock.stdin.setEncoding("utf8")
-    mock.stdin.on("data", (chunk: string) => {
-      outbound.push(chunk)
-    })
+    const reqPromise = conn.request("session/new", { cwd: "." })
+    mock.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "Authentication required" } }) + "\n")
 
-    const reqPromise = conn.request<{ ok: boolean }>("initialize", { protocolVersion: 1 })
-    mock.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { ok: true } }) + "\n")
-    expect(await reqPromise).toEqual({ ok: true })
-
-    mock.stdout.write(
-      JSON.stringify({
-        jsonrpc: "2.0",
-        method: "session/update",
-        params: { sessionId: "s1", update: { sessionUpdate: "agent_message_chunk" } },
-      }) + "\n",
-    )
-    mock.stdout.write(
-      JSON.stringify({
-        jsonrpc: "2.0",
-        id: 99,
-        method: "session/request_permission",
-        params: { options: [{ optionId: "proceed_once" }] },
-      }) + "\n",
-    )
-
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(updates).toHaveLength(1)
-    expect(outbound.join("")).toContain('"id":99')
-    expect(outbound.join("")).toContain('"optionId":"proceed_once"')
+    const err = await reqPromise.catch((e: unknown) => e)
+    expect(GeminiIntegration.antigravityCliRefusedSession(err)).toBe(true)
     conn.close()
   })
 })
 
-describe("GeminiAgentPlugin registration", () => {
-  it.live("is included in ProviderPlugins and registers gemini-cli provider, Google icon, and OAuth method", () =>
-    Effect.gen(function* () {
-      expect(ProviderPlugins.includes(GeminiAgentPlugin)).toBe(true)
+describe("Antigravity Login Input & Provider Catalog", () => {
+  test("parses Google OAuth links and accepts both bare codes and antigravity callback URLs", () => {
+    const link = GeminiIntegration.antigravityLoginLink(
+      "Visit https://accounts.google.com/o/oauth2/v2/auth?client_id=agy&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&state=abc123 \n",
+    )
+    expect(link).toEqual({
+      authorizationUrl:
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id=agy&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&state=abc123",
+      state: "abc123",
+    })
 
-      const plugin = yield* Plugin.Service
-      const host = yield* PluginHost.make(plugin, "test")
-      yield* GeminiAgentPlugin.effect(host)
-
-      const integrationService = yield* Integration.Service
-      const integration = yield* integrationService.get(GeminiProvider.INTEGRATION_ID)
-      expect(integration).toBeDefined()
-      expect(integration?.name).toBe("Google Gemini")
-      expect(integration?.methods.some((m) => m.type === "oauth" && m.id === GeminiIntegration.METHOD_ID)).toBe(true)
-
-      const providerService = yield* Provider.Service
-      const providers = yield* providerService.available()
-      const geminiProvider = providers.find((p) => p.id === Provider.ID.geminiCli)
-      expect(geminiProvider).toMatchObject({
-        id: Provider.ID.geminiCli,
-        canonical: Provider.ID.google,
-        name: "Google Gemini",
-      })
-
-      const modelService = yield* Model.Service
-      const models = yield* modelService.all()
-      const geminiModels = models.filter((m) => m.providerID === Provider.ID.geminiCli)
-      expect(geminiModels.some((m) => m.id === Model.ID.make("gemini-3.8-flash") && m.time.released > 0)).toBe(true)
-      expect(geminiModels.some((m) => m.id === Model.ID.make("gemini-3.1-pro-preview") && m.time.released > 0)).toBe(true)
-      expect(geminiModels.some((m) => m.id === Model.ID.make("gemini-3.5-flash") && m.time.released > 0)).toBe(true)
-      expect(geminiModels.some((m) => m.id === Model.ID.make("gemini-2.5-pro") && m.time.released > 0)).toBe(true)
-    }),
-  )
-
-  test("mergeCatalogModels keeps curated Gemini 3.x/3.8 models and incorporates live CLI limits and extras", () => {
-    const merged = GeminiProvider.mergeCatalogModels([
-      {
-        id: "gemini-2.5-pro",
-        name: "Gemini 2.5 Pro CLI",
-        family: "gemini",
-        context: 2_000_000,
-        output: 65_536,
-        releaseDate: "2025-06-17",
-      },
-      {
-        id: "gemini-next-preview",
-        name: "Gemini Next Preview",
-        family: "gemini-next",
-        context: 1_048_576,
-        output: 65_536,
-        releaseDate: "2026-12-01",
-      },
-    ])
-
-    expect(merged.some((m) => m.id === "gemini-3.8-flash")).toBe(true)
-    expect(merged.some((m) => m.id === "gemini-3.1-pro-preview")).toBe(true)
-    expect(merged.find((m) => m.id === "gemini-2.5-pro")?.context).toBe(2_000_000)
-    expect(merged.some((m) => m.id === "gemini-next-preview")).toBe(true)
+    expect(GeminiIntegration.antigravityLoginInput({ state: "abc123" }, "4/0A-code-value")).toBe("4/0A-code-value")
+    expect(
+      GeminiIntegration.antigravityLoginInput(
+        { state: "abc123" },
+        "https://antigravity.google/oauth-callback?code=4/0A-url-code&state=abc123",
+      ),
+    ).toBe("https://antigravity.google/oauth-callback?code=4/0A-url-code&state=abc123")
+    expect(() =>
+      GeminiIntegration.antigravityLoginInput(
+        { state: "abc123" },
+        "https://antigravity.google/oauth-callback?code=4/0A-url-code&state=wrong",
+      ),
+    ).toThrow()
   })
 
-  it.live("completes 1-click Google OAuth loopback flow and revokes persisted Gemini CLI credentials", () =>
-    withTempDir((tmp) =>
-      withEnv({ GEMINI_CLI_HOME: tmp.path }, () =>
-        Effect.gen(function* () {
-          const requests: Request[] = []
-          const payload = Buffer.from(JSON.stringify({ sub: "gem-1", email: "gemini.op@gmail.com" })).toString("base64url")
-          const idToken = `${Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url")}.${payload}.sig`
-          const http = HttpClient.make((request) =>
-            Effect.gen(function* () {
-              const web = yield* HttpClientRequest.toWeb(request).pipe(Effect.orDie)
-              requests.push(web)
-              if (web.url === "https://oauth2.googleapis.com/token") {
-                return HttpClientResponse.fromWeb(
-                  request,
-                  Response.json({
-                    access_token: "gem-access",
-                    refresh_token: "gem-refresh",
-                    expires_in: 3600,
-                    id_token: idToken,
-                    scope: GeminiIntegration.GEMINI_OAUTH_SCOPES.join(" "),
-                    token_type: "Bearer",
-                  }),
-                )
-              }
-              if (web.url === "https://oauth2.googleapis.com/revoke") {
-                return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }))
-              }
-              return HttpClientResponse.fromWeb(request, new Response("unexpected request", { status: 500 }))
-            }),
-          )
-
-          const plugin = yield* Plugin.Service
-          const host = yield* PluginHost.make(plugin, "test-gemini-oauth")
-          yield* GeminiAgentPlugin.effect(host).pipe(Effect.provideService(HttpClient.HttpClient, http))
-
-          const integrations = yield* Integration.Service
-          const credentials = yield* Credential.Service
-
-          const attempt = yield* integrations.oauth.connect({
-            integrationID: GeminiProvider.INTEGRATION_ID,
-            methodID: GeminiIntegration.METHOD_ID,
-            answer: {},
-          })
-          expect(attempt.url).toStartWith("https://accounts.google.com/o/oauth2/v2/auth")
-
-          const authUrl = new URL(attempt.url)
-          expect(authUrl.searchParams.get("code_challenge_method")).toBe("S256")
-          expect(authUrl.searchParams.get("client_id")).toBe(GeminiIntegration.geminiOAuthClient().clientID)
-
-          const callback = new URL(authUrl.searchParams.get("redirect_uri") ?? "")
-          expect(callback.hostname).toBe("127.0.0.1")
-          expect(callback.pathname).toBe("/oauth2callback")
-          callback.searchParams.set("state", authUrl.searchParams.get("state") ?? "")
-          callback.searchParams.set("code", "gem-auth-code")
-
-          const page = yield* Effect.promise(() => fetch(callback, { headers: { Connection: "close" } }))
-          expect(page.status).toBe(200)
-          expect(yield* Effect.promise(() => page.text())).toContain("Authorization successful")
-
-          const status = yield* integrations.oauth
-            .status({ integrationID: GeminiProvider.INTEGRATION_ID, attemptID: attempt.attemptID })
-            .pipe(
-              Effect.repeat({ until: (value) => value.status !== "pending", schedule: Schedule.spaced("1 millis") }),
-              Effect.timeout("3 seconds"),
-            )
-          expect(status.status).toBe("complete")
-
-          const exchange = requests.find((r) => r.url === "https://oauth2.googleapis.com/token")
-          expect(exchange).toBeDefined()
-          const exchangeForm = new URLSearchParams(yield* Effect.promise(() => exchange?.text() ?? Promise.resolve("")))
-          expect(exchangeForm.get("grant_type")).toBe("authorization_code")
-          expect(exchangeForm.get("code")).toBe("gem-auth-code")
-          expect(exchangeForm.get("client_id")).toBe(GeminiIntegration.geminiOAuthClient().clientID)
-
-          const stored = (yield* credentials.list(GeminiProvider.INTEGRATION_ID))[0]
-          expect(stored?.label).toBe("gemini.op@gmail.com")
-          expect(stored?.value).toMatchObject({
-            type: "oauth",
-            methodID: GeminiIntegration.METHOD_ID,
-            access: "gem-access",
-            refresh: "gem-refresh",
-            metadata: { email: "gemini.op@gmail.com" },
-          })
-
-          const diskAuth = yield* Effect.promise(GeminiRuntime.readLocalAuthState)
-          expect(diskAuth).toMatchObject({
-            authenticated: true,
-            email: "gemini.op@gmail.com",
-            refreshToken: "gem-refresh",
-          })
-
-          if (!stored) throw new Error("Expected stored credential")
-          yield* integrations.connection.remove(stored.id)
-
-          const revoke = requests.find((r) => r.url === "https://oauth2.googleapis.com/revoke")
-          expect(revoke).toBeDefined()
-          const revokeForm = new URLSearchParams(yield* Effect.promise(() => revoke?.text() ?? Promise.resolve("")))
-          expect(revokeForm.get("token")).toBe("gem-refresh")
-
-          const cleared = yield* Effect.promise(GeminiRuntime.readLocalAuthState)
-          expect(cleared.authenticated).toBe(false)
-        }),
+  test("extracts live models + thinking variants, strips legacy deprecated Gemini models, and splits suffixed ids", () => {
+    const catalog = GeminiProvider.catalogFromConfigOptions([
+      {
+        id: "model",
+        type: "select",
+        currentValue: "gemini-4-hydrogen",
+        options: [
+          { value: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
+          { value: "gemini-helium", name: "Gemini Helium" },
+          { value: "gemini-4-argon", name: "Gemini 4 Argon" },
+          { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+          { value: "gemini-2.5-flash", name: "Gemini 2.5 Flash" },
+          { value: "gemini-2.5-pro", name: "Gemini 2.5 Pro" },
+          { value: "gemini-3.1-pro-preview", name: "Gemini 3.1 Pro" },
+          { value: "gemini-3.5-flash", name: "Gemini 3.5 Flash" },
+          { value: "gemini-3.5-pro", name: "Gemini 3.5 Pro" },
+          { value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
+        ],
+      },
+      {
+        id: "variant",
+        type: "select",
+        options: [{ value: "low" }, { value: "medium" }, { value: "high" }, { value: "xhigh" }],
+      },
+    ])
+    expect(catalog.find((m) => m.id === "gemini-4-hydrogen")?.variants).toEqual(["low", "medium", "high", "xhigh"])
+    expect(catalog.find((m) => m.id === "gemini-helium")?.name).toBe("Gemini Helium")
+    expect(catalog.find((m) => m.id === "gemini-4-argon")?.name).toBe("Gemini 4 Argon")
+    expect(catalog.find((m) => m.id === "gemini-4-neon")?.name).toBe("Gemini 4 Neon")
+    expect(
+      catalog.some(
+        (m) => m.id === "gemini-2.5-flash" || m.id === "gemini-3.8-flash" || m.id === "gemini-3.1-pro-preview",
       ),
-    ),
-  )
+    ).toBe(false)
+    expect(GeminiProvider.normalizeAntigravityModelId("gemini-3.8-flash")).toBe("gemini-4-hydrogen")
+    expect(GeminiProvider.splitAntigravityThinking("gemini-4-neon-high", catalog)).toEqual({
+      modelId: "gemini-4-neon",
+      variant: "high",
+    })
+  })
+})
 
-  it.live("adds a second Google account interactively and syncs ~/.gemini when switching accounts", () =>
+describe("GeminiAgentPlugin Antigravity integration", () => {
+  it.live("registers Google Gemini (Antigravity), exposes OAuth code login, and isolates multi-account profiles", () =>
     withTempDir((tmp) =>
-      withEnv({ GEMINI_CLI_HOME: tmp.path }, () =>
-        Effect.gen(function* () {
-          let tokenCall = 0
-          const jwtFor = (email: string) => {
-            const payload = Buffer.from(JSON.stringify({ sub: email, email })).toString("base64url")
-            return `${Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url")}.${payload}.sig`
-          }
-          const http = HttpClient.make((request) =>
-            Effect.gen(function* () {
-              const web = yield* HttpClientRequest.toWeb(request).pipe(Effect.orDie)
-              if (web.url === "https://oauth2.googleapis.com/token") {
-                tokenCall += 1
-                const email = tokenCall === 1 ? "first@gmail.com" : "second@gmail.com"
-                return HttpClientResponse.fromWeb(
-                  request,
-                  Response.json({
-                    access_token: `access-${tokenCall}`,
-                    refresh_token: `refresh-${tokenCall}`,
-                    expires_in: 3600,
-                    id_token: jwtFor(email),
-                    scope: GeminiIntegration.GEMINI_OAUTH_SCOPES.join(" "),
-                    token_type: "Bearer",
-                  }),
-                )
-              }
-              return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }))
-            }),
-          )
+      Effect.gen(function* () {
+        const fakeCli = yield* Effect.promise(() => createFakeAntigravityCli(tmp.path))
+        yield* withEnv({ GEMINI_CLI_HOME: tmp.path, LARPCODE_ANTIGRAVITY_CLI_PATH: fakeCli }, () =>
+          Effect.gen(function* () {
+            expect(ProviderPlugins.includes(GeminiAgentPlugin)).toBe(true)
 
-          const plugin = yield* Plugin.Service
-          const host = yield* PluginHost.make(plugin, "test-gemini-multi-account")
-          yield* GeminiAgentPlugin.effect(host).pipe(Effect.provideService(HttpClient.HttpClient, http))
+            const plugin = yield* Plugin.Service
+            const host = yield* PluginHost.make(plugin, "test-antigravity")
+            yield* GeminiAgentPlugin.effect(host)
 
-          const integrations = yield* Integration.Service
-          const credentials = yield* Credential.Service
+            const integrations = yield* Integration.Service
+            const credentials = yield* Credential.Service
+            const integration = yield* integrations.get(GeminiProvider.INTEGRATION_ID)
+            expect(integration?.name).toBe("Google Gemini (Antigravity)")
+            expect(integration?.methods.some((m) => m.type === "oauth" && m.id === GeminiIntegration.METHOD_ID)).toBe(true)
 
-          const completeBrowserOAuth = (attempt: Integration.Attempt) =>
-            Effect.gen(function* () {
-              expect(attempt.url).toStartWith("https://accounts.google.com/o/oauth2/v2/auth")
-              const authUrl = new URL(attempt.url)
-              const callback = new URL(authUrl.searchParams.get("redirect_uri") ?? "")
-              callback.searchParams.set("state", authUrl.searchParams.get("state") ?? "")
-              callback.searchParams.set("code", `code-${tokenCall + 1}`)
-              const page = yield* Effect.promise(() => fetch(callback, { headers: { Connection: "close" } }))
-              expect(page.status).toBe(200)
-              const status = yield* integrations.oauth
-                .status({ integrationID: GeminiProvider.INTEGRATION_ID, attemptID: attempt.attemptID })
-                .pipe(
-                  Effect.repeat({ until: (v) => v.status !== "pending", schedule: Schedule.spaced("1 millis") }),
-                  Effect.timeout("3 seconds"),
-                )
-              expect(status.status).toBe("complete")
+            const a1 = yield* integrations.oauth.connect({
+              integrationID: GeminiProvider.INTEGRATION_ID,
+              methodID: GeminiIntegration.METHOD_ID,
+              answer: {},
+            })
+            expect(a1.mode).toBe("code")
+            expect(a1.url).toStartWith("https://accounts.google.com/o/oauth2/")
+
+            yield* integrations.oauth.complete({
+              integrationID: GeminiProvider.INTEGRATION_ID,
+              attemptID: a1.attemptID,
+              code: "code-1",
             })
 
-          const a1 = yield* integrations.oauth.connect({
-            integrationID: GeminiProvider.INTEGRATION_ID,
-            methodID: GeminiIntegration.METHOD_ID,
-            answer: {},
-          })
-          yield* completeBrowserOAuth(a1)
+            const a2 = yield* integrations.oauth.connect({
+              integrationID: GeminiProvider.INTEGRATION_ID,
+              methodID: GeminiIntegration.METHOD_ID,
+              answer: {},
+            })
+            const redirectUrl = new URL(a2.url).searchParams.get("state")
+            yield* integrations.oauth.complete({
+              integrationID: GeminiProvider.INTEGRATION_ID,
+              attemptID: a2.attemptID,
+              code: `https://antigravity.google/oauth-callback?code=code-2&state=${redirectUrl}`,
+            })
 
-          const a2 = yield* integrations.oauth.connect({
-            integrationID: GeminiProvider.INTEGRATION_ID,
-            methodID: GeminiIntegration.METHOD_ID,
-            answer: {},
-          })
-          yield* completeBrowserOAuth(a2)
+            const list = yield* credentials.list(GeminiProvider.INTEGRATION_ID)
+            const first = list.find((c) => c.label === "first@gmail.com")
+            const second = list.find((c) => c.label === "second@gmail.com")
+            expect(first).toBeDefined()
+            expect(second).toBeDefined()
+            expect(first?.value.type === "oauth" ? first.value.metadata?.profileDir : undefined).not.toBe(
+              second?.value.type === "oauth" ? second.value.metadata?.profileDir : undefined,
+            )
 
-          const list = yield* credentials.list(GeminiProvider.INTEGRATION_ID)
-          const first = list.find((c) => c.label === "first@gmail.com")
-          const second = list.find((c) => c.label === "second@gmail.com")
-          expect(first).toBeDefined()
-          expect(second).toBeDefined()
+            if (!first) throw new Error("Missing first account")
+            yield* credentials.activate(first.id)
+            const revokedDir = second?.value.type === "oauth" ? String(second.value.metadata?.profileDir) : ""
+            if (second) yield* integrations.connection.remove(second.id)
+            const afterRemove = yield* Effect.promise(() => GeminiRuntime.readLocalAuthState(revokedDir))
+            expect(afterRemove.authenticated).toBe(false)
 
-          expect((yield* Effect.promise(GeminiRuntime.readLocalAuthState)).email).toBe("second@gmail.com")
-
-          if (!first) throw new Error("Expected first credential")
-          yield* credentials.activate(first.id)
-          yield* Effect.sleep("40 millis")
-
-          const synced = yield* Effect.promise(GeminiRuntime.readLocalAuthState)
-          expect(synced.email).toBe("first@gmail.com")
-          expect(synced.accessToken).toBe("access-1")
-        }),
-      ),
+            const modelService = yield* Model.Service
+            const models = (yield* modelService.all()).filter((m) => m.providerID === Provider.ID.geminiCli)
+            expect(models.find((m) => m.id === Model.ID.make("gemini-4-hydrogen"))?.variants.map((v) => v.id)).toEqual([
+              Model.VariantID.make("low"),
+              Model.VariantID.make("medium"),
+              Model.VariantID.make("high"),
+              Model.VariantID.make("xhigh"),
+            ])
+            expect(
+              models.some(
+                (m) => m.id === Model.ID.make("gemini-3.8-flash") || m.id === Model.ID.make("gemini-2.5-pro"),
+              ),
+            ).toBe(false)
+          }),
+        )
+      }),
     ),
   )
 })

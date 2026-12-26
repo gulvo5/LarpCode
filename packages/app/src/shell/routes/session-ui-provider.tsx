@@ -12,6 +12,14 @@ import { formatServerError, isSessionNotFoundError } from "@/runtime/server/erro
 import { findSessionTab, useTabs } from "@/shell/tabs/tabs"
 import { readLocalImage } from "@/runtime/server/image"
 import { useLanguage } from "@/runtime/i18n/language"
+import {
+  ensureBotStoreSubscribed,
+  readMessageReactions,
+  readSessionGroupState,
+  resolveBotAvatarProfile,
+  resolveBotInfo,
+} from "@/bots/store"
+import { activeSpeakingMessageID, speakBotText, toggleBotSpeech } from "@/bots/voice-player"
 import { showToast } from "@/shell/notifications/toast"
 import { SessionExportProvider } from "@/session/commands/export-session"
 import { createTurnDiffCache } from "@/session/timeline/turn-diffs"
@@ -54,6 +62,54 @@ export function SessionUIProvider(
   const language = useLanguage()
   const settings = useSettings()
   const directory = () => props.directory
+
+  ensureBotStoreSubscribed(serverSDK)
+  const currentSessionInfo = createMemo(() => (params.id ? data.session.get(params.id) : undefined))
+
+  const groupActive = createMemo(() => {
+    const info = currentSessionInfo()
+    if (!info) return false
+    if (readSessionGroupState(info).members.length > 0) return true
+    const messages = data.session.message.list(info.id) ?? []
+    const agents = new Set(
+      messages
+        .filter((msg) => msg.type === "assistant" && typeof msg.agent === "string" && msg.agent.length > 0)
+        .map((msg) => (msg.type === "assistant" ? msg.agent : "")),
+    )
+    return agents.size > 1
+  })
+
+  let lastAutoSpokenID: string | undefined
+  let seededSessionID: string | undefined
+  createEffect(() => {
+    const sessionID = params.id
+    if (!sessionID) return
+    const messages = data.session.message.list(sessionID) ?? []
+    const lastAssistant = messages.findLast((msg) => msg.type === "assistant" && msg.time.completed !== undefined)
+    if (seededSessionID !== sessionID) {
+      seededSessionID = sessionID
+      lastAutoSpokenID = lastAssistant?.id
+      return
+    }
+    if (!lastAssistant || lastAssistant.type !== "assistant") return
+    if (lastAutoSpokenID === lastAssistant.id) return
+    const bot = resolveBotInfo(lastAssistant.agent)
+    if (!bot?.voice?.autoSpeak) return
+    lastAutoSpokenID = lastAssistant.id
+    const spoken = lastAssistant.content
+      .filter((part) => part.type === "text")
+      .map((part) => part.text)
+      .join("\n")
+      .trim()
+    if (spoken) {
+      void speakBotText({
+        sdk: serverSDK,
+        messageID: lastAssistant.id,
+        agentID: bot.id,
+        text: spoken,
+      })
+    }
+  })
 
   useProfileGitHubMcpSync({
     ready: () => settings.ready(),
@@ -297,6 +353,24 @@ export function SessionUIProvider(
         onNavigateToSession={navigateToSession}
         onSessionHref={href}
         onSendPrompt={sendPrompt}
+        botProfile={resolveBotAvatarProfile}
+        groupActive={groupActive}
+        reactions={{
+          list: (messageID) => readMessageReactions(currentSessionInfo(), messageID),
+          toggle: (messageID, emoji) => {
+            const sessionID = params.id
+            if (!sessionID) return
+            void serverSDK.api.experimental.bot.react({
+              sessionID,
+              messageID,
+              emoji,
+            })
+          },
+        }}
+        speech={{
+          speakingMessageID: activeSpeakingMessageID,
+          toggle: (input) => void toggleBotSpeech({ sdk: serverSDK, ...input }),
+        }}
       >
         <MarkdownProvider
           readImage={readImage()}

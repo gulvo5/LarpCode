@@ -1,9 +1,10 @@
 .titlebar-activity-hud {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   height: 22px;
-  padding: 0 8px;
+  padding: 0 9px;
   margin-inline-end: 6px;
   border-radius: 999px;
   border: 0.5px solid var(--v2-border-border-base);
@@ -14,7 +15,12 @@
   line-height: 16px;
   white-space: nowrap;
   flex-shrink: 0;
+  cursor: pointer;
   user-select: none;
+}
+
+.titlebar-activity-hud[data-phase="done"] {
+  border-color: color-mix(in srgb, #10b981 45%, transparent);
 }
 
 .titlebar-activity-hud[data-compact="true"] {

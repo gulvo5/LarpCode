@@ -56,7 +56,7 @@ export function AsciiBackground(props: AsciiBackgroundProps) {
     const total = cols * rows
     const color = new Uint8Array(total)
 
-    const ctx = canvas.getContext("2d")
+    const ctx = canvas.getContext("2d", { alpha: false })
     const atlas = document.createElement("canvas")
     const actx = atlas.getContext("2d")
     if (!ctx || !actx) return
@@ -95,7 +95,7 @@ export function AsciiBackground(props: AsciiBackgroundProps) {
       if (Math.abs(nextWidth - renderedWidth) < 2) return false
 
       renderedWidth = nextWidth
-      const dpr = Math.min(2, window.devicePixelRatio || 1)
+      const dpr = Math.min(1.5, window.devicePixelRatio || 1, 1440 / nextWidth)
       cellW = (nextWidth * dpr) / cols
       cellH = cellW * cell
       slotBoxW = Math.ceil(cellW)

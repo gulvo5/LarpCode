@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 import { timelinePresets } from "@opencode/session-ui/timeline/detail"
 import { Persistence } from "@/runtime/persistence/schema"
+import type { ThemeVariant } from "@opencode/ui/theme"
+import { computeCustomAppearanceCss } from "./custom-theme-css"
 import {
   settingsSchema,
   settingsPersistence,
@@ -235,6 +237,28 @@ describe("settings schema", () => {
     const invalid = decode({ appearance: { asciiWordmark: "not-a-piece" } })
 
     expect(invalid.appearance.asciiWordmark).toBeUndefined()
+
+    const globalLayout = decode({
+      appearance: {
+        asciiLayout: {
+          x: -720,
+          y: 440,
+          scale: 1.4,
+          opacity: 0.85,
+          rotate: -90,
+          layer: "global",
+        },
+      },
+    })
+
+    expect(globalLayout.appearance.asciiLayout).toEqual({
+      x: -720,
+      y: 440,
+      scale: 1.4,
+      opacity: 0.85,
+      rotate: -90,
+      layer: "global",
+    })
   })
 
   test("round trips valid background and customTheme settings and discards invalid values", () => {
@@ -296,7 +320,6 @@ describe("settings schema", () => {
         autoThemeDarkHour: 20,
         statusAccent: true,
         sessionHud: false,
-        dynamicNotch: false,
       },
       snippets: [
         {
@@ -315,7 +338,6 @@ describe("settings schema", () => {
     expect(valid.appearance.autoThemeDarkHour).toBe(20)
     expect(valid.appearance.statusAccent).toBe(true)
     expect(valid.appearance.sessionHud).toBe(false)
-    expect(valid.appearance.dynamicNotch).toBe(false)
     expect(valid.snippets).toEqual([
       {
         id: "custom-1",
@@ -350,4 +372,77 @@ test.each([
   { name: "terminal", family: terminalFontFamily, font: undefined, prefix: '"JetBrainsMono Nerd Font Mono", ' },
 ])("$name font family for $font starts with $prefix", ({ family, font, prefix }) => {
   expect(family(font)).toStartWith(prefix)
+})
+
+describe("eye comfort & ui scale settings", () => {
+  test("round-trips eyeComfort, uiScale, and compactComposer in persistence", () => {
+    const valid = decode({
+      appearance: {
+        eyeComfort: false,
+        uiScale: "comfortable",
+        compactComposer: false,
+      },
+    })
+
+    expect(valid.appearance.eyeComfort).toBe(false)
+    expect(valid.appearance.uiScale).toBe("comfortable")
+    expect(valid.appearance.compactComposer).toBe(false)
+    expect(decode(encode(valid))).toEqual(valid)
+  })
+
+  test("computeCustomAppearanceCss applies calm oc-2 palette and softer borders under eyeComfort", () => {
+    const variant: ThemeVariant = {
+      seeds: {
+        neutral: "#1f1f1f",
+        primary: "#fab283",
+        success: "#12c905",
+        warning: "#fcd53a",
+        error: "#fc533a",
+        info: "#edb2f1",
+        interactive: "#034cff",
+        diffAdd: "#c8ffc4",
+        diffDelete: "#fc533a",
+      },
+    }
+
+    const darkCss = computeCustomAppearanceCss({
+      baseVariant: variant,
+      baseThemeId: "oc-2",
+      isDark: true,
+      customTheme: {},
+      hasBackground: false,
+      panelOpacity: 0.78,
+      eyeComfort: true,
+    })
+
+    expect(darkCss).toContain("--v2-background-bg-base: #191c22;")
+    expect(darkCss).toContain("--v2-text-text-base: #d8dce4;")
+    expect(darkCss).toContain("--v2-border-border-muted: rgba(255, 255, 255, 0.05);")
+
+    const lightCss = computeCustomAppearanceCss({
+      baseVariant: variant,
+      baseThemeId: "oc-2",
+      isDark: false,
+      customTheme: {},
+      hasBackground: false,
+      panelOpacity: 0.78,
+      eyeComfort: true,
+    })
+
+    expect(lightCss).toContain("--v2-background-bg-base: #f8f7f3;")
+    expect(lightCss).toContain("--v2-text-text-base: #23272f;")
+
+    const customOverrideCss = computeCustomAppearanceCss({
+      baseVariant: variant,
+      baseThemeId: "oc-2",
+      isDark: true,
+      customTheme: { surface: "#112233", text: "#eeeeee" },
+      hasBackground: false,
+      panelOpacity: 0.78,
+      eyeComfort: true,
+    })
+
+    expect(customOverrideCss).toContain("--v2-background-bg-base: #112233;")
+    expect(customOverrideCss).not.toContain("--v2-background-bg-base: #191c22;")
+  })
 })

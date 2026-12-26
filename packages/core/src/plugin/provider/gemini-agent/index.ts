@@ -20,12 +20,19 @@ export const GeminiAgentPlugin = define({
     if (remote) return
 
     const cooldowns = createCooldownTracker()
-    const syncActive = () => Effect.runPromise(GeminiIntegration.syncActiveCredential(ctx).pipe(Effect.orElseSucceed(() => ({ switched: false, key: undefined }))))
+    const syncActive = () =>
+      Effect.runPromise(
+        GeminiIntegration.syncActiveCredential(ctx).pipe(
+          Effect.orElseSucceed(() => ({ switched: false, key: undefined, profileDir: undefined })),
+        ),
+      )
 
     const rotateGoogleAccount = () =>
       Effect.runPromise(
         Effect.gen(function* () {
-          const info = yield* ctx.integration.get({ integrationID: GeminiProvider.INTEGRATION_ID }).pipe(Effect.orElseSucceed(() => undefined))
+          const info = yield* ctx.integration
+            .get({ integrationID: GeminiProvider.INTEGRATION_ID })
+            .pipe(Effect.orElseSucceed(() => undefined))
           const accounts = (info?.data.connections ?? []).filter(
             (conn): conn is Extract<typeof conn, { type: "credential" }> => conn.type === "credential",
           )
@@ -42,7 +49,9 @@ export const GeminiAgentPlugin = define({
           if (!next) return { rotated: false as const }
 
           yield* ctx.credential.activate({ credentialID: next.id }).pipe(Effect.orElseSucceed(() => undefined))
-          yield* GeminiIntegration.syncActiveCredential(ctx).pipe(Effect.orElseSucceed(() => ({ switched: true, key: undefined })))
+          yield* GeminiIntegration.syncActiveCredential(ctx).pipe(
+            Effect.orElseSucceed(() => ({ switched: true, key: undefined, profileDir: undefined })),
+          )
           return { rotated: true as const, label: next.label }
         }),
       )
@@ -66,6 +75,14 @@ export const GeminiAgentPlugin = define({
         Effect.forkScoped({ startImmediately: true }),
       )
 
+    const initialAuth = yield* GeminiIntegration.syncActiveCredential(ctx).pipe(
+      Effect.orElseSucceed(() => ({ switched: false, key: undefined, profileDir: undefined })),
+    )
+    const providerHandle = yield* GeminiProvider.register(ctx, initialAuth.profileDir)
+    const triggerRefresh = (profileDir?: string) => {
+      void Effect.runPromise(providerHandle.refresh(profileDir).pipe(Effect.orElseSucceed(() => undefined)))
+    }
+
     yield* ctx.event
       .subscribe({
         types: ["credential.switched"],
@@ -74,7 +91,12 @@ export const GeminiAgentPlugin = define({
         Stream.runForEach((event) =>
           event.data.integrationID === GeminiProvider.INTEGRATION_ID
             ? GeminiIntegration.syncActiveCredential(ctx).pipe(
-                Effect.tap(() => Effect.sync(() => manager.disposeAll())),
+                Effect.tap((res) =>
+                  Effect.sync(() => {
+                    manager.disposeAll()
+                    if (res.profileDir) triggerRefresh(res.profileDir)
+                  }),
+                ),
                 Effect.orElseSucceed(() => undefined),
               )
             : Effect.void,
@@ -82,10 +104,6 @@ export const GeminiAgentPlugin = define({
         Effect.forkScoped({ startImmediately: true }),
       )
 
-    const providerHandle = yield* GeminiProvider.register(ctx)
-    const triggerRefresh = () => {
-      void Effect.runPromise(providerHandle.refresh().pipe(Effect.orElseSucceed(() => undefined)))
-    }
     yield* GeminiIntegration.register(ctx, triggerRefresh)
     yield* GeminiAISDK.register(ctx, manager)
     yield* GeminiSessionHooks.register(ctx)

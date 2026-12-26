@@ -46,7 +46,10 @@ export function createActiveComposerAdapter(input: {
       id,
       directory: location().directory,
       handoff,
-      api: server.api.session,
+      api: {
+        ...server.api.session,
+        groupPrompt: (args) => server.api.experimental.bot.groupPrompt(args),
+      },
       file: server.api.file,
       data,
       current: () => data.session.get(id),

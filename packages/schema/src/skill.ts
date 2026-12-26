@@ -36,6 +36,56 @@ export const Info = Schema.Struct({
 const Updated = ephemeral({ type: "skill.updated", schema: {} })
 export const Event = { Updated, Definitions: inventory(Updated) }
 
+export const CatalogRegistry = Schema.Literals(["skills.sh", "anthropic", "vercel", "community"]).annotate({
+  identifier: "Skill.CatalogRegistry",
+})
+export type CatalogRegistry = typeof CatalogRegistry.Type
+
+export interface CatalogEntry extends Schema.Schema.Type<typeof CatalogEntry> {}
+export const CatalogEntry = Schema.Struct({
+  id: Schema.String,
+  source: Schema.String,
+  skillId: Schema.String,
+  name: Schema.String,
+  description: Schema.String.pipe(optional),
+  author: Schema.String.pipe(optional),
+  installs: Schema.Finite.pipe(optional),
+  registry: CatalogRegistry,
+  tags: Schema.Array(Schema.String).pipe(optional),
+  url: Schema.String.pipe(optional),
+  rawUrl: Schema.String.pipe(optional),
+  installed: Schema.Boolean.pipe(optional),
+  installedPath: Schema.String.pipe(optional),
+}).annotate({ identifier: "Skill.CatalogEntry" })
+
+export const InstallScope = Schema.Literals(["global", "project"]).annotate({
+  identifier: "Skill.InstallScope",
+})
+export type InstallScope = typeof InstallScope.Type
+
+export interface CatalogInstallInput extends Schema.Schema.Type<typeof CatalogInstallInput> {}
+export const CatalogInstallInput = Schema.Struct({
+  id: Schema.String,
+  source: Schema.String,
+  skillId: Schema.String,
+  name: Schema.String,
+  scope: InstallScope.pipe(optional),
+  rawUrl: Schema.String.pipe(optional),
+}).annotate({ identifier: "Skill.CatalogInstallInput" })
+
+export interface CatalogInstallResult extends Schema.Schema.Type<typeof CatalogInstallResult> {}
+export const CatalogInstallResult = Schema.Struct({
+  installed: Info,
+  path: Schema.String,
+  files: Schema.Int,
+}).annotate({ identifier: "Skill.CatalogInstallResult" })
+
+export interface CatalogRemoveInput extends Schema.Schema.Type<typeof CatalogRemoveInput> {}
+export const CatalogRemoveInput = Schema.Struct({
+  id: ID,
+  path: Schema.String,
+}).annotate({ identifier: "Skill.CatalogRemoveInput" })
+
 export interface EmbeddedSource extends Schema.Schema.Type<typeof EmbeddedSource> {}
 export const EmbeddedSource = Schema.Struct({
   type: Schema.tag("embedded"),

@@ -166,7 +166,7 @@ export function NewSessionWordmark(props: {
   const settings = useContext(SettingsContext)
   const layoutStyle = () => {
     const layout = settings?.appearance.asciiLayout()
-    if (!layout || layout.layer === "floating") return undefined
+    if (!layout || layout.layer !== "inline") return undefined
     if (layout.x === 0 && layout.y === 0 && layout.scale === 1 && layout.opacity === 1 && layout.rotate === 0) {
       return undefined
     }

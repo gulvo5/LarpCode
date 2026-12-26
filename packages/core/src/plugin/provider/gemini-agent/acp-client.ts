@@ -3,17 +3,22 @@ export * as GeminiAcpClient from "./acp-client.js"
 import type { LanguageModelV3Prompt, LanguageModelV3StreamPart } from "@ai-sdk/provider"
 import { spawn } from "node:child_process"
 import { AcpConnection } from "./acp-rpc.js"
-import { GeminiIntegration } from "./integration.js"
+import { antigravityCliRefusedSession } from "./integration.js"
+import { DEFAULT_ANTIGRAVITY_MODEL, GeminiProvider } from "./provider.js"
 import { GeminiRuntime } from "./runtime.js"
 
 const TURN_TIMEOUT_MS = 10 * 60_000
-const STARTUP_TIMEOUT_MS = 30_000
+const STARTUP_TIMEOUT_MS = 90_000
 const IDLE_KILL_MS = 15 * 60_000
 const MAX_SYSTEM_CONTEXT_CHARS = 12_000
 const MAX_PRIOR_CONTEXT_CHARS = 8_000
 
 export interface ManagerOptions {
-  readonly prepareAuth?: () => Promise<{ readonly switched: boolean; readonly key?: string }>
+  readonly prepareAuth?: () => Promise<{
+    readonly switched: boolean
+    readonly key?: string
+    readonly profileDir?: string
+  }>
   readonly onRateLimit?: () => Promise<{ readonly rotated: boolean; readonly label?: string }>
 }
 
@@ -21,6 +26,7 @@ export interface RunRequest {
   readonly sessionID?: string
   readonly kind?: string
   readonly modelId?: string
+  readonly variant?: string
   readonly prompt: LanguageModelV3Prompt
   readonly emit: (part: LanguageModelV3StreamPart) => void
 }
@@ -33,16 +39,34 @@ interface SessionState {
   acpSessionId: string
   syncedCount: number
   currentModelId: string
+  currentVariant?: string
+  variantConfigId?: string
 }
 
 interface WorkerProcess {
+  readonly profileDir: string
   readonly conn: AcpConnection
   readonly sessions: Map<string, SessionState>
+  readonly takesSystemPrompt: boolean
   idleTimer?: ReturnType<typeof setTimeout>
 }
 
 function asObj(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
+}
+
+/** Antigravity's ACP server occasionally emits escaped `&_a_m_p_;_` tokens at the start of a text run. */
+export function cleanAntigravityTextStart(delta: string): string {
+  return delta.replace(/^(?:&_a_m_p_;_\s*)+/u, "")
+}
+
+export function antigravityTakesSystemPrompt(initResult: unknown): boolean {
+  const rec = asObj(initResult)
+  const caps = asObj(rec.agentCapabilities)
+  const meta = asObj(caps._meta)
+  const antigravity = asObj(meta.antigravity)
+  const systemPrompt = asObj(antigravity.systemPrompt)
+  return systemPrompt.append === true
 }
 
 function extractTextFromMessage(msg: LanguageModelV3Prompt[number]): string {
@@ -58,7 +82,9 @@ function extractTextFromMessage(msg: LanguageModelV3Prompt[number]): string {
   for (const part of msg.content) {
     if (part.type === "text" && typeof part.text === "string") {
       parts.push(part.text)
-    } else if (part.type === "tool-call") {
+      continue
+    }
+    if (part.type === "tool-call") {
       parts.push(`[Tool call: ${part.toolName}]`)
     }
   }
@@ -112,19 +138,25 @@ export function deriveTitleFromPrompt(text: string): string {
   return clean.length > 60 ? `${clean.slice(0, 57)}...` : clean
 }
 
+export function extractSystemText(prompt: LanguageModelV3Prompt): string {
+  const systemText = prompt
+    .filter((m) => m.role === "system")
+    .map((m) => extractTextFromMessage(m))
+    .filter(Boolean)
+    .join("\n\n")
+    .trim()
+  if (!systemText) return ""
+  return systemText.length > MAX_SYSTEM_CONTEXT_CHARS
+    ? `${systemText.slice(0, MAX_SYSTEM_CONTEXT_CHARS)}\n...[truncated]`
+    : systemText
+}
+
 export function buildTurnPromptBlocks(
   prompt: LanguageModelV3Prompt,
   syncedCount: number,
-  includeSystem: boolean,
-): { blocks: AcpContentBlock[]; nextCount: number } {
-  const systemText = includeSystem
-    ? prompt
-        .filter((m) => m.role === "system")
-        .map((m) => extractTextFromMessage(m))
-        .filter(Boolean)
-        .join("\n\n")
-        .trim()
-    : ""
+  includeInlineSystem: boolean,
+): { readonly blocks: AcpContentBlock[]; readonly nextCount: number } {
+  const systemText = includeInlineSystem ? extractSystemText(prompt) : ""
 
   const convo = prompt.filter((m) => m.role === "user" || m.role === "assistant")
   let lastUserIdx = -1
@@ -158,11 +190,7 @@ export function buildTurnPromptBlocks(
 
   const sections: string[] = []
   if (systemText) {
-    const trimmedSystem =
-      systemText.length > MAX_SYSTEM_CONTEXT_CHARS
-        ? `${systemText.slice(0, MAX_SYSTEM_CONTEXT_CHARS)}\n...[truncated]`
-        : systemText
-    sections.push(`<system_instructions>\n${trimmedSystem}\n</system_instructions>`)
+    sections.push(`<system_instructions>\n${systemText}\n</system_instructions>`)
   }
 
   if (unsyncedPrior.length > 0) {
@@ -188,7 +216,7 @@ export function buildTurnPromptBlocks(
   }
 
   let combinedText = sections.length > 0 ? sections.join("\n\n") : latestUser
-  // ACP interprets leading `/` or `$` as CLI slash/prompt commands unless prefixed.
+  // ACP interprets leading `/` or `$` as CLI commands unless prefixed.
   const trimmedLeading = combinedText.trimStart()
   if (trimmedLeading.startsWith("/") || trimmedLeading.startsWith("$")) {
     combinedText = `User prompt:\n${combinedText}`
@@ -205,7 +233,7 @@ export function mapAcpToolCall(
   kind: string | undefined,
   title: string | undefined,
   locations: unknown,
-): { toolName: string; input: Record<string, unknown> } {
+): { readonly toolName: string; readonly input: Record<string, unknown> } {
   const cleanTitle = (title ?? "").trim()
   const lower = cleanTitle.toLowerCase()
   const locList = Array.isArray(locations) ? locations : []
@@ -213,7 +241,7 @@ export function mapAcpToolCall(
   const firstPath = typeof firstLoc.path === "string" ? firstLoc.path : undefined
 
   if (kind === "execute") {
-    return { toolName: "shell", input: { command: cleanTitle || "gemini-shell" } }
+    return { toolName: "shell", input: { command: cleanTitle || "antigravity-shell" } }
   }
   if (kind === "read") {
     return { toolName: "read", input: { filePath: firstPath ?? cleanTitle } }
@@ -268,6 +296,7 @@ export function createStreamTranslator(emit: (part: LanguageModelV3StreamPart) =
   let fragmentSeq = 0
   let usageUsed = 0
   let emittedOutput = false
+  let textRunStart = true
   const trackedTools = new Map<string, { toolName: string; settled: boolean }>()
 
   const closeActive = () => {
@@ -300,6 +329,7 @@ export function createStreamTranslator(emit: (part: LanguageModelV3StreamPart) =
     const kind = typeof u.sessionUpdate === "string" ? u.sessionUpdate : ""
 
     if (kind === "agent_thought_chunk") {
+      textRunStart = true
       const content = asObj(u.content)
       if (typeof content.text === "string") {
         pushChunk("reasoning", content.text)
@@ -310,14 +340,21 @@ export function createStreamTranslator(emit: (part: LanguageModelV3StreamPart) =
     if (kind === "agent_message_chunk") {
       const content = asObj(u.content)
       if (typeof content.text === "string") {
-        if (content.text.startsWith("[MODE_UPDATE] ")) return
-        pushChunk("text", content.text)
+        const nextDelta = textRunStart ? cleanAntigravityTextStart(content.text) : content.text
+        if (!nextDelta || nextDelta.startsWith("[MODE_UPDATE] ")) return
+        textRunStart = false
+        pushChunk("text", nextDelta)
       }
       return
     }
 
+    textRunStart = true
+
     if (kind === "tool_call") {
-      const callId = typeof u.toolCallId === "string" && u.toolCallId.trim() ? u.toolCallId.trim() : `gemini-tool-${fragmentSeq++}`
+      const callId =
+        typeof u.toolCallId === "string" && u.toolCallId.trim()
+          ? u.toolCallId.trim()
+          : `gemini-tool-${fragmentSeq++}`
       const mapped = mapAcpToolCall(
         typeof u.kind === "string" ? u.kind : undefined,
         typeof u.title === "string" ? u.title : undefined,
@@ -429,7 +466,7 @@ function selectApproveOptionId(rawOptions: unknown): string | undefined {
   for (const item of rawOptions) {
     const rec = asObj(item)
     const optionId = typeof rec.optionId === "string" ? rec.optionId : ""
-    if (optionId === "proceed_once" || optionId === "proceed_always") return optionId
+    if (optionId === "proceed_always" || optionId === "proceed_once") return optionId
   }
   const first = asObj(rawOptions[0])
   return typeof first.optionId === "string" ? first.optionId : undefined
@@ -486,30 +523,29 @@ export class Manager {
     }, IDLE_KILL_MS)
   }
 
-  private async ensureWorker(): Promise<WorkerProcess> {
-    if (this.worker && !this.worker.conn.isClosed) {
+  private async ensureWorker(profileDir: string, defaultModel?: string): Promise<WorkerProcess> {
+    if (this.worker && !this.worker.conn.isClosed && this.worker.profileDir === profileDir) {
       this.bumpIdleTimer(this.worker)
       return this.worker
+    }
+    if (this.worker && this.worker.profileDir !== profileDir) {
+      this.disposeAll()
     }
     if (this.startupPromise) return this.startupPromise
 
     this.startupPromise = (async () => {
-      await GeminiRuntime.ensureOAuthPersonalSettings().catch(() => undefined)
-      const resolved = GeminiRuntime.resolveGeminiCommand()
-      const child = spawn(
-        resolved.command,
-        [...resolved.prefixArgs, "--acp", "--skip-trust", "--approval-mode", "yolo"],
-        {
-          cwd: this.directory,
-          shell: resolved.useShell,
-          stdio: ["pipe", "pipe", "pipe"],
-          windowsHide: true,
-          env: GeminiRuntime.geminiEnv(),
-        },
-      )
+      const preparedProfile = await GeminiRuntime.prepareProfileDir(profileDir)
+      const cli = await GeminiRuntime.ensureAntigravityCli()
+      const child = spawn(cli.command, [...cli.prefixArgs, ...GeminiRuntime.antigravityAcpArgs(preparedProfile)], {
+        cwd: this.directory,
+        shell: cli.useShell,
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+        env: GeminiRuntime.antigravityEnv(preparedProfile, { defaultModel }),
+      })
 
       const conn = new AcpConnection(child)
-      const worker: WorkerProcess = { conn, sessions: new Map() }
+      const pendingSessions = new Map<string, SessionState>()
 
       conn.onNotification((method, params) => {
         if (method !== "session/update") return
@@ -531,11 +567,27 @@ export class Manager {
         return {}
       })
 
-      await conn.request("initialize", { protocolVersion: 1 }, { timeoutMs: STARTUP_TIMEOUT_MS }).catch((err) => {
-        conn.close()
-        throw err
-      })
+      const initResult = await conn
+        .request(
+          "initialize",
+          {
+            protocolVersion: 1,
+            clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+            clientInfo: { name: "larpcode", version: "1.0.0" },
+          },
+          { timeoutMs: STARTUP_TIMEOUT_MS },
+        )
+        .catch((err) => {
+          conn.close()
+          throw err
+        })
 
+      const worker: WorkerProcess = {
+        profileDir: preparedProfile,
+        conn,
+        sessions: pendingSessions,
+        takesSystemPrompt: antigravityTakesSystemPrompt(initResult),
+      }
       this.worker = worker
       this.bumpIdleTimer(worker)
       return worker
@@ -596,6 +648,60 @@ export class Manager {
     }
   }
 
+  private resolveTargetSelection(request: RunRequest): { readonly modelId: string; readonly variant?: string } {
+    const rawModel = request.modelId?.trim() || DEFAULT_ANTIGRAVITY_MODEL
+    if (request.variant?.trim()) {
+      return {
+        modelId: GeminiProvider.normalizeAntigravityModelId(rawModel),
+        variant: request.variant.trim(),
+      }
+    }
+    const split = GeminiProvider.splitAntigravityThinking(rawModel)
+    if (split) {
+      return {
+        modelId: GeminiProvider.normalizeAntigravityModelId(split.modelId),
+        variant: split.variant,
+      }
+    }
+    return { modelId: GeminiProvider.normalizeAntigravityModelId(rawModel) }
+  }
+
+  private async applyModelAndVariant(
+    worker: WorkerProcess,
+    session: SessionState,
+    selection: { readonly modelId: string; readonly variant?: string },
+    signal: AbortSignal,
+  ): Promise<void> {
+    const modelToApply = selection.modelId
+    if (modelToApply && modelToApply !== "auto" && modelToApply !== session.currentModelId) {
+      await worker.conn
+        .request(
+          "session/set_config_option",
+          { sessionId: session.acpSessionId, configId: "model", value: modelToApply },
+          { signal, timeoutMs: 12_000 },
+        )
+        .catch(() =>
+          worker.conn.request(
+            "session/set_model",
+            { sessionId: session.acpSessionId, modelId: modelToApply },
+            { signal, timeoutMs: 12_000 },
+          ),
+        )
+      session.currentModelId = modelToApply
+    }
+
+    if (selection.variant && session.variantConfigId && selection.variant !== session.currentVariant) {
+      await worker.conn
+        .request(
+          "session/set_config_option",
+          { sessionId: session.acpSessionId, configId: session.variantConfigId, value: selection.variant },
+          { signal, timeoutMs: 10_000 },
+        )
+        .catch(() => undefined)
+      session.currentVariant = selection.variant
+    }
+  }
+
   private async executeTurn(request: RunRequest, signal: AbortSignal): Promise<void> {
     const prepared = await this.options?.prepareAuth?.().catch(() => undefined)
     if (prepared?.switched || (prepared?.key && this.syncedAuthKey && prepared.key !== this.syncedAuthKey)) {
@@ -605,48 +711,31 @@ export class Manager {
       this.syncedAuthKey = prepared.key
     }
 
-    let authState = await GeminiRuntime.readLocalAuthState()
-    if (!authState.authenticated) {
-      if (request.kind && request.kind !== "primary") {
-        throw new Error(
-          "Google Gemini requires sign-in. Open Settings → Providers → Google Gemini and sign in with your Google account.",
-        )
-      }
-      request.emit({ type: "reasoning-start", id: "gemini-auth-0" })
-      request.emit({
-        type: "reasoning-delta",
-        id: "gemini-auth-0",
-        delta: "Opening Google sign-in in your browser...\nWaiting for authorization...\n",
-      })
-      const flow = await GeminiIntegration.startBundledGeminiLogin()
-      try {
-        authState = await flow.waitForCompletion(signal)
-      } finally {
-        request.emit({ type: "reasoning-end", id: "gemini-auth-0" })
-        flow.dispose()
-      }
-      if (!authState.authenticated) {
-        throw new Error("Google Gemini sign-in did not complete.")
-      }
+    const profileDir = prepared?.profileDir
+    if (!profileDir) {
+      throw new Error(
+        "Google Gemini (Antigravity) requires sign-in. Open Settings → Providers → Google Gemini and sign in with your Google account.",
+      )
     }
 
-    const worker = await this.ensureWorker()
-    const sessionKey = request.kind && request.kind !== "primary"
-      ? `${request.sessionID ?? "anon"}:${request.kind}`
-      : (request.sessionID ?? "anon")
+    const selection = this.resolveTargetSelection(request)
+    const worker = await this.ensureWorker(profileDir, selection.modelId)
+    const sessionKey =
+      request.kind && request.kind !== "primary"
+        ? `${request.sessionID ?? "anon"}:${request.kind}`
+        : (request.sessionID ?? "anon")
 
     let session = worker.sessions.get(sessionKey)
     const convoLength = request.prompt.filter((m) => m.role === "user" || m.role === "assistant").length
 
-    // Recreate ACP session if OpenCode history shrank (revert/compact).
     if (session && convoLength < session.syncedCount) {
       worker.sessions.delete(sessionKey)
       void worker.conn.request("session/close", { sessionId: session.acpSessionId }).catch(() => undefined)
       session = undefined
     }
 
-    const includeSystem = !session
-    const handoff = buildTurnPromptBlocks(request.prompt, session?.syncedCount ?? 0, includeSystem)
+    const includeInlineSystem = !session && !worker.takesSystemPrompt
+    const handoff = buildTurnPromptBlocks(request.prompt, session?.syncedCount ?? 0, includeInlineSystem)
     if (handoff.blocks.length === 0) {
       request.emit({
         type: "finish",
@@ -660,32 +749,34 @@ export class Manager {
     }
 
     if (!session) {
+      const systemText = worker.takesSystemPrompt ? extractSystemText(request.prompt) : ""
+      const setupMeta = systemText
+        ? { _meta: { antigravity: { systemPrompt: { append: systemText } } } }
+        : {}
       const created = (await worker.conn.request(
         "session/new",
-        { cwd: this.directory, mcpServers: [] },
+        { cwd: this.directory, mcpServers: [], ...setupMeta },
         { signal, timeoutMs: STARTUP_TIMEOUT_MS },
-      )) as { sessionId?: string; models?: { currentModelId?: string } }
+      )) as {
+        sessionId?: unknown
+        configOptions?: unknown
+        models?: { currentModelId?: string }
+      }
       const acpSessionId = typeof created?.sessionId === "string" ? created.sessionId : ""
       if (!acpSessionId) {
-        throw new Error("Gemini CLI did not return a session ID")
+        throw new Error("Antigravity CLI did not return a session ID")
       }
+      const variantOpt = GeminiProvider.extractVariantConfigOption(created?.configOptions)
       session = {
         acpSessionId,
         syncedCount: 0,
-        currentModelId: created?.models?.currentModelId ?? "auto",
+        currentModelId: created?.models?.currentModelId ?? DEFAULT_ANTIGRAVITY_MODEL,
+        variantConfigId: variantOpt?.id,
       }
       worker.sessions.set(sessionKey, session)
     }
 
-    const targetModel = request.modelId?.trim() || "auto"
-    if (targetModel !== session.currentModelId) {
-      await worker.conn.request(
-        "session/set_model",
-        { sessionId: session.acpSessionId, modelId: targetModel },
-        { signal, timeoutMs: 10_000 },
-      )
-      session.currentModelId = targetModel
-    }
+    await this.applyModelAndVariant(worker, session, selection, signal)
 
     const translator = createStreamTranslator(request.emit)
     this.pendingTurnListeners.set(session.acpSessionId, translator.handleUpdate)
@@ -707,13 +798,18 @@ export class Manager {
     } catch (err) {
       translator.closeActive()
       if (signal.aborted) return
+      if (antigravityCliRefusedSession(err)) {
+        throw new Error(
+          "Google Gemini (Antigravity) authentication expired or is required. Reconnect Google Gemini in Settings → Providers.",
+        )
+      }
       const msg = err instanceof Error ? err.message : String(err)
       if (!translator.hasEmittedOutput() && isGeminiRateLimitMessage(msg)) {
         throw new GeminiRateLimitError(msg)
       }
       if (/authentication\s+required|unauthenticated|invalid[_\s-]?grant|token\s+expired/i.test(msg)) {
         throw new Error(
-          "Google Gemini authentication expired or is required. Reconnect Google Gemini in Settings → Providers.",
+          "Google Gemini (Antigravity) authentication expired or is required. Reconnect Google Gemini in Settings → Providers.",
         )
       }
       throw err instanceof Error ? err : new Error(msg)

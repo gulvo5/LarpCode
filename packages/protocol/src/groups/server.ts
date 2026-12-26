@@ -66,6 +66,9 @@ export const ServerGroup = HttpApiGroup.make("server.server")
   .add(
     HttpApiEndpoint.get("server.connect", PAIRING_CONNECT_PATH, {
       params: { code: Schema.String },
+      query: Schema.Struct({
+        redirect: Schema.String.pipe(Schema.optional),
+      }),
       success: PairingSession,
       error: UnauthorizedError,
     }).annotateMerge(

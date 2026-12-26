@@ -14,6 +14,13 @@ import { Tooltip } from "@opencode/ui/tooltip"
 import { ComposerEditor } from "./editor/editor"
 import { LocalContext } from "@/providers/models/selection"
 import { DialogSelectModel, ModelSelectorDrawer } from "@/providers/models/select-dialog"
+import {
+  cachedLocalRuntimeProbe,
+  filterUnstartedLocalModels,
+  localSourceBadgeLabel,
+  pendingLocalModel,
+  refreshLocalRuntimeProbe,
+} from "@/providers/models/local-launch"
 import { DialogSelectModelUnpaid } from "@/providers/models/unpaid"
 import { DialogConnectProvider, useProviderConnectController } from "@/providers/connect/dialog"
 import { useIntegrations } from "@/providers/catalog/integrations"
@@ -23,6 +30,8 @@ import { usePlatform } from "@/runtime/platform/platform"
 import { WorkspaceLocationContext } from "@/workspaces/location"
 import { formatKeybind, useCommand } from "@/shell/commands/command"
 import { permissionModes, useSettings, type PermissionMode } from "@/settings/model"
+import { DialogBotTeam } from "@/settings/bots-view"
+import { SettingsSurfaceContext } from "@/settings/surface"
 import { resolveMatchingVariant, type WorkflowProfile } from "@/settings/workflow-profiles"
 import { clearNotchLiveTask, setNotchLiveTask } from "@/shell/notifications/notch-store"
 import { showToast } from "@/shell/notifications/toast"
@@ -67,17 +76,45 @@ export function Composer(props: {
   borderUnderlay?: boolean
   readOnly?: boolean
   suggestionBoundary?: () => HTMLElement | undefined
+  onAddBotToGroup?: (botID: string) => void
 }) {
   const dialog = useDialog()
   const command = useCommand()
   const language = useLanguage()
   const settings = useSettings()
+  const settingsSurface = useContext(SettingsSurfaceContext)
   const platform = usePlatform()
   const local = useContext(LocalContext)
   const workspace = useContext(WorkspaceLocationContext)
   const directory = () => workspace?.()?.directory
   const integrations = useIntegrations(directory)
   const accountActions = useProviderAccountActions(directory)
+
+  const openBotTeamDialog = () => {
+    void dialog.show(
+      () => (
+        <DialogBotTeam
+          onMentionBot={(handle) => {
+            props.model.actions.addText(`@${handle} `)
+            props.model.restoreFocus()
+          }}
+          onSelectBot={(botID) => {
+            local?.agent.set(botID)
+            props.model.restoreFocus()
+          }}
+          onAddToGroup={props.onAddBotToGroup}
+          onRunSetup={() => {
+            props.model.actions.addText("/setup ")
+            props.model.restoreFocus()
+          }}
+          onOpenSettings={() => {
+            settingsSurface?.open("bots")
+          }}
+        />
+      ),
+      props.model.restoreFocus,
+    )
+  }
 
   const activeProvider = createMemo(() => props.model.model.selection.current()?.provider)
   const activeIntegration = createMemo(() => {
@@ -119,6 +156,19 @@ export function Composer(props: {
   const resolvedVoiceLanguage = () => resolveWhisperLanguage(voiceLangPref(), language.locale())
   const resolvedVoiceModelFile = () => whisperModelFile(voiceModelPreset())
   const voiceLangBadge = () => formatVoiceLanguageBadge(voiceLangPref(), language.locale())
+  const compactToolsCount = () =>
+    (settings.rules.enabled() ? 1 : 0) +
+    (props.model.localImage?.enabled() ? 1 : 0) +
+    (settings.workflowProfiles.active() ? 1 : 0)
+
+  if (platform.probeLocalRuntimes) {
+    void refreshLocalRuntimeProbe(platform)
+  }
+
+  const hasAvailableLocalModels = createMemo(() => {
+    if (pendingLocalModel()) return true
+    return filterUnstartedLocalModels(cachedLocalRuntimeProbe(), []).length > 0
+  })
 
   let activeCapture: ActiveVoiceCapture | undefined
   const [voiceNotchStatus, setVoiceNotchStatus] = createSignal<
@@ -426,6 +476,9 @@ export function Composer(props: {
   }
 
   const modelName = () => {
+    const pending = pendingLocalModel()
+    if (pending) return pending.label
+
     const preview = props.model.model.preview
 
     if (preview) return preview.model
@@ -442,6 +495,14 @@ export function Composer(props: {
   }
 
   const modelLabel = () => {
+    const pending = pendingLocalModel()
+    if (pending) {
+      return {
+        provider: localSourceBadgeLabel(pending.source, pending.providerName),
+        model: pending.label,
+      }
+    }
+
     const preview = props.model.model.preview
     const label = preview ? preview.label : props.model.model.label
 
@@ -449,6 +510,114 @@ export function Composer(props: {
 
     return { provider: preview ? preview.provider : props.model.model.providerName, model: modelName() }
   }
+
+  const permissionMenuItems = () => (
+    <Menu.RadioGroup
+      value={settings.permissions.mode()}
+      onChange={(value) => settings.permissions.setMode(value as PermissionMode)}
+    >
+      <For each={[...permissionModes]}>
+        {(mode) => (
+          <Menu.RadioItem value={mode} class="!gap-6" closeOnSelect>
+            <span class="flex items-center gap-2">
+              <Icon name={permissionIcons[mode]} size="small" />
+              {language.t(`composer.permissions.${mode}`)}
+            </span>
+          </Menu.RadioItem>
+        )}
+      </For>
+    </Menu.RadioGroup>
+  )
+
+  const voiceMenuItems = () => (
+    <>
+      <Menu.Group>
+        <Menu.GroupLabel>{language.t("composer.voice.languageSection")}</Menu.GroupLabel>
+        <Menu.RadioGroup
+          value={voiceLangPref()}
+          onChange={(value) => settings.general.setVoiceLanguage(value as VoiceLanguagePreference)}
+        >
+          <For each={[...VOICE_LANGUAGE_CODES]}>
+            {(code) => (
+              <Menu.RadioItem value={code} closeOnSelect>
+                {code === "app"
+                  ? language.t("settings.general.row.voiceLanguage.app", {
+                      language: language.label(language.locale()),
+                    })
+                  : language.t(`settings.general.row.voiceLanguage.${code}`)}
+              </Menu.RadioItem>
+            )}
+          </For>
+        </Menu.RadioGroup>
+      </Menu.Group>
+      <Menu.Separator />
+      <Menu.Group>
+        <Menu.GroupLabel>{language.t("composer.voice.modelSection")}</Menu.GroupLabel>
+        <Menu.RadioGroup
+          value={voiceModelPreset()}
+          onChange={(value) => settings.general.setVoiceModel(value as VoiceModelPreset)}
+        >
+          <For each={[...VOICE_MODEL_PRESETS]}>
+            {(preset) => (
+              <Menu.RadioItem value={preset} closeOnSelect>
+                {language.t(`settings.general.row.voiceModel.${preset}`)}
+              </Menu.RadioItem>
+            )}
+          </For>
+        </Menu.RadioGroup>
+      </Menu.Group>
+    </>
+  )
+
+  const workflowMenuItems = (detailed: boolean) => (
+    <>
+      <For each={settings.workflowProfiles.list()}>
+        {(profile) => (
+          <Menu.Item
+            onSelect={() => applyWorkflowProfile(profile)}
+            class={detailed ? "!h-auto !items-start justify-between gap-2.5 py-1.5 px-2.5" : undefined}
+          >
+            <Show
+              when={detailed}
+              fallback={
+                <span class="truncate">
+                  {profileLabel(profile)}
+                  {settings.workflowProfiles.activeId() === profile.id ? " · ✓" : ""}
+                </span>
+              }
+            >
+              <div class="flex min-w-0 flex-1 flex-col gap-0.5 text-start whitespace-normal">
+                <span class="text-12-medium leading-4 text-v2-text-text-strong">
+                  {profileLabel(profile)}
+                  {settings.workflowProfiles.activeId() === profile.id ? " · ✓" : ""}
+                </span>
+                <Show when={profileDescription(profile)}>
+                  {(desc) => <span class="text-11-regular leading-4 text-v2-text-text-muted">{desc()}</span>}
+                </Show>
+              </div>
+              <Show when={!profile.builtin}>
+                <button
+                  type="button"
+                  class="shrink-0 px-1 text-11-regular text-v2-text-text-muted hover:text-v2-text-text-base"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    settings.workflowProfiles.removeCustom(profile.id)
+                  }}
+                  aria-label={language.t("composer.snippets.delete")}
+                >
+                  ×
+                </button>
+              </Show>
+            </Show>
+          </Menu.Item>
+        )}
+      </For>
+      <Menu.Separator />
+      <Menu.Item onSelect={openSaveProfileDialog} class={detailed ? "!h-auto py-1.5 px-2.5" : undefined}>
+        <span class="text-12-medium text-v2-text-text-accent">{language.t("composer.workflows.saveCurrent")}</span>
+      </Menu.Item>
+    </>
+  )
 
   return (
     <div class="flex flex-col gap-3">
@@ -465,46 +634,106 @@ export function Composer(props: {
         queueFirstLabel={language.t("session.queue.first")}
         exitShellKeybind={[formatKeybind("esc", language.t)]}
         suggestionBoundary={props.suggestionBoundary}
+        extraActiveCount={compactToolsCount()}
+        extraMenu={() => (
+          <>
+            <Menu.Sub>
+              <Menu.SubTrigger>
+                <span class="flex items-center gap-2">
+                  <Icon name={permissionIcons[settings.permissions.mode()]} size="small" />
+                  <span>{language.t(`composer.permissions.${settings.permissions.mode()}`)}</span>
+                </span>
+              </Menu.SubTrigger>
+              <Menu.SubContent class="!min-w-0">{permissionMenuItems()}</Menu.SubContent>
+            </Menu.Sub>
+            <Menu.CheckboxItem
+              checked={settings.rules.enabled()}
+              onChange={(checked) => settings.rules.setEnabled(checked)}
+              closeOnSelect={false}
+            >
+              <span class="flex items-center gap-2">
+                <Icon name="sliders" size="small" />
+                {language.t("settings.rules.title")}
+              </span>
+            </Menu.CheckboxItem>
+            <Show when={props.model.localImage}>
+              <Menu.CheckboxItem
+                checked={props.model.localImage?.enabled() ?? false}
+                onChange={() => props.model.localImage?.toggle()}
+                closeOnSelect={false}
+              >
+                <span class="flex items-center gap-2">
+                  <Icon name="photo" size="small" />
+                  <span class="truncate">
+                    {props.model.localImage?.enabled() && props.model.localImage?.activeModel()
+                      ? `${language.t("composer.localImage.label")}: ${props.model.localImage?.activeModel()}`
+                      : language.t("composer.localImage.label")}
+                  </span>
+                </span>
+              </Menu.CheckboxItem>
+            </Show>
+            <Menu.Sub>
+              <Menu.SubTrigger>
+                <span class="flex items-center gap-2">
+                  <Icon name="bolt" size="small" />
+                  <span class="truncate">
+                    {(() => {
+                      const active = settings.workflowProfiles.active()
+                      return active ? profileLabel(active) : language.t("composer.workflows.label")
+                    })()}
+                  </span>
+                </span>
+              </Menu.SubTrigger>
+              <Menu.SubContent class="min-w-[240px] max-w-[300px]">{workflowMenuItems(false)}</Menu.SubContent>
+            </Menu.Sub>
+            <Menu.Item onSelect={openBotTeamDialog}>
+              <span class="flex items-center gap-2">
+                <Icon name="brain" size="small" />
+                {language.t("composer.bots.label")}
+              </span>
+            </Menu.Item>
+            <Show when={voiceSupported()}>
+              <Menu.Separator />
+              <Menu.Sub>
+                <Menu.SubTrigger>
+                  <span class="flex items-center gap-2">
+                    <Icon name="microphone" size="small" />
+                    <span>
+                      {language.t("composer.voice.languageSection")} ({voiceLangBadge()})
+                    </span>
+                  </span>
+                </Menu.SubTrigger>
+                <Menu.SubContent class="min-w-[220px]">{voiceMenuItems()}</Menu.SubContent>
+              </Menu.Sub>
+            </Show>
+          </>
+        )}
         modelControl={
           <div class="flex min-w-0 shrink-0 flex-nowrap items-center gap-0.5">
-            <Tooltip
-              placement="top"
-              value={`${language.t("composer.permissions.label")}: ${language.t(`composer.permissions.${settings.permissions.mode()}`)}`}
-            >
-              <Menu gutter={6} modal={false} placement="top-start">
-                <Menu.Trigger
-                  as={IconButton}
-                  type="button"
-                  icon={<Icon name={permissionIcons[settings.permissions.mode()]} />}
-                  variant="ghost-muted"
-                  size="large"
-                  aria-label={`${language.t("composer.permissions.label")}: ${language.t(`composer.permissions.${settings.permissions.mode()}`)}`}
-                />
-                <Menu.Portal>
-                  <Menu.Content class="!min-w-0">
-                    <Menu.RadioGroup
-                      value={settings.permissions.mode()}
-                      onChange={(value) => settings.permissions.setMode(value as PermissionMode)}
-                    >
-                      <For each={[...permissionModes]}>
-                        {(mode) => (
-                          <Menu.RadioItem value={mode} class="!gap-6" closeOnSelect>
-                            <span class="flex items-center gap-2">
-                              <Icon name={permissionIcons[mode]} size="small" />
-                              {language.t(`composer.permissions.${mode}`)}
-                            </span>
-                          </Menu.RadioItem>
-                        )}
-                      </For>
-                    </Menu.RadioGroup>
-                  </Menu.Content>
-                </Menu.Portal>
-              </Menu>
-            </Tooltip>
+            <Show when={!settings.appearance.compactComposer()}>
+              <Tooltip
+                placement="top"
+                value={`${language.t("composer.permissions.label")}: ${language.t(`composer.permissions.${settings.permissions.mode()}`)}`}
+              >
+                <Menu gutter={6} modal={false} placement="top-start">
+                  <Menu.Trigger
+                    as={IconButton}
+                    type="button"
+                    icon={<Icon name={permissionIcons[settings.permissions.mode()]} />}
+                    variant="ghost-muted"
+                    size="large"
+                    aria-label={`${language.t("composer.permissions.label")}: ${language.t(`composer.permissions.${settings.permissions.mode()}`)}`}
+                  />
+                  <Menu.Portal>
+                    <Menu.Content class="!min-w-0">{permissionMenuItems()}</Menu.Content>
+                  </Menu.Portal>
+                </Menu>
+              </Tooltip>
+            </Show>
             <ComposerModelControl
               loading={props.model.model.loading}
               preview={!!props.model.model.preview}
-              paid={props.model.model.paid}
+              paid={props.model.model.paid || hasAvailableLocalModels()}
               title={language.t("command.model.choose")}
               keybind={command.keybindParts("model.choose")}
               model={props.model.model.selection}
@@ -512,13 +741,7 @@ export function Composer(props: {
               onClose={props.model.restoreFocus}
               onUnpaidClick={() => dialog.show(() => <DialogSelectModelUnpaid model={props.model.model.selection} />)}
             />
-            <Show
-              when={
-                providerAccountList().length > 1 ||
-                Boolean(activeAccount()?.status) ||
-                (activeProvider()?.id === "gemini-cli" && providerAccountList().length > 0)
-              }
-            >
+            <Show when={providerAccountList().length > 1 || Boolean(activeAccount()?.status)}>
               <ComposerAccountControl
                 providerName={activeProvider()?.name ?? modelLabel().provider ?? ""}
                 integrationID={activeIntegration()?.id}
@@ -555,7 +778,7 @@ export function Composer(props: {
                   aria-pressed={voiceView().active}
                   aria-busy={voiceView().busy || undefined}
                   aria-label={language.t("command.prompt.voice.toggle")}
-                  class="justify-start ![font-weight:440]"
+                  class="justify-start ![font-weight:var(--font-weight-regular)]"
                   classList={{
                     "!bg-v2-background-bg-layer-02 !text-[var(--v2-state-fg-danger)]": voiceView().recording,
                     "!bg-v2-background-bg-layer-02 !text-v2-text-text-base": voiceView().busy,
@@ -575,6 +798,9 @@ export function Composer(props: {
                   </Show>
                 </Button>
               </Tooltip>
+            </Show>
+            <Show when={!settings.appearance.compactComposer()}>
+              <Show when={voiceSupported()}>
               <Tooltip
                 placement="top"
                 value={language.t("composer.voice.languageTooltip", { language: voiceLangBadge() })}
@@ -593,43 +819,7 @@ export function Composer(props: {
                     {voiceLangBadge()}
                   </Menu.Trigger>
                   <Menu.Portal>
-                    <Menu.Content class="min-w-[220px]">
-                      <Menu.Group>
-                        <Menu.GroupLabel>{language.t("composer.voice.languageSection")}</Menu.GroupLabel>
-                        <Menu.RadioGroup
-                          value={voiceLangPref()}
-                          onChange={(value) => settings.general.setVoiceLanguage(value as VoiceLanguagePreference)}
-                        >
-                          <For each={[...VOICE_LANGUAGE_CODES]}>
-                            {(code) => (
-                              <Menu.RadioItem value={code} closeOnSelect>
-                                {code === "app"
-                                  ? language.t("settings.general.row.voiceLanguage.app", {
-                                      language: language.label(language.locale()),
-                                    })
-                                  : language.t(`settings.general.row.voiceLanguage.${code}`)}
-                              </Menu.RadioItem>
-                            )}
-                          </For>
-                        </Menu.RadioGroup>
-                      </Menu.Group>
-                      <Menu.Separator />
-                      <Menu.Group>
-                        <Menu.GroupLabel>{language.t("composer.voice.modelSection")}</Menu.GroupLabel>
-                        <Menu.RadioGroup
-                          value={voiceModelPreset()}
-                          onChange={(value) => settings.general.setVoiceModel(value as VoiceModelPreset)}
-                        >
-                          <For each={[...VOICE_MODEL_PRESETS]}>
-                            {(preset) => (
-                              <Menu.RadioItem value={preset} closeOnSelect>
-                                {language.t(`settings.general.row.voiceModel.${preset}`)}
-                              </Menu.RadioItem>
-                            )}
-                          </For>
-                        </Menu.RadioGroup>
-                      </Menu.Group>
-                    </Menu.Content>
+                    <Menu.Content class="min-w-[220px]">{voiceMenuItems()}</Menu.Content>
                   </Menu.Portal>
                 </Menu>
               </Tooltip>
@@ -641,7 +831,7 @@ export function Composer(props: {
                 variant="ghost-muted"
                 size="normal"
                 aria-pressed={settings.rules.enabled()}
-                class="justify-start ![font-weight:440]"
+                class="justify-start ![font-weight:var(--font-weight-regular)]"
                 classList={{
                   "!bg-v2-background-bg-layer-02 !text-v2-text-text-base": settings.rules.enabled(),
                 }}
@@ -659,7 +849,7 @@ export function Composer(props: {
                   variant="ghost-muted"
                   size="normal"
                   aria-pressed={props.model.localImage?.enabled() ?? false}
-                  class="justify-start ![font-weight:440]"
+                  class="justify-start ![font-weight:var(--font-weight-regular)]"
                   classList={{
                     "!bg-v2-background-bg-layer-02 !text-v2-text-text-base": props.model.localImage?.enabled() ?? false,
                   }}
@@ -682,7 +872,7 @@ export function Composer(props: {
                   data-slot="composer-workflow-trigger"
                   variant="ghost-muted"
                   size="normal"
-                  class="justify-start ![font-weight:440]"
+                  class="justify-start ![font-weight:var(--font-weight-regular)]"
                   classList={{
                     "!bg-v2-background-bg-layer-02 !text-v2-text-text-base": !!settings.workflowProfiles.active(),
                   }}
@@ -696,50 +886,11 @@ export function Composer(props: {
                   </span>
                 </Menu.Trigger>
                 <Menu.Portal>
-                  <Menu.Content class="min-w-[260px] max-w-[320px]">
-                    <For each={settings.workflowProfiles.list()}>
-                      {(profile) => (
-                        <Menu.Item
-                          onSelect={() => applyWorkflowProfile(profile)}
-                          class="!h-auto !items-start justify-between gap-2.5 py-1.5 px-2.5"
-                        >
-                          <div class="flex min-w-0 flex-1 flex-col gap-0.5 text-start whitespace-normal">
-                            <span class="text-12-medium leading-4 text-v2-text-text-strong">
-                              {profileLabel(profile)}
-                              {settings.workflowProfiles.activeId() === profile.id ? " · ✓" : ""}
-                            </span>
-                            <Show when={profileDescription(profile)}>
-                              {(desc) => (
-                                <span class="text-11-regular leading-4 text-v2-text-text-muted">{desc()}</span>
-                              )}
-                            </Show>
-                          </div>
-                          <Show when={!profile.builtin}>
-                            <button
-                              type="button"
-                              class="shrink-0 px-1 text-11-regular text-v2-text-text-muted hover:text-v2-text-text-base"
-                              onClick={(event) => {
-                                event.stopPropagation()
-                                settings.workflowProfiles.removeCustom(profile.id)
-                              }}
-                              aria-label={language.t("composer.snippets.delete")}
-                            >
-                              ×
-                            </button>
-                          </Show>
-                        </Menu.Item>
-                      )}
-                    </For>
-                    <Menu.Separator />
-                    <Menu.Item onSelect={openSaveProfileDialog} class="!h-auto py-1.5 px-2.5">
-                      <span class="text-12-medium text-v2-text-text-accent">
-                        {language.t("composer.workflows.saveCurrent")}
-                      </span>
-                    </Menu.Item>
-                  </Menu.Content>
+                  <Menu.Content class="min-w-[260px] max-w-[320px]">{workflowMenuItems(true)}</Menu.Content>
                 </Menu.Portal>
               </Menu>
             </Tooltip>
+            </Show>
           </div>
         }
       />
@@ -771,7 +922,7 @@ function ComposerAccountControl(props: {
               data-slot="composer-account-trigger"
               variant="ghost-muted"
               size="normal"
-              class="min-w-0 max-w-[140px] justify-start ![font-weight:440]"
+              class="min-w-0 max-w-[140px] justify-start ![font-weight:var(--font-weight-regular)]"
               classList={{
                 "!text-[var(--v2-state-fg-warning)]": Boolean(active.status),
               }}

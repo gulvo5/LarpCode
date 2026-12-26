@@ -24,12 +24,19 @@ import { useSettingsSurface } from "@/settings/surface"
 import { clearNotchLiveTask, setNotchLiveTask } from "@/shell/notifications/notch-store"
 import { showToast } from "@/shell/notifications/toast"
 import { useTabs } from "@/shell/tabs/tabs"
+import {
+  localSourceBadgeLabel,
+  readStoredLocalEndpoints,
+  saveStoredLocalEndpoints,
+  waitForLocalProviderModel,
+} from "@/providers/models/local-launch"
 import { LocalAiImageSection } from "./local-ai-image-view"
 import { saveChatImageMode } from "./local-ai-image"
+import { LocalAiVoiceSection } from "./local-ai-voice-view"
 import {
-  collectDownloadedLocalModels,
   DEFAULT_LMSTUDIO_ORIGIN,
   DEFAULT_OLLAMA_ORIGIN,
+  collectDownloadedLocalModels,
   type DownloadedLocalModel,
   type EvaluatedLocalModel,
   evaluateLocalHardwareCatalog,
@@ -53,24 +60,6 @@ const ACTIVE_PHASES = new Set<LocalAiTaskSnapshot["phase"]>([
   "pulling_model",
   "configuring",
 ])
-
-const STORAGE_URLS_KEY = "larpcode.localAi.endpoints.v1"
-
-function readStoredEndpoints() {
-  const raw = typeof localStorage !== "undefined" ? localStorage.getItem(STORAGE_URLS_KEY) : null
-  if (!raw) return { ollamaUrl: DEFAULT_OLLAMA_ORIGIN, lmstudioUrl: DEFAULT_LMSTUDIO_ORIGIN }
-  const matchOllama = raw.match(/"ollamaUrl":"([^"]+)"/)
-  const matchLm = raw.match(/"lmstudioUrl":"([^"]+)"/)
-  return {
-    ollamaUrl: matchOllama?.[1] || DEFAULT_OLLAMA_ORIGIN,
-    lmstudioUrl: matchLm?.[1] || DEFAULT_LMSTUDIO_ORIGIN,
-  }
-}
-
-function saveStoredEndpoints(ollamaUrl: string, lmstudioUrl: string) {
-  if (typeof localStorage === "undefined") return
-  localStorage.setItem(STORAGE_URLS_KEY, JSON.stringify({ ollamaUrl, lmstudioUrl }))
-}
 
 function tierLabelKey(tier: LocalHardwareTier) {
   switch (tier) {
@@ -154,7 +143,7 @@ export const SettingsLocalAi: Component<{
   const surface = useSettingsSurface()
   const configuredModel = useConfiguredModel(() => props.directory)
 
-  const stored = readStoredEndpoints()
+  const stored = readStoredLocalEndpoints()
   const [ollamaUrl, setOllamaUrl] = createSignal(stored.ollamaUrl)
   const [lmstudioUrl, setLmstudioUrl] = createSignal(stored.lmstudioUrl)
   const [hardware, setHardware] = createSignal<LocalHardwareProfile | undefined>()
@@ -167,12 +156,13 @@ export const SettingsLocalAi: Component<{
   const [hfSearch, setHfSearch] = createSignal("")
   const [scanning, setScanning] = createSignal(false)
   const [category, setCategory] = createSignal<LocalModelCategory>("all")
-  const [mode, setMode] = createSignal<"llm" | "image">("llm")
+  const [mode, setMode] = createSignal<"llm" | "image" | "voice">("llm")
   const [showTooHeavy, setShowTooHeavy] = createSignal(false)
   const [customTag, setCustomTag] = createSignal("")
   const [syncingProvider, setSyncingProvider] = createSignal<string | undefined>()
   const [activatingKey, setActivatingKey] = createSignal<string | undefined>()
   const [deletingTag, setDeletingTag] = createSignal<string | undefined>()
+  const [runtimesOpen, setRuntimesOpen] = createSignal(false)
   const [task, setTask] = createSignal<LocalAiTaskSnapshot>({ taskId: "idle", phase: "idle", updatedAt: 0 })
 
   let pollTimer: ReturnType<typeof setInterval> | undefined
@@ -185,6 +175,7 @@ export const SettingsLocalAi: Component<{
 
   const startPolling = () => {
     stopPolling()
+
     if (!platform.getLocalAiTaskStatus) return
     pollTimer = setInterval(() => {
       void platform
@@ -200,10 +191,13 @@ export const SettingsLocalAi: Component<{
 
   createEffect(() => {
     const current = task()
+
     if (!ACTIVE_PHASES.has(current.phase)) {
       clearNotchLiveTask("local-ai:ollama")
+
       return
     }
+
     setNotchLiveTask({
       id: "local-ai:ollama",
       label: language.t(taskPhaseKey(current.phase)),
@@ -218,13 +212,16 @@ export const SettingsLocalAi: Component<{
   const loadHuggingFaceModels = async (query?: string) => {
     if (!platform.fetchHuggingFaceModels) return
     setHfLoading(true)
+
     try {
       const clean = query?.trim() || undefined
+
       const items = await platform.fetchHuggingFaceModels({
         search: clean,
         sort: clean ? "downloads" : "trending",
         limit: 48,
       })
+
       if (items.length > 0 || clean) {
         setHfModels(items)
         setHfLive(true)
@@ -239,7 +236,8 @@ export const SettingsLocalAi: Component<{
   const scanSystem = async () => {
     if (scanning()) return
     setScanning(true)
-    saveStoredEndpoints(ollamaUrl(), lmstudioUrl())
+    saveStoredLocalEndpoints(ollamaUrl(), lmstudioUrl())
+
     try {
       const [hw, rt, currentTask] = await Promise.all([
         platform.detectLocalHardware?.(),
@@ -247,8 +245,11 @@ export const SettingsLocalAi: Component<{
         platform.getLocalAiTaskStatus?.(),
         loadHuggingFaceModels(hfSearch()),
       ])
+
       if (hw) setHardware(hw)
+
       if (rt) setProbe(rt)
+
       if (currentTask) setTask(currentTask)
     } finally {
       setScanning(false)
@@ -263,23 +264,17 @@ export const SettingsLocalAi: Component<{
   const waitForModelDiscovery = async (providerID: string, targetModelID?: string) => {
     const location = props.directory ? { directory: props.directory } : data.location.default()
 
-    for (let attempt = 0; attempt < 14; attempt++) {
-      await Promise.all([
-        data.location.provider.sync(location).catch(() => undefined),
-        data.location.model.sync(location).catch(() => undefined),
-      ])
-      const list = models.list().filter((item) => item.provider.id === providerID)
-      const matched = targetModelID ? list.find((item) => item.id === targetModelID) : list[0]
+    const resolved = await waitForLocalProviderModel({
+      syncProvider: (loc) => data.location.provider.sync(loc),
+      syncModel: (loc) => data.location.model.sync(loc),
+      listModels: () => models.list(),
+      showModels: (keys) => global.models.show(keys),
+      providerID,
+      targetModelID,
+      location,
+    })
 
-      if (matched) {
-        global.models.show(list.map((item) => ({ providerID, modelID: item.id })))
-        return true
-      }
-
-      await new Promise((resolve) => setTimeout(resolve, 400))
-    }
-
-    return false
+    return resolved !== undefined
   }
 
   const syncProviderIntoLarpCode = async (
@@ -298,6 +293,7 @@ export const SettingsLocalAi: Component<{
 
       const location = props.directory ? { directory: props.directory } : data.location.default()
       await data.location.config.sync(location).catch(() => undefined)
+
       return discovered
     } finally {
       setSyncingProvider(undefined)
@@ -308,13 +304,17 @@ export const SettingsLocalAi: Component<{
     if (!platform.ensureOllamaReady || taskBusy()) return
     setTask({ taskId: "ui-ollama", phase: "starting_runtime", updatedAt: Date.now() })
     startPolling()
+
     try {
       const outcome = await platform.ensureOllamaReady({ ollamaUrl: ollamaUrl() })
       setTask(outcome)
+
       if (outcome.phase === "error") {
         showToast({ variant: "error", title: language.t("common.requestFailed"), description: outcome.error })
+
         return
       }
+
       if (outcome.phase === "completed") {
         await syncProviderIntoLarpCode("ollama", ollamaUrl())
         await scanSystem()
@@ -327,10 +327,13 @@ export const SettingsLocalAi: Component<{
 
   const installAndConfigureModel = async (modelTag: string, makeDefault = false) => {
     const clean = modelTag.trim()
+
     if (!clean || !isValidModelTag(clean)) {
       showToast({ variant: "error", title: language.t("settings.localAi.error.invalidTag") })
+
       return
     }
+
     if (!platform.pullLocalModel || taskBusy()) return
 
     setTask({
@@ -342,28 +345,39 @@ export const SettingsLocalAi: Component<{
       updatedAt: Date.now(),
     })
     startPolling()
+
     try {
       const outcome = await platform.pullLocalModel({ modelTag: clean, ollamaUrl: ollamaUrl() })
       setTask(outcome)
+
       if (outcome.phase === "cancelled") {
         showToast({ variant: "default", title: language.t("settings.localAi.toast.cancelled") })
+
         return
       }
+
       if (outcome.phase === "error") {
         showToast({ variant: "error", title: language.t("common.requestFailed"), description: outcome.error })
+
         return
       }
+
       const downloadedOnlyOnMobile = outcome.detail === "downloaded_gguf_mobile"
       setTask({ taskId: outcome.taskId, phase: "configuring", modelTag: clean, percent: 100, updatedAt: Date.now() })
+
       const synced = downloadedOnlyOnMobile
         ? true
         : await syncProviderIntoLarpCode("ollama", ollamaUrl(), clean, makeDefault)
+
       await scanSystem()
       setTask({ taskId: outcome.taskId, phase: "completed", modelTag: clean, percent: 100, updatedAt: Date.now() })
+
       if (!synced) {
         showToast({ variant: "error", title: language.t("common.requestFailed"), description: clean })
+
         return
       }
+
       showToast({
         variant: "success",
         icon: "circle-check",
@@ -377,19 +391,26 @@ export const SettingsLocalAi: Component<{
   const pullOllamaImageModel = async (modelTag: string) => {
     if (!platform.ensureOllamaReady || !platform.pullLocalModel || taskBusy()) return
     startPolling()
+
     try {
       const ready = await platform.ensureOllamaReady({ ollamaUrl: ollamaUrl() })
       setTask(ready)
+
       if (ready.phase === "error" || ready.phase === "cancelled") {
         showToast({ variant: "error", title: language.t("common.requestFailed"), description: ready.error })
+
         return
       }
+
       const pulled = await platform.pullLocalModel({ modelTag, ollamaUrl: ollamaUrl() })
       setTask(pulled)
+
       if (pulled.phase === "error") {
         showToast({ variant: "error", title: language.t("common.requestFailed"), description: pulled.error })
+
         return
       }
+
       await scanSystem()
       showToast({
         variant: "success",
@@ -404,12 +425,16 @@ export const SettingsLocalAi: Component<{
   const handleDeleteModel = async (modelTag: string) => {
     if (!platform.deleteLocalOllamaModel || deletingTag()) return
     setDeletingTag(modelTag)
+
     try {
       const res = await platform.deleteLocalOllamaModel({ modelTag, ollamaUrl: ollamaUrl() })
+
       if (!res.ok) {
         showToast({ variant: "error", title: language.t("common.requestFailed"), description: res.error })
+
         return
       }
+
       await syncProviderIntoLarpCode("ollama", ollamaUrl())
       await scanSystem()
       showToast({ variant: "default", title: language.t("settings.localAi.toast.deleted", { model: modelTag }) })
@@ -425,6 +450,7 @@ export const SettingsLocalAi: Component<{
     if (!dir || activatingKey()) return
 
     setActivatingKey(busyKey)
+
     try {
       const key = { providerID, modelID }
       global.models.show([key])
@@ -436,8 +462,10 @@ export const SettingsLocalAi: Component<{
           providerID === "ollama" ? ollamaUrl() : lmstudioUrl(),
           modelID,
         )
+
         if (!synced) {
           showToast({ variant: "error", title: language.t("common.requestFailed"), description: `${providerID}/${modelID}` })
+
           return
         }
       }
@@ -463,10 +491,13 @@ export const SettingsLocalAi: Component<{
 
   const setAsDefaultModel = async (providerID: string, modelID: string) => {
     const synced = await syncProviderIntoLarpCode(providerID, providerBaseUrl(providerID), modelID, true)
+
     if (!synced) {
       showToast({ variant: "error", title: language.t("common.requestFailed"), description: `${providerID}/${modelID}` })
+
       return
     }
+
     showToast({
       variant: "success",
       title: language.t("settings.localAi.toast.defaultSet", { model: `${providerID}/${modelID}` }),
@@ -491,11 +522,13 @@ export const SettingsLocalAi: Component<{
 
       if (outcome.phase === "error") {
         showToast({ variant: "error", title: language.t("common.requestFailed"), description: outcome.error })
+
         return
       }
 
       if (outcome.phase === "cancelled") {
         showToast({ variant: "default", title: language.t("settings.localAi.toast.cancelled") })
+
         return
       }
 
@@ -506,10 +539,13 @@ export const SettingsLocalAi: Component<{
       const synced = await syncProviderIntoLarpCode("ollama", ollamaUrl(), tag, true)
       await scanSystem()
       setSelectedDownloadedKey(`ollama:${tag}`)
+
       if (!synced) {
         showToast({ variant: "error", title: language.t("common.requestFailed"), description: tag })
+
         return
       }
+
       showToast({
         variant: "success",
         icon: "circle-check",
@@ -532,6 +568,7 @@ export const SettingsLocalAi: Component<{
       extensions: ["gguf"],
       title: language.t("settings.localAi.installed.pickGgufTitle"),
     })
+
     const filePath = picked?.[0]
 
     if (!filePath) return
@@ -584,6 +621,7 @@ export const SettingsLocalAi: Component<{
 
     if (list.length === 0) {
       setSelectedDownloadedKey("")
+
       return
     }
 
@@ -595,13 +633,10 @@ export const SettingsLocalAi: Component<{
     setSelectedDownloadedKey((matchedDefault ?? list[0]).key)
   })
 
-  const selectedDownloadedModel = createMemo(() =>
-    downloadedModels().find((item) => item.key === selectedDownloadedKey()) ?? downloadedModels()[0],
-  )
-
   const activateDownloadedSelection = async (item: DownloadedLocalModel) => {
     if (item.source === "gguf" && item.filePath) {
       await importGgufFromPath(item.filePath, true)
+
       return
     }
 
@@ -610,39 +645,37 @@ export const SettingsLocalAi: Component<{
     }
   }
 
-  const downloadedSourceLabel = (source: DownloadedLocalModel["source"], providerName?: string) => {
-    if (source === "ollama") return "Ollama"
-
-    if (source === "lmstudio") return "LM Studio"
-
-    if (source === "gguf") return "GGUF"
-
-    return providerName || "Local"
-  }
+  const downloadedSourceLabel = (source: DownloadedLocalModel["source"], providerName?: string) =>
+    localSourceBadgeLabel(source, providerName)
 
   const installedTags = createMemo(() => (probe()?.ollama.models ?? []).map((item) => item.name))
 
   const advice = createMemo(() => {
     const hw = hardware()
+
     if (!hw) return undefined
+
     return evaluateLocalHardwareCatalog(hw, installedTags(), hfModels())
   })
 
-  const larpRegisteredIds = createMemo(
-    () => new Set(models.list().flatMap((item) => (item.provider.id === "ollama" ? [item.id] : []))),
-  )
-
   const filteredEvaluations = createMemo<EvaluatedLocalModel[]>(() => {
     const current = advice()
+
     if (!current) return []
     const cat = category()
     const includeHeavy = showTooHeavy()
+
     return current.evaluations.filter((item) => {
       if (!includeHeavy && item.fit === "too_heavy") return false
+
       if (cat === "qwen" && item.entry.family !== "qwen") return false
+
       if (cat === "deepseek" && item.entry.family !== "deepseek") return false
+
       if (cat === "coding" && !item.entry.capabilities.coding) return false
+
       if (cat === "reasoning" && !item.entry.capabilities.reasoning) return false
+
       return true
     })
   })
@@ -653,30 +686,50 @@ export const SettingsLocalAi: Component<{
     if (item.entry.descriptionKey) return language.t(item.entry.descriptionKey)
 
     const ctxK = Math.round(item.entry.contextLength / 1024)
-    return language.t("settings.localAi.hf.stats", {
-      author: item.entry.author,
-      downloads: formatDownloadCount(item.entry.downloads),
-      context: `${ctxK}K`,
-    })
+
+    return `${item.entry.author} · ${ctxK}K`
+  }
+
+  const modelSpecLine = (item: EvaluatedLocalModel) => {
+    const parts = [
+      formatBytesGiB(item.entry.downloadBytes),
+      language.t(modeLabelKey(item.executionMode)),
+      item.estimatedTps && item.estimatedTps > 0 ? `~${item.estimatedTps} tok/s` : undefined,
+      `↓ ${formatDownloadCount(item.entry.downloads)}`,
+      item.entry.isMoe ? `MoE ${item.entry.activeParamsB}B` : undefined,
+      item.entry.capabilities.tools ? "Tools" : undefined,
+      item.entry.capabilities.reasoning ? "Reasoning" : undefined,
+      item.entry.capabilities.vision ? "Vision" : undefined,
+      !item.hasDiskSpace ? language.t("settings.localAi.badge.lowDisk") : undefined,
+    ]
+
+    return parts.filter(Boolean).join(" · ")
   }
 
   const progressText = createMemo(() => {
     const snap = task()
+
     if (typeof snap.downloadedBytes === "number" && typeof snap.totalBytes === "number" && snap.totalBytes > 0) {
       return `${formatBytesGiB(snap.downloadedBytes)} / ${formatBytesGiB(snap.totalBytes)}`
     }
+
     return ""
   })
 
   const gpuSummary = createMemo(() => {
     const hw = hardware()
+
     if (!hw) return language.t("common.loading")
     const dedicated = hw.gpus.find((gpu) => gpu.dedicated) ?? hw.gpus[0]
+
     if (!dedicated) return language.t("settings.localAi.hardware.integratedOnly")
     const bw = hw.gpuBandwidthGbps ? ` · ${Math.round(hw.gpuBandwidthGbps)} GB/s` : ""
     const vramPool = hw.totalVramBytes ?? hw.effectiveVramBytes
+
     if (hw.unifiedMemory) return `${dedicated.name} · ${formatBytesGiB(hw.effectiveVramBytes)} Unified${bw}`
+
     if (dedicated.vramBytes > 0) return `${dedicated.name} · ${formatBytesGiB(vramPool)} VRAM${bw}`
+
     return `${dedicated.name}${bw}`
   })
 
@@ -720,7 +773,20 @@ export const SettingsLocalAi: Component<{
           >
             {language.t("settings.localAi.image.headerButton")}
           </button>
+          <button
+            type="button"
+            data-action="settings-local-ai-voice-tab"
+            data-active={mode() === "voice" ? "true" : undefined}
+            class={`local-ai-tab ${mode() === "voice" ? "local-ai-tab--active" : ""}`}
+            onClick={() => setMode("voice")}
+          >
+            {language.t("settings.localAi.modeTab.voice")}
+          </button>
         </div>
+
+        <Show when={mode() === "voice"}>
+          <LocalAiVoiceSection />
+        </Show>
 
         <Show when={mode() === "image"}>
           <Show when={taskBusy()}>
@@ -783,7 +849,7 @@ export const SettingsLocalAi: Component<{
               fallback={<p class="local-ai-card-desc">{language.t("settings.localAi.hardware.detecting")}</p>}
             >
               {(hw) => (
-                <div class="local-ai-spec-grid">
+                <div class="local-ai-spec-grid local-ai-spec-grid--compact">
                   <div class="local-ai-spec-item">
                     <span class="local-ai-spec-label">{language.t("settings.localAi.hardware.gpu")}</span>
                     <span class="local-ai-spec-value">{gpuSummary()}</span>
@@ -791,15 +857,11 @@ export const SettingsLocalAi: Component<{
                   <div class="local-ai-spec-item">
                     <span class="local-ai-spec-label">{language.t("settings.localAi.hardware.ram")}</span>
                     <span class="local-ai-spec-value">{formatBytesGiB(hw().ramTotalBytes)}</span>
-                    <span class="local-ai-spec-sub">
-                      {language.t("settings.localAi.hardware.ramFree", { size: formatBytesGiB(hw().ramFreeBytes) })}
-                    </span>
                   </div>
                   <div class="local-ai-spec-item">
                     <span class="local-ai-spec-label">{language.t("settings.localAi.hardware.cpu")}</span>
-                    <span class="local-ai-spec-value">{hw().cpuName}</span>
-                    <span class="local-ai-spec-sub">
-                      {language.t("settings.localAi.hardware.cpuCores", { count: hw().cpuCores })}
+                    <span class="local-ai-spec-value">
+                      {hw().cpuName} · {hw().cpuCores}T
                     </span>
                   </div>
                   <div class="local-ai-spec-item">
@@ -807,7 +869,6 @@ export const SettingsLocalAi: Component<{
                     <span class="local-ai-spec-value">
                       {hw().diskFreeBytes > 0 ? formatBytesGiB(hw().diskFreeBytes) : "—"}
                     </span>
-                    <span class="local-ai-spec-sub">{hw().diskPath}</span>
                   </div>
                 </div>
               )}
@@ -821,17 +882,7 @@ export const SettingsLocalAi: Component<{
                   <Icon name="models" size="small" />
                   <span class="local-ai-card-title">{language.t("settings.localAi.installed.title")}</span>
                   <Badge>{downloadedModels().length}</Badge>
-                  <Show when={configuredModel()}>
-                    {(active) => (
-                      <Badge variant="accent">
-                        {language.t("settings.localAi.installed.defaultBadge", {
-                          model: `${active().providerID}/${active().modelID}`,
-                        })}
-                      </Badge>
-                    )}
-                  </Show>
                 </div>
-                <p class="local-ai-card-desc">{language.t("settings.localAi.installed.description")}</p>
               </div>
               <div class="local-ai-model-actions">
                 <Show when={platform.openFilePathPickerDialog}>
@@ -852,50 +903,6 @@ export const SettingsLocalAi: Component<{
               when={downloadedModels().length > 0}
               fallback={<p class="local-ai-card-desc">{language.t("settings.localAi.installed.empty")}</p>}
             >
-              <div class="local-ai-installed-picker-row">
-                <select
-                  class="local-ai-installed-select"
-                  value={selectedDownloadedKey()}
-                  onChange={(event) => setSelectedDownloadedKey(event.currentTarget.value)}
-                >
-                  <For each={downloadedModels()}>
-                    {(item) => (
-                      <option value={item.key}>
-                        [{downloadedSourceLabel(item.source, item.providerName)}] {item.label}
-                        {item.sizeBytes ? ` (${formatBytesGiB(item.sizeBytes)})` : ""}
-                      </option>
-                    )}
-                  </For>
-                </select>
-                <Show when={selectedDownloadedModel()}>
-                  {(picked) => (
-                    <div class="local-ai-model-actions">
-                      <Button
-                        size="small"
-                        variant="contrast"
-                        icon="arrow-right"
-                        disabled={taskBusy() || activatingKey() !== undefined}
-                        onClick={() => void activateDownloadedSelection(picked())}
-                      >
-                        {picked().source === "gguf"
-                          ? language.t("settings.localAi.installed.importAndUse")
-                          : language.t("settings.localAi.action.useInChat")}
-                      </Button>
-                      <Show when={picked().providerID && picked().modelID}>
-                        <Button
-                          size="small"
-                          variant="neutral"
-                          disabled={syncingProvider() !== undefined || taskBusy()}
-                          onClick={() => void setDefaultForDownloaded(picked())}
-                        >
-                          {language.t("settings.localAi.action.setDefault")}
-                        </Button>
-                      </Show>
-                    </div>
-                  )}
-                </Show>
-              </div>
-
               <div class="local-ai-installed-list">
                 <For each={downloadedModels()}>
                   {(item) => {
@@ -1013,41 +1020,14 @@ export const SettingsLocalAi: Component<{
                 <div class="local-ai-card-header">
                   <div class="local-ai-card-lead">
                     <div class="local-ai-card-title-row">
-                      <Badge>{language.t("settings.localAi.topPick.badge")}</Badge>
+                      <Badge variant="accent">{language.t("settings.localAi.topPick.badge")}</Badge>
                       <span class="local-ai-card-title">{pick().entry.name}</span>
                       <span class="local-ai-tag-mono">{pick().entry.quantization}</span>
-                      <Show when={pick().entry.hfRepo}>
-                        {(repo) => (
-                          <ExternalLink
-                            class="text-11-regular text-v2-text-text-accent hover:underline"
-                            href={`https://huggingface.co/${repo()}`}
-                          >
-                            HuggingFace ↗
-                          </ExternalLink>
-                        )}
-                      </Show>
-                    </div>
-                    <p class="local-ai-card-desc">{modelSummary(pick())}</p>
-                    <div class="local-ai-badges mt-1">
                       <Badge>{language.t(fitLabelKey(pick().fit))}</Badge>
-                      <Badge>{language.t(modeLabelKey(pick().executionMode))}</Badge>
-                      <Show when={pick().estimatedTps && pick().estimatedTps! > 0}>
-                        <Badge>~{pick().estimatedTps} tok/s</Badge>
-                      </Show>
-                      <Badge>~{formatBytesGiB(pick().entry.downloadBytes)}</Badge>
-                      <Badge>↓ {formatDownloadCount(pick().entry.downloads)}</Badge>
-                      <Show when={pick().entry.isMoe}>
-                        <Badge>
-                          MoE {pick().entry.activeParamsB}B act.
-                        </Badge>
-                      </Show>
-                      <Show when={pick().entry.capabilities.tools}>
-                        <Badge>Tools</Badge>
-                      </Show>
-                      <Show when={pick().entry.capabilities.coding}>
-                        <Badge>{language.t("settings.localAi.badge.coding")}</Badge>
-                      </Show>
                     </div>
+                    <p class="local-ai-card-desc">
+                      {modelSummary(pick())} · {modelSpecLine(pick())}
+                    </p>
                   </div>
                   <div class="local-ai-model-actions">
                     <Show
@@ -1079,54 +1059,39 @@ export const SettingsLocalAi: Component<{
             )}
           </Show>
 
-          <div class="settings-section" data-settings-target="settings-local-ai-runtimes">
-            <h3 class="settings-section-title">{language.t("settings.localAi.runtimes.title")}</h3>
-            <div class="local-ai-runtime-grid">
-              <div class="local-ai-card">
-                <div class="local-ai-card-header">
-                  <div class="local-ai-card-title-row">
-                    <Icon name="server" size="small" />
-                    <span class="local-ai-card-title">Ollama</span>
-                    <Show when={probe()}>
-                      {(rt) => (
-                        <Badge>
-                          {rt().ollama.status === "running"
-                            ? `${language.t("settings.localAi.runtime.running")}${rt().ollama.version ? ` v${rt().ollama.version}` : ""}`
-                            : language.t(
-                                rt().ollama.status === "stopped"
-                                  ? "settings.localAi.runtime.stopped"
-                                  : "settings.localAi.runtime.notInstalled",
-                              )}
-                        </Badge>
-                      )}
-                    </Show>
-                  </div>
-                  <ExternalLink class="text-11-regular text-v2-text-text-muted hover:underline" href="https://ollama.com">
-                    ollama.com
-                  </ExternalLink>
-                </div>
-
-                <div class="local-ai-url-row">
-                  <TextInput
-                    class="local-ai-url-input"
-                    appearance="small"
-                    surface="base"
-                    value={ollamaUrl()}
-                    onInput={(e) => setOllamaUrl(e.currentTarget.value)}
-                    placeholder={DEFAULT_OLLAMA_ORIGIN}
-                  />
-                  <Button
-                    size="small"
-                    variant="neutral"
-                    disabled={syncingProvider() === "ollama" || scanning()}
-                    onClick={() =>
-                      void syncProviderIntoLarpCode("ollama", ollamaUrl()).then(() => scanSystem())
-                    }
-                  >
-                    {language.t("settings.localAi.action.connect")}
-                  </Button>
-                </div>
-
+          <div class="local-ai-card" data-settings-target="settings-local-ai-runtimes">
+            <div class="local-ai-card-header">
+              <div class="local-ai-card-title-row">
+                <Icon name="server" size="small" />
+                <span class="local-ai-card-title">{language.t("settings.localAi.runtimes.title")}</span>
+                <Show when={probe()}>
+                  {(rt) => (
+                    <>
+                      <Badge>
+                        Ollama:{" "}
+                        {rt().ollama.status === "running"
+                          ? language.t("settings.localAi.runtime.running")
+                          : language.t(
+                              rt().ollama.status === "stopped"
+                                ? "settings.localAi.runtime.stopped"
+                                : "settings.localAi.runtime.notInstalled",
+                            )}
+                      </Badge>
+                      <Badge>
+                        LM Studio:{" "}
+                        {language.t(
+                          rt().lmstudio.status === "running"
+                            ? "settings.localAi.runtime.running"
+                            : rt().lmstudio.status === "stopped"
+                              ? "settings.localAi.runtime.stopped"
+                              : "settings.localAi.runtime.notInstalled",
+                        )}
+                      </Badge>
+                    </>
+                  )}
+                </Show>
+              </div>
+              <div class="local-ai-model-actions">
                 <Show when={probe()?.ollama.status !== "running"}>
                   <Button
                     size="small"
@@ -1142,80 +1107,40 @@ export const SettingsLocalAi: Component<{
                     )}
                   </Button>
                 </Show>
-
-                <Show when={(probe()?.ollama.models.length ?? 0) > 0}>
-                  <div class="local-ai-installed-list">
-                    <For each={probe()?.ollama.models ?? []}>
-                      {(item) => (
-                        <div class="local-ai-installed-item">
-                          <div class="flex min-w-0 flex-col gap-0.5">
-                            <span class="text-12-medium text-v2-text-text-strong truncate">{item.name}</span>
-                            <span class="text-11-regular text-v2-text-text-muted">
-                              {formatBytesGiB(item.sizeBytes)}
-                              <Show when={item.parameterSize}> · {item.parameterSize}</Show>
-                              <Show when={item.quantization}> · {item.quantization}</Show>
-                              <Show when={larpRegisteredIds().has(item.name)}>
-                                {" "}
-                                · {language.t("settings.localAi.runtime.connectedToApp")}
-                              </Show>
-                            </span>
-                          </div>
-                          <div class="local-ai-model-actions">
-                            <Button
-                              size="small"
-                              variant="neutral"
-                              onClick={() => void activateModelInChat("ollama", item.name)}
-                            >
-                              {language.t("settings.localAi.action.useInChat")}
-                            </Button>
-                            <Button
-                              size="small"
-                              variant="ghost-muted"
-                              onClick={() => void setAsDefaultModel("ollama", item.name)}
-                            >
-                              {language.t("settings.localAi.action.setDefault")}
-                            </Button>
-                            <Button
-                              size="small"
-                              variant="ghost-muted"
-                              icon="trash"
-                              disabled={deletingTag() === item.name || taskBusy()}
-                              aria-label={language.t("common.delete")}
-                              onClick={() => void handleDeleteModel(item.name)}
-                            />
-                          </div>
-                        </div>
-                      )}
-                    </For>
-                  </div>
-                </Show>
+                <Button
+                  size="small"
+                  variant="ghost"
+                  onClick={() => setRuntimesOpen((prev) => !prev)}
+                >
+                  {language.t(runtimesOpen() ? "settings.localAi.runtimes.hideConfig" : "settings.localAi.runtimes.configure")}
+                </Button>
               </div>
+            </div>
 
-              <div class="local-ai-card">
-                <div class="local-ai-card-header">
-                  <div class="local-ai-card-title-row">
-                    <Icon name="server" size="small" />
-                    <span class="local-ai-card-title">LM Studio</span>
-                    <Show when={probe()}>
-                      {(rt) => (
-                        <Badge>
-                          {language.t(
-                            rt().lmstudio.status === "running"
-                              ? "settings.localAi.runtime.running"
-                              : rt().lmstudio.status === "stopped"
-                                ? "settings.localAi.runtime.stopped"
-                                : "settings.localAi.runtime.notInstalled",
-                          )}
-                        </Badge>
-                      )}
-                    </Show>
-                  </div>
-                  <ExternalLink class="text-11-regular text-v2-text-text-muted hover:underline" href="https://lmstudio.ai">
-                    lmstudio.ai
-                  </ExternalLink>
+            <Show when={runtimesOpen()}>
+              <div class="local-ai-runtime-grid pt-1">
+                <div class="local-ai-url-row">
+                  <span class="text-12-medium text-v2-text-text-base shrink-0">Ollama</span>
+                  <TextInput
+                    class="local-ai-url-input"
+                    appearance="small"
+                    surface="base"
+                    value={ollamaUrl()}
+                    onInput={(e) => setOllamaUrl(e.currentTarget.value)}
+                    placeholder={DEFAULT_OLLAMA_ORIGIN}
+                  />
+                  <Button
+                    size="small"
+                    variant="neutral"
+                    disabled={syncingProvider() === "ollama" || scanning()}
+                    onClick={() => void syncProviderIntoLarpCode("ollama", ollamaUrl()).then(() => scanSystem())}
+                  >
+                    {language.t("settings.localAi.action.connect")}
+                  </Button>
                 </div>
 
                 <div class="local-ai-url-row">
+                  <span class="text-12-medium text-v2-text-text-base shrink-0">LM Studio</span>
                   <TextInput
                     class="local-ai-url-input"
                     appearance="small"
@@ -1228,54 +1153,13 @@ export const SettingsLocalAi: Component<{
                     size="small"
                     variant="neutral"
                     disabled={syncingProvider() === "lmstudio" || scanning()}
-                    onClick={() =>
-                      void syncProviderIntoLarpCode("lmstudio", lmstudioUrl()).then(() => scanSystem())
-                    }
+                    onClick={() => void syncProviderIntoLarpCode("lmstudio", lmstudioUrl()).then(() => scanSystem())}
                   >
                     {language.t("settings.localAi.action.connect")}
                   </Button>
                 </div>
-
-                <p class="local-ai-card-desc">
-                  {language.t(
-                    probe()?.lmstudio.status === "running"
-                      ? "settings.localAi.lmstudio.runningHint"
-                      : "settings.localAi.lmstudio.idleHint",
-                  )}
-                </p>
-
-                <Show when={(probe()?.lmstudio.models.length ?? 0) > 0}>
-                  <div class="local-ai-installed-list">
-                    <For each={probe()?.lmstudio.models ?? []}>
-                      {(item) => (
-                        <div class="local-ai-installed-item">
-                          <div class="flex min-w-0 flex-col gap-0.5">
-                            <span class="text-12-medium text-v2-text-text-strong truncate">{item.name}</span>
-                            <span class="text-11-regular text-v2-text-text-muted">{item.id}</span>
-                          </div>
-                          <div class="local-ai-model-actions">
-                            <Button
-                              size="small"
-                              variant="neutral"
-                              onClick={() => void activateModelInChat("lmstudio", item.id)}
-                            >
-                              {language.t("settings.localAi.action.useInChat")}
-                            </Button>
-                            <Button
-                              size="small"
-                              variant="ghost-muted"
-                              onClick={() => void setAsDefaultModel("lmstudio", item.id)}
-                            >
-                              {language.t("settings.localAi.action.setDefault")}
-                            </Button>
-                          </div>
-                        </div>
-                      )}
-                    </For>
-                  </div>
-                </Show>
               </div>
-            </div>
+            </Show>
           </div>
 
           <div class="settings-section" data-settings-target="settings-local-ai-catalog">
@@ -1377,38 +1261,7 @@ export const SettingsLocalAi: Component<{
                           )}
                         </Show>
                       </div>
-                      <p class="local-ai-card-desc">{modelSummary(item)}</p>
-                      <div class="local-ai-badges">
-                        <Badge>{formatBytesGiB(item.entry.downloadBytes)}</Badge>
-                        <Badge>{language.t(modeLabelKey(item.executionMode))}</Badge>
-                        <Show when={item.estimatedTps && item.estimatedTps > 0}>
-                          <Badge>~{item.estimatedTps} tok/s</Badge>
-                        </Show>
-                        <Show when={item.utilizationPct !== undefined && item.utilizationPct <= 120}>
-                          <Badge>{item.utilizationPct}% mem</Badge>
-                        </Show>
-                        <Badge>
-                          {language.t("settings.localAi.vramNeeded", {
-                            size: formatBytesGiB(item.entry.requiredVramBytes),
-                          })}
-                        </Badge>
-                        <Badge>↓ {formatDownloadCount(item.entry.downloads)}</Badge>
-                        <Show when={item.entry.isMoe}>
-                          <Badge>MoE {item.entry.activeParamsB}B</Badge>
-                        </Show>
-                        <Show when={!item.hasDiskSpace}>
-                          <Badge>{language.t("settings.localAi.badge.lowDisk")}</Badge>
-                        </Show>
-                        <Show when={item.entry.capabilities.tools}>
-                          <Badge>Tools</Badge>
-                        </Show>
-                        <Show when={item.entry.capabilities.reasoning}>
-                          <Badge>Reasoning</Badge>
-                        </Show>
-                        <Show when={item.entry.capabilities.vision}>
-                          <Badge>Vision</Badge>
-                        </Show>
-                      </div>
+                      <p class="local-ai-card-desc local-ai-spec-meta">{modelSpecLine(item)}</p>
                     </div>
 
                     <div class="local-ai-model-actions">

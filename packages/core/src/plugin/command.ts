@@ -7,6 +7,7 @@ import { Location } from "../location.js"
 import { Mcp } from "../mcp/index.js"
 import PROMPT_INITIALIZE from "./command/initialize.txt"
 import PROMPT_REVIEW from "./command/review.txt"
+import PROMPT_SETUP from "./command/setup.txt"
 
 export const Plugin = define({
   id: "opencode.command",
@@ -48,6 +49,19 @@ export const Plugin = define({
               ...input.prompt,
               sessionID: input.sessionID,
               text: append(PROMPT_REVIEW.replace("${path}", location.project.directory), input.prompt.text),
+              delivery: input.delivery,
+            })
+            .pipe(Effect.asVoid),
+      })
+      editor.add({
+        name: "setup",
+        description: "guided interview to configure the active bot's role, instructions, and memory",
+        execute: (input) =>
+          ctx.session
+            .prompt({
+              ...input.prompt,
+              sessionID: input.sessionID,
+              text: append(PROMPT_SETUP, input.prompt.text),
               delivery: input.delivery,
             })
             .pipe(Effect.asVoid),

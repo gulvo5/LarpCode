@@ -87,8 +87,10 @@ export function extractWebsiteFromAssistantText(
   streaming = false,
 ): ExtractedWebsite | undefined {
   if (!text || !text.includes("<")) return undefined
+  if (!text.includes("```") && !RAW_HTML_DOC_RE.test(text)) return undefined
 
   let htmlCandidate: string | undefined
+  let candidateIsWidget = false
   const extraCss: string[] = []
   const extraJs: string[] = []
 
@@ -99,12 +101,24 @@ export function extractWebsiteFromAssistantText(
     if (!body) continue
 
     if (lang === "html" || lang === "htm") {
-      if (looksRenderableHtml(body)) htmlCandidate = body
+      if (looksRenderableHtml(body)) {
+        htmlCandidate = body
+        candidateIsWidget = false
+      }
+      continue
+    }
+
+    if (lang === "widget" || lang === "html-widget" || lang === "interactive" || lang === "card") {
+      if (looksRenderableHtml(body)) {
+        htmlCandidate = body
+        candidateIsWidget = true
+      }
       continue
     }
 
     if (!lang && looksRenderableHtml(body) && (/<!DOCTYPE\s+html/i.test(body) || /<html\b/i.test(body))) {
       htmlCandidate = body
+      candidateIsWidget = false
       continue
     }
 
@@ -130,7 +144,8 @@ export function extractWebsiteFromAssistantText(
   // Skip combining redundant style/script if HTML already contains its own closing tags and same blocks inline
   const cssToInject = extraCss.filter((snippet) => !htmlCandidate.includes(snippet))
   const jsToInject = extraJs.filter((snippet) => !htmlCandidate.includes(snippet))
-  const parsedTitle = cleanTitle(TITLE_TAG_RE.exec(htmlCandidate)?.[1], "Generated Website")
+  const defaultTitle = candidateIsWidget ? "Interactive Widget" : "Generated Website"
+  const parsedTitle = cleanTitle(TITLE_TAG_RE.exec(htmlCandidate)?.[1], defaultTitle)
   const fullHtml = wrapHtmlDocument(htmlCandidate, cssToInject, jsToInject, parsedTitle)
   const slug = slugifyUrlSegment(parsedTitle)
 

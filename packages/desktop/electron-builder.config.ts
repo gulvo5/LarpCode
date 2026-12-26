@@ -128,11 +128,6 @@ const getBase = (appId: string): Configuration => {
         to: "cli-tools/qodercli",
         filter: ["**/*"],
       },
-      {
-        from: "../core/node_modules/@google/gemini-cli",
-        to: "cli-tools/gemini-cli",
-        filter: ["**/*", "!bundle/sandbox-macos-*.sb"],
-      },
       ...(target.os === "win32" && target.cpu === "x64"
         ? [
             {

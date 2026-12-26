@@ -67,7 +67,7 @@ export const GooglePlugin = define({
           clientSecretEnvNames: ["GOOGLE_OAUTH_CLIENT_SECRET"],
           savedClient: () => remembered.client,
           clientIdDescription:
-            "Create a Desktop app OAuth 2.0 Client in https://console.cloud.google.com/apis/credentials (enable Generative Language API) and paste client_secret.json or '<ClientID> <ClientSecret>'. Or bake secrets into GitHub Actions (GOOGLE_OAUTH_CLIENT_ID + GOOGLE_OAUTH_CLIENT_SECRET) for 1-click sign-in.",
+            "For personal Google accounts (Free / AI Pro / AI Ultra), use Google Gemini (Antigravity) from the Popular list instead. For Google Cloud API quota projects, create a Desktop OAuth Client in Google Cloud Console and paste client_secret.json or '<ClientID> <ClientSecret>'.",
           clientSecretDescription:
             "Optional if you pasted client_secret.json, '<ClientID> <ClientSecret>', or configured GOOGLE_OAUTH_CLIENT_SECRET.",
           extraFields: [

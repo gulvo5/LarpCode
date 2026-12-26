@@ -1,12 +1,12 @@
 [data-component="text-shimmer"] {
   --text-shimmer-step: 45ms;
-  --text-shimmer-duration: 1200ms;
+  --text-shimmer-duration: var(--shimmer-dur, 2000ms);
   --text-shimmer-swap: 220ms;
   --text-shimmer-index: 0;
-  --text-shimmer-spread: 5.2ch;
+  --text-shimmer-spread: 6ch;
   --text-shimmer-gutter: calc(var(--text-shimmer-spread) + 1ch);
-  --text-shimmer-base-color: var(--text-weak);
-  --text-shimmer-peak-color: var(--text-strong);
+  --text-shimmer-base-color: var(--shimmer-base, var(--v2-text-text-muted, var(--text-weak)));
+  --text-shimmer-peak-color: var(--shimmer-highlight, var(--v2-text-text-strong, var(--text-strong)));
 
   display: inline-flex;
   align-items: baseline;

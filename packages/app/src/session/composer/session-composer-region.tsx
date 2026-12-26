@@ -29,6 +29,7 @@ export function SessionComposerRegion(props: {
   above?: JSX.Element
   composer: JSX.Element
   subagent: JSX.Element
+  below?: JSX.Element
 }) {
   const controller = props.controller
   const settings = useSettings()
@@ -108,6 +109,7 @@ export function SessionComposerRegion(props: {
             )}
           </ComposerMorph>
           <Show when={controller.showComposer() && controller.child()}>{props.subagent}</Show>
+          {props.below}
         </div>
       </div>
     </div>

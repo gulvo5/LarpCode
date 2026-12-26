@@ -305,6 +305,63 @@ import type {
   ExperimentalMachineAddOutput,
   ExperimentalMachineRemoveInput,
   ExperimentalMachineRemoveOutput,
+  ExperimentalBotListOutput,
+  ExperimentalBotPresetsOutput,
+  ExperimentalBotCreateInput,
+  ExperimentalBotCreateOutput,
+  ExperimentalBotUpdateInput,
+  ExperimentalBotUpdateOutput,
+  ExperimentalBotRemoveInput,
+  ExperimentalBotRemoveOutput,
+  ExperimentalBotInstallPresetInput,
+  ExperimentalBotInstallPresetOutput,
+  ExperimentalBotInstallTeamOutput,
+  ExperimentalBotTeamMemoryGetOutput,
+  ExperimentalBotTeamMemorySetInput,
+  ExperimentalBotTeamMemorySetOutput,
+  ExperimentalBotExportYamlOutput,
+  ExperimentalBotImportYamlInput,
+  ExperimentalBotImportYamlOutput,
+  ExperimentalBotGroupSetInput,
+  ExperimentalBotGroupSetOutput,
+  ExperimentalBotReactInput,
+  ExperimentalBotReactOutput,
+  ExperimentalBotTtsInput,
+  ExperimentalBotTtsOutput,
+  ExperimentalBotTtsVoicesInput,
+  ExperimentalBotTtsVoicesOutput,
+  ExperimentalBotLocalTtsStatusInput,
+  ExperimentalBotLocalTtsStatusOutput,
+  ExperimentalBotLocalTtsInstallInput,
+  ExperimentalBotLocalTtsInstallOutput,
+  ExperimentalBotLocalTtsConfigInput,
+  ExperimentalBotLocalTtsConfigOutput,
+  ExperimentalBotLocalTtsRemoveInput,
+  ExperimentalBotLocalTtsRemoveOutput,
+  ExperimentalBotGroupCreateInput,
+  ExperimentalBotGroupCreateOutput,
+  ExperimentalBotGroupPromptInput,
+  ExperimentalBotGroupPromptOutput,
+  ExperimentalBotThreadInput,
+  ExperimentalBotThreadOutput,
+  ExperimentalProjectBackupInput,
+  ExperimentalProjectBackupOutput,
+  ExperimentalSkillCatalogInput,
+  ExperimentalSkillCatalogOutput,
+  ExperimentalSkillInstallInput,
+  ExperimentalSkillInstallOutput,
+  ExperimentalSkillRemoveInput,
+  ExperimentalSkillRemoveOutput,
+  ExperimentalCollabStateInput,
+  ExperimentalCollabStateOutput,
+  ExperimentalCollabCreateInput,
+  ExperimentalCollabCreateOutput,
+  ExperimentalCollabJoinInput,
+  ExperimentalCollabJoinOutput,
+  ExperimentalCollabPresenceInput,
+  ExperimentalCollabPresenceOutput,
+  ExperimentalCollabLeaveInput,
+  ExperimentalCollabLeaveOutput,
   ExperimentalLocalUsageLocalOutput,
   ExperimentalLocalUsageExportOutput,
   ExperimentalLocalUsageResetInput,
@@ -527,6 +584,7 @@ export function make(options: ClientOptions) {
           {
             method: "GET",
             path: `/auth/connect/${encodeURIComponent(input.code)}`,
+            query: { redirect: input["redirect"] },
             successStatus: 200,
             declaredStatuses: [400, 401],
             empty: false,
@@ -2009,6 +2067,479 @@ export function make(options: ClientOptions) {
             },
             requestOptions,
           ),
+      },
+      bot: {
+        list: (requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalBotListOutput }>(
+            {
+              method: "GET",
+              path: `/api/experimental/bot`,
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        presets: (requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalBotPresetsOutput }>(
+            {
+              method: "GET",
+              path: `/api/experimental/bot/preset`,
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        create: (input: ExperimentalBotCreateInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalBotCreateOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/bot`,
+              body: {
+                id: input["id"],
+                name: input["name"],
+                handle: input["handle"],
+                role: input["role"],
+                description: input["description"],
+                instructions: input["instructions"],
+                model: input["model"],
+                color: input["color"],
+                avatar: input["avatar"],
+                mood: input["mood"],
+                voice: input["voice"],
+                permissionMode: input["permissionMode"],
+                mode: input["mode"],
+                chiefOfStaff: input["chiefOfStaff"],
+                memory: input["memory"],
+                presetID: input["presetID"],
+                steps: input["steps"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        update: (input: ExperimentalBotUpdateInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalBotUpdateOutput }>(
+            {
+              method: "PATCH",
+              path: `/api/experimental/bot/${encodeURIComponent(input.botID)}`,
+              body: {
+                name: input["name"],
+                handle: input["handle"],
+                role: input["role"],
+                description: input["description"],
+                instructions: input["instructions"],
+                model: input["model"],
+                clearModel: input["clearModel"],
+                color: input["color"],
+                avatar: input["avatar"],
+                mood: input["mood"],
+                voice: input["voice"],
+                clearVoice: input["clearVoice"],
+                permissionMode: input["permissionMode"],
+                mode: input["mode"],
+                chiefOfStaff: input["chiefOfStaff"],
+                memory: input["memory"],
+                steps: input["steps"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        remove: (input: ExperimentalBotRemoveInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalBotRemoveOutput>(
+            {
+              method: "DELETE",
+              path: `/api/experimental/bot/${encodeURIComponent(input.botID)}`,
+              successStatus: 204,
+              declaredStatuses: [400, 401, 404],
+              empty: true,
+            },
+            requestOptions,
+          ),
+        installPreset: (input: ExperimentalBotInstallPresetInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalBotInstallPresetOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/bot/preset/${encodeURIComponent(input.presetID)}`,
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        installTeam: (requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalBotInstallTeamOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/bot/team`,
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        teamMemoryGet: (requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalBotTeamMemoryGetOutput }>(
+            {
+              method: "GET",
+              path: `/api/experimental/bot/team-memory`,
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        teamMemorySet: (input: ExperimentalBotTeamMemorySetInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalBotTeamMemorySetOutput }>(
+            {
+              method: "PUT",
+              path: `/api/experimental/bot/team-memory`,
+              body: { content: input["content"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        exportYaml: (requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalBotExportYamlOutput }>(
+            {
+              method: "GET",
+              path: `/api/experimental/bot/yaml`,
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        importYaml: (input: ExperimentalBotImportYamlInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalBotImportYamlOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/bot/yaml`,
+              body: { yaml: input["yaml"], mode: input["mode"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        groupSet: (input: ExperimentalBotGroupSetInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalBotGroupSetOutput }>(
+            {
+              method: "PUT",
+              path: `/api/experimental/bot/group`,
+              body: {
+                sessionID: input["sessionID"],
+                name: input["name"],
+                mode: input["mode"],
+                members: input["members"],
+                paused: input["paused"],
+                addMember: input["addMember"],
+                removeMember: input["removeMember"],
+                pauseBot: input["pauseBot"],
+                resumeBot: input["resumeBot"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        react: (input: ExperimentalBotReactInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalBotReactOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/bot/react`,
+              body: {
+                sessionID: input["sessionID"],
+                messageID: input["messageID"],
+                emoji: input["emoji"],
+                author: input["author"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        tts: (input: ExperimentalBotTtsInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalBotTtsOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/bot/tts`,
+              body: { text: input["text"], botID: input["botID"], voiceConfig: input["voiceConfig"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        ttsVoices: (input: ExperimentalBotTtsVoicesInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalBotTtsVoicesOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/bot/tts/voices`,
+              body: {
+                engine: input["engine"],
+                botID: input["botID"],
+                endpoint: input["endpoint"],
+                apiKey: input["apiKey"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        localTtsStatus: (input?: ExperimentalBotLocalTtsStatusInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalBotLocalTtsStatusOutput }>(
+            {
+              method: "GET",
+              path: `/api/experimental/bot/tts/local/status`,
+              query: { extended: input?.["extended"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        localTtsInstall: (input: ExperimentalBotLocalTtsInstallInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalBotLocalTtsInstallOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/bot/tts/local/install`,
+              body: {
+                mode: input["mode"],
+                modelID: input["modelID"],
+                autoConfigureBots: input["autoConfigureBots"],
+                overwriteCloudBots: input["overwriteCloudBots"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        localTtsConfig: (input?: ExperimentalBotLocalTtsConfigInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalBotLocalTtsConfigOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/bot/tts/local/config`,
+              body: {
+                autoDownload: input?.["autoDownload"],
+                defaultVoice: input?.["defaultVoice"],
+                applyToBots: input?.["applyToBots"],
+                overwriteCloudBots: input?.["overwriteCloudBots"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        localTtsRemove: (input: ExperimentalBotLocalTtsRemoveInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalBotLocalTtsRemoveOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/bot/tts/local/remove`,
+              body: { modelID: input["modelID"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        groupCreate: (input: ExperimentalBotGroupCreateInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalBotGroupCreateOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/bot/group/create`,
+              body: {
+                directory: input["directory"],
+                name: input["name"],
+                mode: input["mode"],
+                members: input["members"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        groupPrompt: (input: ExperimentalBotGroupPromptInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalBotGroupPromptOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/bot/group/prompt`,
+              body: {
+                sessionID: input["sessionID"],
+                text: input["text"],
+                bots: input["bots"],
+                author: input["author"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        thread: (input: ExperimentalBotThreadInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalBotThreadOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/bot/thread`,
+              body: {
+                parentSessionID: input["parentSessionID"],
+                botID: input["botID"],
+                createIfMissing: input["createIfMissing"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+      },
+      project: {
+        backup: (input?: ExperimentalProjectBackupInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalProjectBackupOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/project/backup`,
+              query: { location: input?.["location"] },
+              body: { directory: input?.["directory"], label: input?.["label"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+      },
+      skill: {
+        catalog: (input?: ExperimentalSkillCatalogInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalSkillCatalogOutput>(
+            {
+              method: "GET",
+              path: `/api/experimental/skill/catalog`,
+              query: { location: input?.["location"], q: input?.["q"], registry: input?.["registry"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ),
+        install: (input: ExperimentalSkillInstallInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalSkillInstallOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/skill/install`,
+              query: { location: input["location"] },
+              body: {
+                id: input["id"],
+                source: input["source"],
+                skillId: input["skillId"],
+                name: input["name"],
+                scope: input["scope"],
+                rawUrl: input["rawUrl"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        remove: (input: ExperimentalSkillRemoveInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalSkillRemoveOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/skill/remove`,
+              query: { location: input["location"] },
+              body: { id: input["id"], path: input["path"] },
+              successStatus: 204,
+              declaredStatuses: [400, 401],
+              empty: true,
+            },
+            requestOptions,
+          ),
+      },
+      collab: {
+        state: (input: ExperimentalCollabStateInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalCollabStateOutput }>(
+            {
+              method: "GET",
+              path: `/api/experimental/collab/${encodeURIComponent(input.sessionID)}`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        create: (input: ExperimentalCollabCreateInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalCollabCreateOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/collab/create`,
+              body: { sessionID: input["sessionID"], hostName: input["hostName"], hostColor: input["hostColor"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        join: (input: ExperimentalCollabJoinInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalCollabJoinOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/collab/join`,
+              body: {
+                sessionID: input["sessionID"],
+                roomId: input["roomId"],
+                name: input["name"],
+                color: input["color"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        presence: (input: ExperimentalCollabPresenceInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalCollabPresenceOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/collab/presence`,
+              body: {
+                sessionID: input["sessionID"],
+                participantId: input["participantId"],
+                typing: input["typing"],
+                name: input["name"],
+                color: input["color"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        leave: (input: ExperimentalCollabLeaveInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalCollabLeaveOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/collab/leave`,
+              body: { sessionID: input["sessionID"], participantId: input["participantId"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
       },
       localUsage: {
         local: (requestOptions?: RequestOptions) =>

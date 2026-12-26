@@ -45,6 +45,8 @@ import { SessionHeaderSeparator } from "./header/separator"
 import { createSessionHeaderFit } from "./header/fit"
 import { SessionWorkingIndicator } from "./header/session-working-indicator"
 import { CollapsedSidebarToggleSpace } from "@/shell/sidebar-toggle"
+import { BotThreadTabs } from "@/bots/bot-thread-tabs"
+import { CollabHeaderControl } from "@/collab/header-badge"
 import "./session-identity-header.css"
 
 const SessionHeaderCollapse = createContext<() => number>(() => 0)
@@ -633,6 +635,7 @@ export function SessionIdentityHeader(props: { sessionID: string; session?: Sess
       <SessionTitleHeader>
         <SessionHeaderLayout
           title={title()}
+          actions={() => <CollabHeaderControl sessionID={props.sessionID} />}
           location={
             <>
               <SessionLocation
@@ -668,6 +671,7 @@ export function SessionIdentityHeader(props: { sessionID: string; session?: Sess
             )}
           </Show>
         </SessionHeaderLayout>
+        <BotThreadTabs sessionID={props.sessionID} session={props.session} />
       </SessionTitleHeader>
     </Show>
   )

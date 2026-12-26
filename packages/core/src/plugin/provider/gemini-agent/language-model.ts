@@ -25,7 +25,7 @@ export class Model implements LanguageModelV3 {
   ) {}
 
   async doGenerate(_options: LanguageModelV3CallOptions): Promise<never> {
-    throw new Error("Google Gemini CLI models only support streaming")
+    throw new Error("Google Gemini Antigravity models only support streaming")
   }
 
   async doStream(options: LanguageModelV3CallOptions): Promise<LanguageModelV3StreamResult> {
@@ -34,6 +34,7 @@ export class Model implements LanguageModelV3 {
     const headers = options.headers ?? {}
     const sessionID = headers[GeminiSessionHooks.SESSION_HEADER]
     const kind = headers[GeminiSessionHooks.REQUEST_KIND_HEADER]
+    const variant = headers[GeminiSessionHooks.VARIANT_HEADER]
     let cancelled = false
     let task: Promise<void> | undefined
 
@@ -46,6 +47,7 @@ export class Model implements LanguageModelV3 {
               sessionID,
               kind,
               modelId: this.modelId,
+              ...(variant ? { variant } : {}),
               prompt: options.prompt,
               emit: (part) => {
                 if (!cancelled) controller.enqueue(part)

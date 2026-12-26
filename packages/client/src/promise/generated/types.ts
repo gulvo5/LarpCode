@@ -320,6 +320,8 @@ export type FormWhen1 = { key: string; op: "eq" | "neq"; value: string | number 
 
 export type FormValue1 = string | number | boolean | Array<string>
 
+export type CollabRole = "host" | "guest"
+
 export type SessionStatus =
   | { type: "idle" }
   | {
@@ -431,6 +433,65 @@ export type MachineInfo = {
 }
 
 export type MachineReach = { type: "url"; url: string }
+
+export type BotAvatarShape =
+  | "controller"
+  | "barbell"
+  | "mug"
+  | "lightbulb"
+  | "chat"
+  | "sprout"
+  | "watering-can"
+  | "antenna"
+  | "cat"
+  | "owl"
+  | "rocket"
+  | "crown"
+  | "ghost"
+  | "fox"
+  | "alien"
+  | "knight"
+
+export type BotAvatarMood = "neutral" | "happy" | "curious" | "cool" | "hyped" | "love" | "sleepy"
+
+export type BotVoiceEngine = "system" | "local" | "openai" | "elevenlabs" | "fish" | "grok" | "chatterbox"
+
+export type BotPermissionPreset = "supervised" | "edits" | "auto" | "full"
+
+export type BotMode = "all" | "subagent" | "primary"
+
+export type BotCategory = "everyday" | "work" | "writing" | "personal"
+
+export type BotGroupMode = "mentions" | "round-robin" | "chief"
+
+export type BotReactionEmoji = "👍" | "👎" | "❤️" | "😂" | "🎉" | "👀"
+
+export type BotLocalTtsInstallPhase =
+  | "idle"
+  | "downloading_runtime"
+  | "extracting_runtime"
+  | "downloading_model"
+  | "configuring_bots"
+  | "ready"
+  | "error"
+
+export type BotLocalVoiceModel = {
+  id: string
+  name: string
+  language: string
+  languageLabel: string
+  gender: "female" | "male" | "multi"
+  quality: "high" | "medium" | "low"
+  sizeBytes: number
+  onnxPath: string
+  jsonPath: string
+  recommended: boolean
+  speakers: number
+  description: string
+  installed: boolean
+}
+
+export type SkillCatalogRegistry = "skills.sh" | "anthropic" | "vercel" | "community"
 
 export type UsageLocalCounters = {
   sessions: number
@@ -1113,6 +1174,16 @@ export type FormMultiselectField1 = {
 
 export type FormAnswer1 = { [x: string]: FormValue1 }
 
+export type CollabParticipant = {
+  id: string
+  name: string
+  color: string
+  role: CollabRole
+  typing?: boolean
+  joinedAt: number
+  lastSeen: number
+}
+
 export type AutomationTriggerEvery = { type: "every"; every: AutomationDuration; tz?: string }
 
 export type ArtifactProvider = { id: string; name: string; capabilities: Array<ArtifactCapability>; default: boolean }
@@ -1160,6 +1231,64 @@ export type MachineInvite = {
   join: string
   expires: number
   reach: Array<MachineReach | { type: "iroh" }>
+}
+
+export type BotVoiceConfig = {
+  engine: BotVoiceEngine
+  voice?: string
+  model?: string
+  rate?: number
+  autoSpeak?: boolean
+  endpoint?: string
+  apiKey?: string
+  apiKeyConfigured?: boolean
+}
+
+export type BotPreset = {
+  id: string
+  category: BotCategory
+  name: string
+  handle: string
+  role: string
+  description: string
+  instructions: string
+  color: string
+  avatar?: BotAvatarShape
+  mood?: BotAvatarMood
+  chiefOfStaff: boolean
+  permissionMode: BotPermissionPreset
+  tryAsking: Array<string>
+}
+
+export type BotGroupState = { name?: string; mode?: BotGroupMode; members: Array<string>; paused: Array<string> }
+
+export type BotReactionEntry = { emoji: BotReactionEmoji; author: string; time: number }
+
+export type BotLocalTtsTask = {
+  phase: BotLocalTtsInstallPhase
+  percent?: number
+  detail?: string
+  modelID?: string
+  downloadedBytes?: number
+  totalBytes?: number
+  error?: string
+  updatedAt: number
+}
+
+export type SkillCatalogEntry = {
+  id: string
+  source: string
+  skillId: string
+  name: string
+  description?: string
+  author?: string
+  installs?: number
+  registry: SkillCatalogRegistry
+  tags?: Array<string>
+  url?: string
+  rawUrl?: string
+  installed?: boolean
+  installedPath?: string
 }
 
 export type UsageLocalRecent = {
@@ -1345,6 +1474,8 @@ export type SessionInboxUserPayload1 = {
   skills?: Array<PromptSkillAttachment>
   metadata?: { [x: string]: any }
 }
+
+export type SkillCatalogInstallResult = { installed: SkillInfo; path: string; files: number }
 
 export type SessionMessageToolStateCompleted = {
   status: "completed"
@@ -2209,6 +2340,24 @@ export type ArtifactUpdated = {
   data: {}
 }
 
+export type BotUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "bot.updated"
+  location?: LocationRef
+  data: { botID?: AgentID }
+}
+
+export type BotTeamMemoryUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "bot.teamMemoryUpdated"
+  location?: LocationRef
+  data: {}
+}
+
 export type SessionStatusUpdated = {
   id: EventID
   created: number
@@ -2482,6 +2631,16 @@ export type FormReplied = {
   data: { id: FormID; sessionID: string; answer: FormAnswer1 }
 }
 
+export type CollabRoom = {
+  roomId: string
+  sessionID: string
+  hostID: string
+  hostName: string
+  active: boolean
+  participants: Array<CollabParticipant>
+  createdAt: number
+}
+
 export type AutomationTrigger =
   | AutomationTriggerAt
   | AutomationTriggerEvery
@@ -2489,6 +2648,37 @@ export type AutomationTrigger =
   | AutomationTriggerEvent
 
 export type ArtifactContent = { info: ArtifactInfo; files: { [x: string]: string } }
+
+export type BotInfo = {
+  id: AgentID
+  name: string
+  handle: string
+  role: string
+  description: string
+  instructions: string
+  model?: ModelRef
+  color: string
+  avatar?: BotAvatarShape
+  mood?: BotAvatarMood
+  voice?: BotVoiceConfig
+  permissionMode: BotPermissionPreset
+  mode: BotMode
+  chiefOfStaff: boolean
+  memory?: string
+  presetID?: string
+  steps?: number
+  time: { created: number; updated: number }
+}
+
+export type BotLocalTtsStatus = {
+  runtimeInstalled: boolean
+  runtimePath?: string
+  modelsDir: string
+  autoDownload: boolean
+  defaultVoice?: string
+  task: BotLocalTtsTask
+  models: Array<BotLocalVoiceModel>
+}
 
 export type UsageLocalInfo = {
   counters: UsageLocalCounters
@@ -2628,6 +2818,26 @@ export type SessionPermissions = {
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
   data: { sessionID: SessionID; permissions: PermissionRuleset }
+}
+
+export type SessionInfo1 = {
+  id: SessionID
+  publicID?: string
+  parentID?: SessionID
+  fork?: { sessionID: SessionID; boundary: SessionForkBoundary }
+  projectID: ProjectID
+  agent?: AgentID
+  model?: ModelRef
+  cost: MoneyUSD
+  tokens: TokenUsageInfo
+  outcome?: "succeeded" | "failed" | "interrupted"
+  time: { created: number; updated: number; busy?: number; idle?: number; viewed?: number; archived?: number }
+  title?: string
+  location: LocationRef
+  subpath?: RelativePath
+  metadata?: SessionMetadata
+  permissions?: PermissionRuleset
+  revert?: SessionRevert
 }
 
 export type ConfigEntry =
@@ -2937,6 +3147,15 @@ export type ExperimentalJobUpdated = {
 
 export type FormFields1 = [FormField1, ...Array<FormField1>]
 
+export type CollabUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "collab.updated"
+  location?: LocationRef
+  data: { sessionID: string; room: CollabRoom }
+}
+
 export type AgentInfo = {
   id: AgentID
   name: string
@@ -3229,6 +3448,9 @@ export type V2Event =
   | FormCancelled
   | WebsearchUpdated
   | ArtifactUpdated
+  | BotUpdated
+  | BotTeamMemoryUpdated
+  | CollabUpdated
   | SessionStatusUpdated
   | SessionIdle
   | TuiPromptAppend
@@ -3590,7 +3812,7 @@ export type ServerInfoOutput = ServerInfo
 
 export type ServerPairOutput = PairingCode
 
-export type ServerConnectInput = { readonly code: string }
+export type ServerConnectInput = { readonly code: string; readonly redirect?: string | undefined }
 
 export type ServerConnectOutput = PairingSession
 
@@ -4792,6 +5014,9 @@ export type EventSubscribeInput = {
         | "form.cancelled"
         | "websearch.updated"
         | "artifact.updated"
+        | "bot.updated"
+        | "bot.teamMemoryUpdated"
+        | "collab.updated"
         | "session.status"
         | "session.idle"
         | "tui.prompt.append"
@@ -5132,6 +5357,333 @@ export type ExperimentalMachineAddOutput = { data: MachineInvite }["data"]
 export type ExperimentalMachineRemoveInput = { readonly name: string }
 
 export type ExperimentalMachineRemoveOutput = void
+
+export type ExperimentalBotListOutput = { data: Array<BotInfo> }["data"]
+
+export type ExperimentalBotPresetsOutput = { data: Array<BotPreset> }["data"]
+
+export type ExperimentalBotCreateInput = {
+  readonly id?: string | undefined
+  readonly name: string
+  readonly handle?: string | undefined
+  readonly role?: string | undefined
+  readonly description?: string | undefined
+  readonly instructions?: string | undefined
+  readonly model?: { readonly id: string; readonly providerID: string; readonly variant?: string } | undefined
+  readonly color?: string | undefined
+  readonly avatar?:
+    | (
+        | "controller"
+        | "barbell"
+        | "mug"
+        | "lightbulb"
+        | "chat"
+        | "sprout"
+        | "watering-can"
+        | "antenna"
+        | "cat"
+        | "owl"
+        | "rocket"
+        | "crown"
+        | "ghost"
+        | "fox"
+        | "alien"
+        | "knight"
+      )
+    | undefined
+  readonly mood?: ("neutral" | "happy" | "curious" | "cool" | "hyped" | "love" | "sleepy") | undefined
+  readonly voice?:
+    | {
+        readonly engine: "system" | "local" | "openai" | "elevenlabs" | "fish" | "grok" | "chatterbox"
+        readonly voice?: string
+        readonly model?: string
+        readonly rate?: number
+        readonly autoSpeak?: boolean
+        readonly endpoint?: string
+        readonly apiKey?: string
+        readonly apiKeyConfigured?: boolean
+      }
+    | undefined
+  readonly permissionMode?: ("supervised" | "edits" | "auto" | "full") | undefined
+  readonly mode?: ("all" | "subagent" | "primary") | undefined
+  readonly chiefOfStaff?: boolean | undefined
+  readonly memory?: string | undefined
+  readonly presetID?: string | undefined
+  readonly steps?: number | undefined
+}
+
+export type ExperimentalBotCreateOutput = { data: BotInfo }["data"]
+
+export type ExperimentalBotUpdateInput = {
+  readonly botID: string
+  readonly name?: string | undefined
+  readonly handle?: string | undefined
+  readonly role?: string | undefined
+  readonly description?: string | undefined
+  readonly instructions?: string | undefined
+  readonly model?: { readonly id: string; readonly providerID: string; readonly variant?: string } | undefined
+  readonly clearModel?: boolean | undefined
+  readonly color?: string | undefined
+  readonly avatar?:
+    | (
+        | "controller"
+        | "barbell"
+        | "mug"
+        | "lightbulb"
+        | "chat"
+        | "sprout"
+        | "watering-can"
+        | "antenna"
+        | "cat"
+        | "owl"
+        | "rocket"
+        | "crown"
+        | "ghost"
+        | "fox"
+        | "alien"
+        | "knight"
+      )
+    | undefined
+  readonly mood?: ("neutral" | "happy" | "curious" | "cool" | "hyped" | "love" | "sleepy") | undefined
+  readonly voice?:
+    | {
+        readonly engine: "system" | "local" | "openai" | "elevenlabs" | "fish" | "grok" | "chatterbox"
+        readonly voice?: string
+        readonly model?: string
+        readonly rate?: number
+        readonly autoSpeak?: boolean
+        readonly endpoint?: string
+        readonly apiKey?: string
+        readonly apiKeyConfigured?: boolean
+      }
+    | undefined
+  readonly clearVoice?: boolean | undefined
+  readonly permissionMode?: ("supervised" | "edits" | "auto" | "full") | undefined
+  readonly mode?: ("all" | "subagent" | "primary") | undefined
+  readonly chiefOfStaff?: boolean | undefined
+  readonly memory?: string | undefined
+  readonly steps?: number | undefined
+}
+
+export type ExperimentalBotUpdateOutput = { data: BotInfo }["data"]
+
+export type ExperimentalBotRemoveInput = { readonly botID: string }
+
+export type ExperimentalBotRemoveOutput = void
+
+export type ExperimentalBotInstallPresetInput = { readonly presetID: string }
+
+export type ExperimentalBotInstallPresetOutput = { data: BotInfo }["data"]
+
+export type ExperimentalBotInstallTeamOutput = { data: Array<BotInfo> }["data"]
+
+export type ExperimentalBotTeamMemoryGetOutput = { data: { content: string } }["data"]
+
+export type ExperimentalBotTeamMemorySetInput = { readonly content: string }
+
+export type ExperimentalBotTeamMemorySetOutput = { data: { content: string } }["data"]
+
+export type ExperimentalBotExportYamlOutput = { data: { yaml: string } }["data"]
+
+export type ExperimentalBotImportYamlInput = { readonly yaml: string; readonly mode?: "merge" | "replace" | undefined }
+
+export type ExperimentalBotImportYamlOutput = { data: Array<BotInfo> }["data"]
+
+export type ExperimentalBotGroupSetInput = {
+  readonly sessionID: string
+  readonly name?: string | undefined
+  readonly mode?: ("mentions" | "round-robin" | "chief") | undefined
+  readonly members?: ReadonlyArray<string> | undefined
+  readonly paused?: ReadonlyArray<string> | undefined
+  readonly addMember?: string | undefined
+  readonly removeMember?: string | undefined
+  readonly pauseBot?: string | undefined
+  readonly resumeBot?: string | undefined
+}
+
+export type ExperimentalBotGroupSetOutput = { data: BotGroupState }["data"]
+
+export type ExperimentalBotReactInput = {
+  readonly sessionID: string
+  readonly messageID: string
+  readonly emoji: "👍" | "👎" | "❤️" | "😂" | "🎉" | "👀"
+  readonly author?: string | undefined
+}
+
+export type ExperimentalBotReactOutput = {
+  data: { messageID: SessionMessageID; reactions: Array<BotReactionEntry> }
+}["data"]
+
+export type ExperimentalBotTtsInput = {
+  readonly text: string
+  readonly botID?: string | null | undefined
+  readonly voiceConfig?:
+    | {
+        readonly engine: "system" | "local" | "openai" | "elevenlabs" | "fish" | "grok" | "chatterbox"
+        readonly voice?: string
+        readonly model?: string
+        readonly rate?: number
+        readonly autoSpeak?: boolean
+        readonly endpoint?: string
+        readonly apiKey?: string
+        readonly apiKeyConfigured?: boolean
+      }
+    | null
+    | undefined
+}
+
+export type ExperimentalBotTtsOutput = { data: { mimeType: string; audioBase64: string; speakable: string } }["data"]
+
+export type ExperimentalBotTtsVoicesInput = {
+  readonly engine: "system" | "local" | "openai" | "elevenlabs" | "fish" | "grok" | "chatterbox"
+  readonly botID?: string | undefined
+  readonly endpoint?: string | undefined
+  readonly apiKey?: string | undefined
+}
+
+export type ExperimentalBotTtsVoicesOutput = {
+  data: {
+    voices: Array<{ id: string; name: string; hint?: string | undefined }>
+    detectedEndpoint?: string | undefined
+    models?: Array<string> | undefined
+  }
+}["data"]
+
+export type ExperimentalBotLocalTtsStatusInput = { readonly extended?: string | undefined }
+
+export type ExperimentalBotLocalTtsStatusOutput = { data: BotLocalTtsStatus }["data"]
+
+export type ExperimentalBotLocalTtsInstallInput = {
+  readonly mode: "best" | "runtime" | "model"
+  readonly modelID?: string | undefined
+  readonly autoConfigureBots?: boolean | undefined
+  readonly overwriteCloudBots?: boolean | undefined
+}
+
+export type ExperimentalBotLocalTtsInstallOutput = { data: BotLocalTtsStatus }["data"]
+
+export type ExperimentalBotLocalTtsConfigInput = {
+  readonly autoDownload?: boolean | undefined
+  readonly defaultVoice?: string | undefined
+  readonly applyToBots?: boolean | undefined
+  readonly overwriteCloudBots?: boolean | undefined
+}
+
+export type ExperimentalBotLocalTtsConfigOutput = {
+  data: { status: BotLocalTtsStatus; configuredBots: number }
+}["data"]
+
+export type ExperimentalBotLocalTtsRemoveInput = { readonly modelID: string }
+
+export type ExperimentalBotLocalTtsRemoveOutput = { data: BotLocalTtsStatus }["data"]
+
+export type ExperimentalBotGroupCreateInput = {
+  readonly directory?: string | undefined
+  readonly name?: string | undefined
+  readonly mode?: ("mentions" | "round-robin" | "chief") | undefined
+  readonly members: ReadonlyArray<string>
+}
+
+export type ExperimentalBotGroupCreateOutput = { data: { session: SessionInfo1; group: BotGroupState } }["data"]
+
+export type ExperimentalBotGroupPromptInput = {
+  readonly sessionID: string
+  readonly text: string
+  readonly bots?: ReadonlyArray<string> | undefined
+  readonly author?: { readonly [x: string]: unknown } | undefined
+}
+
+export type ExperimentalBotGroupPromptOutput = { data: { dispatchedBots: Array<string> } }["data"]
+
+export type ExperimentalBotThreadInput = {
+  readonly parentSessionID: string
+  readonly botID: string
+  readonly createIfMissing?: boolean | undefined
+}
+
+export type ExperimentalBotThreadOutput = { data: SessionInfo1 }["data"]
+
+export type ExperimentalProjectBackupInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly directory?: string | undefined
+  readonly label?: string | undefined
+}
+
+export type ExperimentalProjectBackupOutput = {
+  data: {
+    backupDir: string
+    projectDir: string
+    projectName: string
+    fileCount: number
+    totalBytes: number
+    createdAt: number
+  }
+}["data"]
+
+export type ExperimentalSkillCatalogInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly q?: string | undefined
+  readonly registry?: "all" | "skills.sh" | "anthropic" | "vercel" | "community" | undefined
+}
+
+export type ExperimentalSkillCatalogOutput = { data: Array<SkillCatalogEntry>; registries: Array<string> }
+
+export type ExperimentalSkillInstallInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly id: string
+  readonly source: string
+  readonly skillId: string
+  readonly name: string
+  readonly scope?: ("global" | "project") | undefined
+  readonly rawUrl?: string | undefined
+}
+
+export type ExperimentalSkillInstallOutput = { data: SkillCatalogInstallResult }["data"]
+
+export type ExperimentalSkillRemoveInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly id: string
+  readonly path: string
+}
+
+export type ExperimentalSkillRemoveOutput = void
+
+export type ExperimentalCollabStateInput = { readonly sessionID: string }
+
+export type ExperimentalCollabStateOutput = { data: CollabRoom | null }["data"]
+
+export type ExperimentalCollabCreateInput = {
+  readonly sessionID: string
+  readonly hostName?: string | undefined
+  readonly hostColor?: string | undefined
+}
+
+export type ExperimentalCollabCreateOutput = {
+  data: { room: CollabRoom; code: string; expires_in: number; sharePaths: Array<string> }
+}["data"]
+
+export type ExperimentalCollabJoinInput = {
+  readonly sessionID: string
+  readonly roomId?: string | undefined
+  readonly name: string
+  readonly color?: string | undefined
+}
+
+export type ExperimentalCollabJoinOutput = { data: { room: CollabRoom; participant: CollabParticipant } }["data"]
+
+export type ExperimentalCollabPresenceInput = {
+  readonly sessionID: string
+  readonly participantId: string
+  readonly typing?: boolean | undefined
+  readonly name?: string | undefined
+  readonly color?: string | undefined
+}
+
+export type ExperimentalCollabPresenceOutput = { data: CollabRoom }["data"]
+
+export type ExperimentalCollabLeaveInput = { readonly sessionID: string; readonly participantId: string }
+
+export type ExperimentalCollabLeaveOutput = { data: CollabRoom }["data"]
 
 export type ExperimentalLocalUsageLocalOutput = UsageLocalInfo
 

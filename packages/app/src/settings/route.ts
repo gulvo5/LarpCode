@@ -13,6 +13,7 @@ export type SettingsRootTab =
   | "providers"
   | "models"
   | "local-ai"
+  | "bots"
   | "extensions"
   | "servers"
   | "experimental"
@@ -24,7 +25,7 @@ declare const pluginTab: unique symbol
 export type SettingsPluginTab = string & { readonly [pluginTab]: true }
 
 /** Root pages that show one server's settings: the selected server, or the default one. */
-export type SettingsServerTab = "ivy" | "projects" | "workspaces" | "providers" | "models" | "local-ai" | "extensions"
+export type SettingsServerTab = "ivy" | "projects" | "workspaces" | "providers" | "models" | "local-ai" | "bots" | "extensions"
 
 export type SettingsProjectTab = "general" | "workspaces" | "extensions"
 
@@ -62,6 +63,7 @@ const rootTabs: Record<SettingsRootTab, true> = {
   providers: true,
   models: true,
   "local-ai": true,
+  bots: true,
   extensions: true,
   servers: true,
   experimental: true,

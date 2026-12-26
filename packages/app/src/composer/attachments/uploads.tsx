@@ -106,6 +106,71 @@ function run(effect: UploadMachineEffect) {
   current.result.reject(effect.error)
 }
 
+export type DroppedFileEntry = {
+  readonly id: string
+  readonly filename: string
+  readonly percent: number
+  readonly done: boolean
+  readonly leaving: boolean
+}
+
+const [droppedFiles, setDroppedFiles] = createSignal<readonly DroppedFileEntry[]>([])
+let nextDropId = 1
+
+export function recordDroppedFileProgress(filename: string) {
+  const id = `drop_${nextDropId++}`
+  setDroppedFiles((prev) => [
+    ...prev.map((item) => ({ ...item, leaving: true })),
+    { id, filename, percent: 0, done: false, leaving: false },
+  ])
+
+  const removeOld = setTimeout(() => {
+    setDroppedFiles((prev) => prev.filter((item) => !(item.leaving && item.id !== id)))
+  }, 200)
+
+  const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now()
+  const totalMs = 760
+  let raf = 0
+
+  const step = () => {
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now()
+    const progress = totalMs > 0 ? Math.min(1, (now - startedAt) / totalMs) : 1
+    const eased = 1 - Math.pow(1 - progress, 2)
+    const pct = Math.round(eased * 100)
+    const isDone = progress >= 1
+    setDroppedFiles((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, percent: pct, done: isDone } : item)),
+    )
+    if (!isDone && typeof requestAnimationFrame !== "undefined") {
+      raf = requestAnimationFrame(step)
+      return
+    }
+    setTimeout(() => {
+      setDroppedFiles((prev) => prev.map((item) => (item.id === id ? { ...item, leaving: true } : item)))
+      setTimeout(() => {
+        setDroppedFiles((prev) => prev.filter((item) => item.id !== id))
+      }, 220)
+    }, 1500)
+  }
+
+  if (typeof requestAnimationFrame !== "undefined") {
+    raf = requestAnimationFrame(() => {
+      raf = requestAnimationFrame(step)
+    })
+  } else {
+    step()
+  }
+
+  return () => {
+    clearTimeout(removeOld)
+    if (typeof cancelAnimationFrame !== "undefined" && raf) cancelAnimationFrame(raf)
+  }
+}
+
+export function recentDroppedFiles() {
+  return droppedFiles()
+}
+
 export const uploads = {
   items: () => view.items,
   /** Uploads in flight for one draft; they survive the composer view remounting. */

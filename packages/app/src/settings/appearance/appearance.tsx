@@ -1,9 +1,11 @@
-import { Component, For, Show, createMemo, createSignal, onMount } from "solid-js"
+import { Component, For, Show, createMemo, createSignal, onMount, useContext } from "solid-js"
 import { AsciiWordmark, type AsciiWordmarkPieceId } from "@opencode/ui/ascii-wordmark"
 import { Button } from "@opencode/ui/button"
 import { useDialog } from "@opencode/ui/context/dialog"
+import { Icon } from "@opencode/ui/icon"
 import { IconButton } from "@opencode/ui/icon-button"
 import { Select } from "@opencode/ui/select"
+import { Switch } from "@opencode/ui/switch"
 import { TextInput } from "@opencode/ui/text-input"
 import { useLanguage } from "@/runtime/i18n/language"
 import { ExternalLink } from "@/runtime/platform/external-link"
@@ -17,11 +19,15 @@ import {
   uploadedFonts,
 } from "@/settings/custom-fonts"
 import { useSettings } from "@/settings/model"
+import { SettingsSurfaceContext } from "@/settings/surface"
 import { SettingsList } from "@/settings/list"
 import { SettingsRow } from "@/settings/row"
 import { createAppearanceSettingsController, type AppearanceSettingsController } from "@/settings/general/controllers"
 import { CustomAppearanceSection } from "@/settings/appearance/custom-section"
+import { SettingsAppearanceDrawer } from "@/settings/appearance/drawer"
 import { DialogAsciiEditor } from "@/settings/appearance/ascii-editor-dialog"
+import { startAsciiScreenPlacement } from "@/settings/appearance/global-ascii"
+import { layoutEditMode, setLayoutEditMode } from "@/shell/panel-layout-editor"
 import "@/settings/settings.css"
 
 const schemeOptions: ("system" | "light" | "dark")[] = ["system", "light", "dark"]
@@ -30,6 +36,13 @@ const reduceMotionOptions = [
   { value: "system" as const, label: "settings.appearance.row.reduceMotion.system" as const },
   { value: "on" as const, label: "settings.appearance.row.reduceMotion.on" as const },
   { value: "off" as const, label: "settings.appearance.row.reduceMotion.off" as const },
+]
+
+const uiScaleOptions = [
+  { value: "compact" as const, label: "settings.appearance.row.uiScale.compact" as const },
+  { value: "default" as const, label: "settings.appearance.row.uiScale.default" as const },
+  { value: "comfortable" as const, label: "settings.appearance.row.uiScale.comfortable" as const },
+  { value: "large" as const, label: "settings.appearance.row.uiScale.large" as const },
 ]
 
 function asciiWordmarkLabel(id: AsciiWordmarkPieceId) {
@@ -161,7 +174,7 @@ const FontSetting: Component<{
 
         <Show when={props.fonts[config().font]().value.trim().length > 0}>
           <IconButton
-            icon="close"
+            icon={<Icon name="close" size="small" />}
             size="small"
             variant="ghost-muted"
             aria-label={language.t("settings.appearance.fonts.reset")}
@@ -232,7 +245,7 @@ const UploadedFontsRow: Component<{
                       {language.t("settings.appearance.fonts.applyTerminal")}
                     </Button>
                     <IconButton
-                      icon="trash"
+                      icon={<Icon name="trash" size="small" />}
                       size="small"
                       variant="ghost-muted"
                       aria-label={language.t("settings.appearance.fonts.remove")}
@@ -266,6 +279,7 @@ export const SettingsAppearance: Component = () => {
   const language = useLanguage()
   const dialog = useDialog()
   const settings = useSettings()
+  const settingsSurface = useContext(SettingsSurfaceContext)
   const appearance = createAppearanceSettingsController()
   const [preview, setPreview] = createSignal<AsciiWordmarkPieceId>()
   const activeCustom = () => settings.appearance.activeCustomAscii()
@@ -281,6 +295,16 @@ export const SettingsAppearance: Component = () => {
       label: language.t(asciiWordmarkLabel(id)),
     })),
   )
+
+  const fontsDrawerSummary = createMemo(() => {
+    const count = uploadedFonts().length
+    const active = [appearance.fonts.ui().value.trim(), appearance.fonts.code().value.trim()].filter(Boolean)
+    const label = active.join(" · ")
+    if (count > 0 && label) return `${label} (+${count})`
+    if (count > 0) return language.t("settings.appearance.fonts.drawerUploadedCount", { count })
+    if (label) return label
+    return language.t("settings.appearance.fonts.drawerSummaryDefault")
+  })
 
   return (
     <>
@@ -340,10 +364,62 @@ export const SettingsAppearance: Component = () => {
               />
             </SettingsRow>
 
-            <FontSetting kind="ui" fonts={appearance.fonts} />
-            <FontSetting kind="code" fonts={appearance.fonts} />
-            <FontSetting kind="terminal" fonts={appearance.fonts} />
-            <UploadedFontsRow fonts={appearance.fonts} />
+            <SettingsRow
+              title={language.t("settings.appearance.row.eyeComfort.title")}
+              description={language.t("settings.appearance.row.eyeComfort.description")}
+            >
+              <div data-action="settings-eye-comfort">
+                <Switch
+                  checked={settings.appearance.eyeComfort()}
+                  onChange={(checked) => settings.appearance.setEyeComfort(checked)}
+                />
+              </div>
+            </SettingsRow>
+
+            <SettingsRow
+              title={language.t("settings.appearance.row.uiScale.title")}
+              description={language.t("settings.appearance.row.uiScale.description")}
+            >
+              <Select
+                data-action="settings-ui-scale"
+                options={uiScaleOptions}
+                current={uiScaleOptions.find((option) => option.value === appearance.uiScale.current())}
+                placement="bottom-end"
+                gutter={6}
+                value={(option) => option.value}
+                label={(option) => language.t(option.label)}
+                onSelect={(option) => option && appearance.uiScale.select(option.value)}
+              />
+            </SettingsRow>
+
+            <SettingsRow
+              title={language.t("settings.appearance.row.compactComposer.title")}
+              description={language.t("settings.appearance.row.compactComposer.description")}
+            >
+              <div data-action="settings-compact-composer">
+                <Switch
+                  checked={settings.appearance.compactComposer()}
+                  onChange={(checked) => settings.appearance.setCompactComposer(checked)}
+                />
+              </div>
+            </SettingsRow>
+
+            <SettingsRow
+              title={language.t("layout.editor.title")}
+              description={language.t("command.layoutEditor")}
+            >
+              <Button
+                size="small"
+                variant={layoutEditMode() ? "contrast" : "outline"}
+                data-action="settings-layout-editor"
+                onClick={() => {
+                  setLayoutEditMode(!layoutEditMode())
+                  settingsSurface?.close()
+                }}
+              >
+                {layoutEditMode() ? language.t("layout.editor.done") : language.t("layout.editor.title")}
+              </Button>
+            </SettingsRow>
 
             <Show when={appearance.zoom.available()}>
               <SettingsRow
@@ -421,6 +497,18 @@ export const SettingsAppearance: Component = () => {
               <div class="flex flex-wrap items-center justify-end gap-1.5" data-action="settings-ascii-editor">
                 <Button
                   size="small"
+                  variant="contrast"
+                  onClick={() => {
+                    if (asciiLayout().layer === "inline") {
+                      settings.appearance.setAsciiLayout({ layer: "global" })
+                    }
+                    startAsciiScreenPlacement()
+                  }}
+                >
+                  {language.t("settings.appearance.asciiEditor.dragOnScreen")}
+                </Button>
+                <Button
+                  size="small"
                   variant="neutral"
                   onClick={() => dialog.show(() => <DialogAsciiEditor initialTab="layout" />)}
                 >
@@ -437,6 +525,22 @@ export const SettingsAppearance: Component = () => {
               </div>
             </SettingsRow>
           </SettingsList>
+        </div>
+
+        <div class="settings-section settings-appearance-extra-section">
+          <SettingsAppearanceDrawer
+            title={language.t("settings.appearance.fonts.drawerTitle")}
+            description={language.t("settings.appearance.fonts.drawerDescription")}
+            summary={fontsDrawerSummary()}
+            action="settings-fonts-drawer"
+          >
+            <SettingsList>
+              <FontSetting kind="ui" fonts={appearance.fonts} />
+              <FontSetting kind="code" fonts={appearance.fonts} />
+              <FontSetting kind="terminal" fonts={appearance.fonts} />
+              <UploadedFontsRow fonts={appearance.fonts} />
+            </SettingsList>
+          </SettingsAppearanceDrawer>
         </div>
 
         <CustomAppearanceSection />

@@ -2,454 +2,518 @@ export * as GeminiIntegration from "./integration.js"
 
 import type { IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
 import type { Context } from "@opencode/plugin/effect/plugin"
-import { Clock, Effect, Option, Schema } from "effect"
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
-import { spawn } from "node:child_process"
-import os from "node:os"
+import { Clock, Effect, Option } from "effect"
+import { spawn, type ChildProcess } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import { Credential } from "../../../credential.js"
 import { Integration } from "../../../integration.js"
-import {
-  emailFromIdToken,
-  exchangeGoogleToken,
-  revokeGoogleToken,
-  startGoogleLoopbackOAuth,
-} from "../google-oauth.js"
 import { AcpConnection } from "./acp-rpc.js"
 import { GeminiProvider } from "./provider.js"
 import { GeminiRuntime } from "./runtime.js"
 
 export const METHOD_ID = Integration.MethodID.make("gemini-oauth")
+export const ANTIGRAVITY_LOGIN_REDIRECT = "https://antigravity.google/oauth-callback"
 
-const USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo"
-// Official Gemini CLI installed Desktop OAuth client used by @google/gemini-cli's web login.
-const DEFAULT_GEMINI_OAUTH_CLIENT_ID = "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com"
-const DEFAULT_GEMINI_OAUTH_CLIENT_SECRET = ["GOCSPX", "4uHgMPm-1o7Sk-geV6Cu5clXFsxl"].join("-")
-export const GEMINI_OAUTH_SCOPES = [
-  "https://www.googleapis.com/auth/cloud-platform",
-  "https://www.googleapis.com/auth/userinfo.email",
-  "https://www.googleapis.com/auth/userinfo.profile",
-] as const
+const LOGIN_STARTUP_TIMEOUT_MS = 25_000
+const LOGIN_LIFETIME_MS = 10 * 60_000
+const LOGIN_SUBMIT_TIMEOUT_MS = 45_000
+const MAX_LINK_CHARS = 16_384
+const MAX_CODE_CHARS = 2_048
+const MAX_PASTED_URL_CHARS = 16_384
+const MAX_OUTPUT_BEFORE_LINK = 64 * 1024
 
-const UserInfoSchema = Schema.Struct({
-  email: Schema.optional(Schema.String),
-})
+export interface LoginProcessFlow {
+  readonly authorizationUrl: string
+  readonly state: string | null
+  readonly expiresAt: number
+  readonly submit: (pasted: string) => Promise<GeminiRuntime.LocalAuthState>
+  readonly dispose: () => void
+}
 
 function toError(err: unknown): Error {
   return err instanceof Error ? err : new Error(String(err))
 }
 
-export function geminiOAuthClient() {
-  const clientID = process.env.GEMINI_CLI_OAUTH_CLIENT_ID?.trim() || DEFAULT_GEMINI_OAUTH_CLIENT_ID
-  const clientSecret = process.env.GEMINI_CLI_OAUTH_CLIENT_SECRET?.trim() || DEFAULT_GEMINI_OAUTH_CLIENT_SECRET
-  return { clientID, clientSecret }
-}
-
-function fetchUserEmail(http: HttpClient.HttpClient, accessToken: string) {
-  return http
-    .execute(HttpClientRequest.get(USERINFO_URL).pipe(HttpClientRequest.bearerToken(accessToken)))
-    .pipe(
-      Effect.flatMap((res) =>
-        res.status >= 200 && res.status < 300
-          ? HttpClientResponse.schemaBodyJson(UserInfoSchema)(res)
-          : Effect.succeed({ email: undefined }),
-      ),
-      Effect.map((info) => {
-        const email = info.email?.trim()
-        return email || undefined
-      }),
-      Effect.orElseSucceed(() => undefined),
+export function antigravityCliRefusedSession(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false
+  const rec = error as { code?: unknown; rpcCode?: unknown; message?: unknown }
+  const code = typeof rec.code === "number" ? rec.code : typeof rec.rpcCode === "number" ? rec.rpcCode : undefined
+  const message = typeof rec.message === "string" ? rec.message : ""
+  return (
+    code === -32000 &&
+    /^\s*(?:.*?\bbackground\s+)?(?:authentication|sign[- ]?in|log[- ]?in)\s+(?:is\s+)?required[.!]?\s*$/iu.test(
+      message,
     )
+  )
 }
 
-export interface LoginFlow {
-  readonly waitForCompletion: (signal?: AbortSignal) => Promise<GeminiRuntime.LocalAuthState>
-  readonly dispose: () => void
+export function antigravityLoginLink(
+  output: string,
+): { readonly authorizationUrl: string; readonly state: string | null } | undefined {
+  const token = /https?:\/\/\S+(?=\s)/u.exec(output)?.[0]
+  if (token === undefined) return undefined
+  if (token.length > MAX_LINK_CHARS) {
+    throw new Error("Antigravity returned an invalid Google sign-in link.")
+  }
+  const url = URL.parse(token)
+  if (!url) {
+    throw new Error("Antigravity returned an invalid Google sign-in link.")
+  }
+  const state = url.searchParams.get("state")
+  if (
+    url.origin !== "https://accounts.google.com" ||
+    !url.pathname.startsWith("/o/oauth2/") ||
+    url.username ||
+    url.password ||
+    url.hash ||
+    url.searchParams.getAll("redirect_uri").length !== 1 ||
+    url.searchParams.get("redirect_uri") !== ANTIGRAVITY_LOGIN_REDIRECT ||
+    url.searchParams.getAll("response_type").length !== 1 ||
+    url.searchParams.get("response_type") !== "code" ||
+    (state !== null && (state.length > 512 || /\s/u.test(state)))
+  ) {
+    throw new Error("Antigravity returned an invalid Google sign-in link.")
+  }
+  return { authorizationUrl: token, state }
 }
 
-export async function startBundledGeminiLogin(): Promise<LoginFlow> {
-  // Do not pre-write selectedType='oauth-personal' before --acp initializes, because Gemini CLI runs
-  // refreshAuth() synchronously during startup when selectedType is preset and blocks ACP initialize.
-  const resolved = GeminiRuntime.resolveGeminiCommand()
+export function antigravityLoginInput(pending: { readonly state: string | null }, pasted: string): string {
+  const text = pasted.trim()
+  if (!text) {
+    throw new Error("Paste the authorization code, or the full https://antigravity.google/oauth-callback?... URL.")
+  }
+  if (/[\r\n\0]/u.test(text)) {
+    throw new Error("Paste only a single authorization code or callback URL.")
+  }
+  if (!/^https?:\/\//iu.test(text)) {
+    if (text.length > MAX_CODE_CHARS || !/^[\w./~+=%-]+$/u.test(text)) {
+      throw new Error(
+        "That does not look like an authorization code. Paste the code Google showed or the callback page URL.",
+      )
+    }
+    return text
+  }
+  if (text.length > MAX_PASTED_URL_CHARS) {
+    throw new Error("The pasted callback URL is too long.")
+  }
+  const url = URL.parse(text)
+  if (!url) {
+    throw new Error("Invalid URL. Paste the code Google showed or the full callback page URL.")
+  }
+  const expectedRedirect = new URL(ANTIGRAVITY_LOGIN_REDIRECT)
+  if (
+    url.origin !== expectedRedirect.origin ||
+    url.pathname !== expectedRedirect.pathname ||
+    url.username ||
+    url.password
+  ) {
+    throw new Error(
+      "That URL does not match https://antigravity.google/oauth-callback. Paste the authorization code or the callback URL.",
+    )
+  }
+  if (url.searchParams.has("error")) {
+    throw new Error("Google sign-in was cancelled or denied.")
+  }
+  const codes = url.searchParams.getAll("code")
+  if (codes.length !== 1 || !codes[0]) {
+    throw new Error("That callback URL has no authorization code.")
+  }
+  const states = url.searchParams.getAll("state")
+  if (states.length > 1 || (states.length === 1 && pending.state !== null && states[0] !== pending.state)) {
+    throw new Error("That callback URL belongs to an older sign-in attempt. Start again.")
+  }
+  return text
+}
 
-  const child = spawn(resolved.command, [...resolved.prefixArgs, "--acp"], {
-    cwd: os.homedir(),
-    shell: resolved.useShell,
+export async function probeProfileSignIn(profileDir: string): Promise<"in" | "out"> {
+  const cli = await GeminiRuntime.resolveExistingAntigravityCli()
+  if (!cli) return "out"
+  const prepared = await GeminiRuntime.prepareProfileDir(profileDir)
+  const child = spawn(cli.command, [...cli.prefixArgs, ...GeminiRuntime.antigravityAcpArgs(prepared)], {
+    cwd: prepared,
+    shell: cli.useShell,
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
-    env: GeminiRuntime.geminiEnv(),
+    env: GeminiRuntime.antigravityEnv(prepared),
   })
-
   const conn = new AcpConnection(child)
-  await conn
-    .request("initialize", { protocolVersion: 1 }, { timeoutMs: 25_000 })
+  return (async (): Promise<"in" | "out"> => {
+    await conn.request("initialize", { protocolVersion: 1 }, { timeoutMs: 20_000 })
+    const session = (await conn.request(
+      "session/new",
+      { cwd: prepared, mcpServers: [] },
+      { timeoutMs: 25_000 },
+    )) as { sessionId?: unknown }
+    if (typeof session?.sessionId === "string") {
+      await conn.request("session/close", { sessionId: session.sessionId }, { timeoutMs: 3_000 }).catch(() => undefined)
+    }
+    return "in"
+  })()
     .catch((err) => {
-      conn.close()
-      throw toError(err)
+      if (antigravityCliRefusedSession(err)) return "out" as const
+      throw err
     })
+    .finally(() => {
+      conn.close()
+    })
+}
 
-  // Start Google OAuth immediately inside Gemini CLI so the browser sign-in opens once.
-  const authPromise = conn.request("authenticate", { methodId: "oauth-personal" }, { timeoutMs: 5 * 60_000 })
+async function logoutProfileCli(profileDir: string): Promise<void> {
+  const cli = await GeminiRuntime.resolveExistingAntigravityCli()
+  if (!cli) {
+    await GeminiRuntime.clearLocalAuth(profileDir)
+    return
+  }
+  const child = spawn(cli.command, [...cli.prefixArgs, ...GeminiRuntime.antigravityAcpArgs(profileDir)], {
+    cwd: profileDir,
+    shell: cli.useShell,
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+    env: GeminiRuntime.antigravityEnv(profileDir),
+  })
+  const conn = new AcpConnection(child)
+  await (async () => {
+    await conn.request("initialize", { protocolVersion: 1 }, { timeoutMs: 15_000 })
+    await conn.request("logout", {}, { timeoutMs: 10_000 }).catch(() => undefined)
+  })()
+    .catch(() => undefined)
+    .finally(() => {
+      conn.close()
+    })
+  await GeminiRuntime.clearLocalAuth(profileDir)
+}
 
-  return {
-    waitForCompletion: async (signal) => {
-      if (signal?.aborted) {
-        conn.close()
-        throw signal.reason instanceof Error ? signal.reason : new Error("Google sign-in cancelled.")
-      }
-      const onAbort = () => conn.close()
-      signal?.addEventListener("abort", onAbort, { once: true })
-      try {
-        await authPromise
-        await GeminiRuntime.ensureOAuthPersonalSettings()
-        const state = await GeminiRuntime.readLocalAuthState()
-        if (state.authenticated) return state
-        return {
-          authenticated: true,
-          email: state.email,
-          accessToken: state.accessToken || "gemini-oauth",
-          refreshToken: state.refreshToken || "gemini-oauth",
-          expires: state.expires,
-        }
-      } finally {
-        signal?.removeEventListener("abort", onAbort)
-        conn.close()
-      }
-    },
-    dispose: () => conn.close(),
+function killLoginChild(child: ChildProcess): void {
+  if (!child.killed) {
+    child.stdin?.end()
+    child.kill()
   }
 }
 
-type ProbeTokenResult =
-  | { readonly status: "ok"; readonly email: string | undefined }
-  | { readonly status: "unauthorized"; readonly email: undefined }
-  | { readonly status: "unreachable"; readonly email: undefined }
-
-function probeAccessToken(http: HttpClient.HttpClient, accessToken: string): Effect.Effect<ProbeTokenResult> {
-  return Effect.gen(function* () {
-    const res = yield* http
-      .execute(HttpClientRequest.get(USERINFO_URL).pipe(HttpClientRequest.bearerToken(accessToken)))
-      .pipe(Effect.option)
-
-    if (Option.isNone(res)) {
-      return { status: "unreachable", email: undefined }
-    }
-
-    if (res.value.status >= 200 && res.value.status < 300) {
-      const info = yield* HttpClientResponse.schemaBodyJson(UserInfoSchema)(res.value).pipe(Effect.option)
-      const email = Option.isSome(info) ? info.value.email?.trim() || undefined : undefined
-      return { status: "ok", email }
-    }
-
-    if (res.value.status === 401 || res.value.status === 403) {
-      return { status: "unauthorized", email: undefined }
-    }
-
-    return { status: "unreachable", email: undefined }
+export async function startAntigravityLogin(profileDir: string): Promise<LoginProcessFlow> {
+  const prepared = await GeminiRuntime.prepareProfileDir(profileDir)
+  const cli = await GeminiRuntime.ensureAntigravityCli()
+  const child = spawn(cli.command, [...cli.prefixArgs, ...GeminiRuntime.antigravityLoginArgs(prepared)], {
+    cwd: prepared,
+    shell: cli.useShell,
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+    env: GeminiRuntime.antigravityEnv(prepared, { login: true }),
   })
-}
 
-function verifyOrRefreshLocalAuth(http: HttpClient.HttpClient) {
-  return Effect.gen(function* () {
-    const existing = yield* Effect.promise(GeminiRuntime.readLocalAuthState).pipe(Effect.orElseSucceed(() => undefined))
-    if (!existing?.authenticated) return undefined
+  child.stdin?.on("error", () => undefined)
+  let stderrTail = ""
+  child.stderr?.setEncoding("utf8")
+  child.stderr?.on("data", (chunk: string) => {
+    stderrTail = (stderrTail + chunk).slice(-4_000)
+  })
 
-    const now = yield* Clock.currentTimeMillis
-    const hasRefresh = Boolean(existing.refreshToken && existing.refreshToken !== "gemini-oauth")
-    const accessFresh =
-      Boolean(existing.accessToken) && (existing.expires === 0 || existing.expires > now + 60_000)
+  const exited = new Promise<number | null>((resolveExit) => {
+    child.once("close", (code) => resolveExit(code))
+    child.once("error", () => resolveExit(null))
+  })
 
-    const refreshFromLocal = () =>
-      Effect.gen(function* () {
-        if (!hasRefresh) {
-          yield* Effect.promise(GeminiRuntime.clearLocalAuth).pipe(Effect.orElseSucceed(() => undefined))
-          return undefined
-        }
-        const client = geminiOAuthClient()
-        const refreshed = yield* exchangeGoogleToken(
-          http,
-          {
-            grant_type: "refresh_token",
-            refresh_token: existing.refreshToken,
-            client_id: client.clientID,
-            client_secret: client.clientSecret,
+  let output = ""
+  let found: ReturnType<typeof antigravityLoginLink>
+  let settledEarly = false
+
+  const link = await new Promise<NonNullable<ReturnType<typeof antigravityLoginLink>>>((resolveLink, rejectLink) => {
+    const timer = setTimeout(() => {
+      settledEarly = true
+      rejectLink(new Error("Antigravity CLI did not print a Google sign-in link in time."))
+    }, LOGIN_STARTUP_TIMEOUT_MS)
+
+    const fail = (err: Error) => {
+      if (settledEarly) return
+      settledEarly = true
+      clearTimeout(timer)
+      rejectLink(err)
+    }
+
+    child.stdout?.setEncoding("utf8")
+    child.stdout?.on("data", (chunk: string) => {
+      if (found || settledEarly) return
+      output += chunk
+      Promise.resolve()
+        .then(() => antigravityLoginLink(output))
+        .then(
+          (parsed) => {
+            if (found || settledEarly) return
+            if (!parsed) {
+              if (output.length > MAX_OUTPUT_BEFORE_LINK) {
+                fail(new Error("Antigravity CLI output exceeded limit before printing Google sign-in link."))
+              }
+              return
+            }
+            found = parsed
+            settledEarly = true
+            clearTimeout(timer)
+            resolveLink(found)
           },
-          (detail) => detail,
-        ).pipe(Effect.option)
+          (err) => fail(toError(err)),
+        )
+    })
 
-        if (Option.isNone(refreshed)) {
-          yield* Effect.promise(GeminiRuntime.clearLocalAuth).pipe(Effect.orElseSucceed(() => undefined))
-          return undefined
-        }
+    child.stdout?.on("error", (err) => fail(toError(err)))
+    void exited.then((code) => {
+      if (found || settledEarly) return
+      const detail = stderrTail.trim()
+      fail(
+        new Error(
+          detail
+            ? `Antigravity CLI exited during sign-in (code ${code ?? "unknown"}): ${detail}`
+            : "Antigravity CLI exited before returning a Google sign-in URL.",
+        ),
+      )
+    })
+  }).catch((err) => {
+    killLoginChild(child)
+    throw err
+  })
 
-        const tokens = refreshed.value
-        const refreshedNow = yield* Clock.currentTimeMillis
-        const expires = refreshedNow + (tokens.expires_in ?? 3600) * 1000
-        const email = emailFromIdToken(tokens.id_token) ?? existing.email
-        const nextState: GeminiRuntime.LocalAuthState = {
-          authenticated: true,
-          email,
-          accessToken: tokens.access_token,
-          refreshToken: tokens.refresh_token ?? existing.refreshToken,
-          expires,
+  const expiresAt = Date.now() + LOGIN_LIFETIME_MS
+  let submitted = false
+
+  return {
+    authorizationUrl: link.authorizationUrl,
+    state: link.state,
+    expiresAt,
+    submit: async (pasted: string) => {
+      if (Date.now() >= expiresAt) {
+        killLoginChild(child)
+        throw new Error("Google sign-in expired. Start sign-in again.")
+      }
+      if (submitted) {
+        throw new Error("Authorization code already submitted.")
+      }
+      const line = antigravityLoginInput({ state: link.state }, pasted)
+      submitted = true
+
+      await new Promise<void>((resolveWrite, rejectWrite) => {
+        if (!child.stdin || child.stdin.destroyed) {
+          return rejectWrite(new Error("Antigravity CLI login process closed before receiving the code."))
         }
-        yield* Effect.promise(() =>
-          GeminiRuntime.saveLocalAuth({
-            accessToken: nextState.accessToken,
-            refreshToken: nextState.refreshToken,
-            expires,
-            scope: tokens.scope ?? GEMINI_OAUTH_SCOPES.join(" "),
-            tokenType: tokens.token_type ?? "Bearer",
-            idToken: tokens.id_token,
-            email,
-          }),
-        ).pipe(Effect.orElseSucceed(() => undefined))
-        return nextState
+        child.stdin.write(`${line}\n`, (err) => (err ? rejectWrite(err) : resolveWrite()))
       })
 
-    if (!accessFresh) {
-      return yield* refreshFromLocal()
-    }
+      const exitCode = await Promise.race([
+        exited,
+        new Promise<"timeout">((resolveTimeout) => {
+          const timer = setTimeout(() => resolveTimeout("timeout"), LOGIN_SUBMIT_TIMEOUT_MS)
+          timer.unref?.()
+        }),
+      ])
 
-    const probe = yield* probeAccessToken(http, existing.accessToken)
-    if (probe.status === "ok") {
-      return probe.email && probe.email !== existing.email ? { ...existing, email: probe.email } : existing
-    }
-    if (probe.status === "unauthorized") {
-      return yield* refreshFromLocal()
-    }
-    return existing
-  })
+      if (exitCode === "timeout") {
+        const status = await probeProfileSignIn(prepared).catch(() => "out" as const)
+        killLoginChild(child)
+        if (status !== "in") {
+          throw new Error("Google sign-in did not complete in time. Try signing in again.")
+        }
+      }
+
+      if (typeof exitCode === "number" && exitCode !== 0) {
+        const detail = stderrTail.trim()
+        throw new Error(
+          detail ? `Google sign-in failed (${detail}). Start again.` : "Google sign-in failed. Start again.",
+        )
+      }
+
+      const authState = await GeminiRuntime.readLocalAuthState(prepared)
+      if (!authState.authenticated) {
+        const confirmed = await probeProfileSignIn(prepared).catch(() => "out" as const)
+        if (confirmed !== "in") {
+          throw new Error("Antigravity CLI finished without saving a Google session.")
+        }
+      }
+      return {
+        ...authState,
+        authenticated: true,
+        profileDir: prepared,
+      }
+    },
+    dispose: () => killLoginChild(child),
+  }
 }
 
-export const checkLocalAuth = Effect.fn("GeminiIntegration.checkLocalAuth")(function* () {
-  const state = yield* Effect.promise(GeminiRuntime.readLocalAuthState).pipe(Effect.orElseSucceed(() => undefined))
-  return Boolean(state?.authenticated)
-})
+function profileDirFromCredential(credential: Credential.OAuth): string | undefined {
+  const dir = credential.metadata?.profileDir
+  if (typeof dir === "string" && dir.trim()) return dir.trim()
+  const key = credential.metadata?.profileKey
+  if (typeof key === "string" && key.trim()) return GeminiRuntime.profileDirForAccount(key.trim())
+  return undefined
+}
 
-function buildOAuthCredential(state: GeminiRuntime.LocalAuthState): Credential.OAuth {
+async function fetchGoogleAccountEmail(accessToken: string): Promise<string | undefined> {
+  if (!accessToken || accessToken === "antigravity-cli") return undefined
+  const res = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(5_000),
+  }).catch(() => undefined)
+  if (!res?.ok) return undefined
+  const data = (await res.json().catch(() => undefined)) as { email?: unknown } | undefined
+  const email = typeof data?.email === "string" ? data.email.trim() : ""
+  return email || undefined
+}
+
+function buildOAuthCredential(state: GeminiRuntime.LocalAuthState, profileKey: string): Credential.OAuth {
   return Credential.OAuth.make({
     type: "oauth",
     methodID: METHOD_ID,
-    access: state.accessToken || "gemini-oauth",
-    refresh: state.refreshToken || state.accessToken || "gemini-oauth",
-    expires: Math.max(0, Math.floor(state.expires)),
-    ...(state.email ? { metadata: { email: state.email } } : {}),
+    access: state.accessToken || "antigravity-cli",
+    refresh: state.refreshToken || profileKey,
+    expires: state.expires > 0 ? state.expires : Date.now() + 365 * 24 * 60 * 60 * 1000,
+    metadata: {
+      mode: "antigravity-acp",
+      profileKey,
+      profileDir: state.profileDir,
+      ...(state.email ? { email: state.email } : {}),
+    },
   })
 }
 
-function createOAuthMethod(
-  http: HttpClient.HttpClient,
-  hasActiveConnection: () => Effect.Effect<boolean>,
-  onAuthenticated?: () => void,
-): IntegrationOAuthMethodRegistration {
+function createOAuthMethod(onAuthenticated?: (profileDir: string) => void): IntegrationOAuthMethodRegistration {
   return {
     integrationID: GeminiProvider.ID,
     method: {
       id: METHOD_ID,
       type: "oauth",
-      label: "Sign in with Google",
+      label: "Sign in with Google (Antigravity)",
     },
     label: (credential) => {
       const email = credential.metadata?.email
-      return typeof email === "string" && email.trim() ? email.trim() : "Google Account"
+      if (typeof email === "string" && email.trim()) return email.trim()
+      const key = credential.metadata?.profileKey
+      if (typeof key === "string" && key.trim()) return `Google (${key.trim()})`
+      return "Google (Antigravity)"
     },
     revoke: (value) =>
       Effect.gen(function* () {
-        const token =
-          value.refresh && value.refresh !== "gemini-oauth"
-            ? value.refresh
-            : value.access && value.access !== "gemini-oauth"
-              ? value.access
-              : ""
-        if (token) yield* revokeGoogleToken(http, token).pipe(Effect.orElseSucceed(() => undefined))
-        yield* Effect.promise(GeminiRuntime.clearLocalAuth).pipe(Effect.orElseSucceed(() => undefined))
+        const profileDir = profileDirFromCredential(value)
+        if (!profileDir) return
+        yield* Effect.promise(() => logoutProfileCli(profileDir)).pipe(Effect.orElseSucceed(() => undefined))
+        yield* Effect.promise(() => GeminiRuntime.removeProfileDir(profileDir)).pipe(Effect.orElseSucceed(() => undefined))
       }),
     refresh: (value) =>
       Effect.gen(function* () {
-        const local = yield* Effect.promise(GeminiRuntime.readLocalAuthState).pipe(Effect.orElseSucceed(() => undefined))
-        const refreshToken =
-          value.refresh && value.refresh !== "gemini-oauth"
-            ? value.refresh
-            : local?.refreshToken && local.refreshToken !== "gemini-oauth"
-              ? local.refreshToken
-              : ""
-        if (!refreshToken) {
-          return yield* Effect.fail(new Error("Google Gemini session expired. Sign in with Google again."))
+        const profileDir = profileDirFromCredential(value)
+        if (!profileDir || value.metadata?.mode !== "antigravity-acp") {
+          return yield* Effect.fail(new Error("Google Antigravity sign-in required. Connect Google Gemini again."))
         }
-        const client = geminiOAuthClient()
-        const tokens = yield* exchangeGoogleToken(
-          http,
-          {
-            grant_type: "refresh_token",
-            refresh_token: refreshToken,
-            client_id: client.clientID,
-            client_secret: client.clientSecret,
-          },
-          (detail) => `Google Gemini session expired or was revoked (${detail}). Connect Google Gemini again.`,
-        )
-        const now = yield* Clock.currentTimeMillis
-        const expires = now + (tokens.expires_in ?? 3600) * 1000
-        const prevEmail = typeof value.metadata?.email === "string" ? value.metadata.email.trim() || undefined : undefined
-        const email = emailFromIdToken(tokens.id_token) ?? local?.email ?? prevEmail
-        yield* Effect.tryPromise({
-          try: () =>
-            GeminiRuntime.saveLocalAuth({
-              accessToken: tokens.access_token,
-              refreshToken: tokens.refresh_token ?? refreshToken,
-              expires,
-              scope: tokens.scope ?? GEMINI_OAUTH_SCOPES.join(" "),
-              tokenType: tokens.token_type ?? "Bearer",
-              idToken: tokens.id_token,
-              email,
-            }),
+        const status = yield* Effect.tryPromise({
+          try: () => probeProfileSignIn(profileDir),
           catch: toError,
         })
-        return buildOAuthCredential({
-          authenticated: true,
-          email,
-          accessToken: tokens.access_token,
-          refreshToken: tokens.refresh_token ?? refreshToken,
-          expires,
-        })
+        if (status !== "in") {
+          return yield* Effect.fail(new Error("Google Antigravity session expired. Sign in again."))
+        }
+        const now = yield* Clock.currentTimeMillis
+        const authState = yield* Effect.promise(() => GeminiRuntime.readLocalAuthState(profileDir)).pipe(
+          Effect.orElseSucceed(() => ({
+            authenticated: true,
+            profileDir,
+            email: typeof value.metadata?.email === "string" ? value.metadata.email : undefined,
+            accessToken: value.access,
+            refreshToken: value.refresh,
+            expires: now + 7 * 24 * 60 * 60 * 1000,
+          })),
+        )
+        const key = typeof value.metadata?.profileKey === "string" ? value.metadata.profileKey : "default"
+        return buildOAuthCredential(authState, key)
       }),
     authorize: () =>
       Effect.gen(function* () {
-        const activeConn = yield* hasActiveConnection().pipe(Effect.orElseSucceed(() => undefined))
-        // Allow adding or re-authenticating multiple Google accounts whenever a credential is already saved.
-        if (!activeConn) {
-          const verified = yield* verifyOrRefreshLocalAuth(http)
-          if (verified?.authenticated) {
-            yield* Effect.promise(GeminiRuntime.ensureOAuthPersonalSettings).pipe(Effect.orElseSucceed(() => undefined))
-            onAuthenticated?.()
-            return {
-              mode: "auto" as const,
-              url: "",
-              instructions: verified.email
-                ? `Connected Google account (${verified.email}). Activating Gemini engine.`
-                : "Connected existing Google Gemini credentials. Activating Gemini engine.",
-              callback: Effect.succeed(buildOAuthCredential(verified)),
-            }
-          }
-        }
-
-        const client = geminiOAuthClient()
-        return yield* startGoogleLoopbackOAuth({
-          http,
-          clientID: client.clientID,
-          clientSecret: client.clientSecret,
-          scopes: GEMINI_OAUTH_SCOPES,
-          extraAuthParams: {
-            prompt: "consent select_account",
-          },
-          onTokens: (tokens, now) =>
-            Effect.gen(function* () {
-              const idEmail = emailFromIdToken(tokens.id_token)
-              const email = idEmail ?? (yield* fetchUserEmail(http, tokens.access_token))
-              const expires = now + (tokens.expires_in ?? 3600) * 1000
-              yield* Effect.tryPromise({
-                try: () =>
-                  GeminiRuntime.saveLocalAuth({
-                    accessToken: tokens.access_token,
-                    refreshToken: tokens.refresh_token,
-                    expires,
-                    scope: tokens.scope ?? GEMINI_OAUTH_SCOPES.join(" "),
-                    tokenType: tokens.token_type ?? "Bearer",
-                    idToken: tokens.id_token,
-                    email,
-                  }),
-                catch: toError,
-              })
-              onAuthenticated?.()
-              return buildOAuthCredential({
-                authenticated: true,
-                email,
-                accessToken: tokens.access_token,
-                refreshToken: tokens.refresh_token ?? "",
-                expires,
-              })
-            }),
+        const profileKey = `acct-${randomUUID().slice(0, 10)}`
+        const profileDir = GeminiRuntime.profileDirForAccount(profileKey)
+        const flow = yield* Effect.tryPromise({
+          try: () => startAntigravityLogin(profileDir),
+          catch: toError,
         })
+        yield* Effect.addFinalizer(() => Effect.sync(() => flow.dispose()))
+
+        return {
+          mode: "code" as const,
+          url: flow.authorizationUrl,
+          expiresAt: flow.expiresAt,
+          instructions:
+            "Open Google sign-in in your browser, authorize Antigravity, then paste either the authorization code or the full https://antigravity.google/oauth-callback?... URL.",
+          callback: (rawCode: string) =>
+            Effect.tryPromise({
+              try: async () => {
+                const state = await flow.submit(rawCode)
+                const email = state.email ?? (await fetchGoogleAccountEmail(state.accessToken).catch(() => undefined))
+                const enriched = email ? { ...state, email } : state
+                onAuthenticated?.(enriched.profileDir)
+                return buildOAuthCredential(enriched, profileKey)
+              },
+              catch: toError,
+            }),
+        }
       }),
   }
 }
 
 export const syncActiveCredential = Effect.fn("GeminiIntegration.syncActiveCredential")(function* (
   ctx: Context,
-) {
+): Effect.fn.Return<{
+  readonly switched: boolean
+  readonly key: string | undefined
+  readonly profileDir: string | undefined
+}> {
   const connection = yield* ctx.integration.connection.active(GeminiProvider.ID)
   if (!connection || connection.type !== "credential") {
-    return { switched: false as const, key: undefined }
+    return { switched: false, key: undefined, profileDir: undefined }
   }
 
   const resolved = yield* ctx.integration.connection.resolve(connection).pipe(Effect.option)
-  const resolvedValue = Option.getOrUndefined(resolved)
-  if (!resolvedValue || resolvedValue.type !== "oauth") {
+  const value = Option.getOrUndefined(resolved)
+  if (!value || value.type !== "oauth" || value.metadata?.mode !== "antigravity-acp") {
     yield* ctx.integration.connection.status({
       integrationID: GeminiProvider.ID,
       connection,
       status: {
         status: "needs_auth",
-        message: "Sign in with Google to activate the built-in Gemini engine.",
+        message: "Sign in with Google via Antigravity CLI to activate Gemini models.",
       },
     })
-    return { switched: false as const, key: undefined }
+    return { switched: false, key: undefined, profileDir: undefined }
   }
 
-  const oauth = resolvedValue
-  const email = typeof oauth.metadata?.email === "string" ? oauth.metadata.email.trim() || undefined : undefined
-  const nextKey = `${connection.id}:${email ?? ""}:${oauth.access}`
-
-  if (oauth.access && oauth.access !== "gemini-oauth") {
-    const local = yield* Effect.promise(GeminiRuntime.readLocalAuthState).pipe(Effect.orElseSucceed(() => undefined))
-    const matchesLocal =
-      Boolean(local?.authenticated) &&
-      local?.accessToken === oauth.access &&
-      (!email || local?.email === email)
-
-    if (!matchesLocal) {
-      yield* Effect.promise(() =>
-        GeminiRuntime.saveLocalAuth({
-          accessToken: oauth.access,
-          refreshToken: oauth.refresh && oauth.refresh !== "gemini-oauth" ? oauth.refresh : undefined,
-          expires: oauth.expires,
-          email,
-        }),
-      ).pipe(Effect.orElseSucceed(() => undefined))
-
-      yield* ctx.integration.connection.status({
-        integrationID: GeminiProvider.ID,
-        connection,
-        status: undefined,
-      })
-
-      return { switched: true as const, key: nextKey }
-    }
+  const profileDir = profileDirFromCredential(value)
+  if (!profileDir) {
+    yield* ctx.integration.connection.status({
+      integrationID: GeminiProvider.ID,
+      connection,
+      status: {
+        status: "needs_auth",
+        message: "Antigravity profile missing. Sign in with Google again.",
+      },
+    })
+    return { switched: false, key: undefined, profileDir: undefined }
   }
 
+  yield* Effect.promise(() => GeminiRuntime.prepareProfileDir(profileDir)).pipe(Effect.orElseSucceed(() => undefined))
   yield* ctx.integration.connection.status({
     integrationID: GeminiProvider.ID,
     connection,
     status: undefined,
   })
-  return { switched: false as const, key: nextKey }
+  return {
+    switched: false,
+    key: `${connection.id}:${profileDir}`,
+    profileDir,
+  }
 })
 
 export const register = Effect.fn("GeminiIntegration.register")(function* (
   ctx: Context,
-  onAuthenticated?: () => void,
+  onAuthenticated?: (profileDir: string) => void,
 ) {
-  const http = yield* HttpClient.HttpClient
   yield* ctx.integration.transform((editor) => {
     editor.update(GeminiProvider.ID, (integration) => {
-      integration.name = "Google Gemini"
+      integration.name = "Google Gemini (Antigravity)"
     })
-    editor.method.update(
-      createOAuthMethod(
-        http,
-        () => ctx.integration.connection.active(GeminiProvider.ID).pipe(Effect.map(Boolean)),
-        onAuthenticated,
-      ),
-    )
+    editor.method.update(createOAuthMethod(onAuthenticated))
   })
 
   yield* syncActiveCredential(ctx)

@@ -60,6 +60,14 @@ export function CustomAppearanceEffect() {
 
   createEffect(() => {
     if (typeof document === "undefined") return
+    syncLiquidGlassEffect({
+      enabled: settings.appearance.liquidGlass(),
+      background: settings.appearance.background(),
+    })
+  })
+
+  createEffect(() => {
+    if (typeof document === "undefined") return
 
     const currentTheme = theme.themes()[theme.themeId()]
     const mode = theme.mode()
@@ -78,58 +86,87 @@ export function CustomAppearanceEffect() {
     const statusAccentColor = settings.appearance.statusAccent() ? activity().accentColor : undefined
     const chatStyle = settings.appearance.chatStyle()
     const liquidGlassEnabled = settings.appearance.liquidGlass()
+    const eyeComfort = settings.appearance.eyeComfort()
+    const uiScale = settings.appearance.uiScale()
+    const baseThemeId = theme.themeId()
+    const zenMode = settings.appearance.zenMode()
 
     const css = computeCustomAppearanceCss({
       baseVariant,
+      baseThemeId,
       isDark: mode === "dark",
       customTheme,
       hasBackground,
       panelOpacity: bg.panelOpacity,
       statusAccentColor,
       chatStyle,
+      eyeComfort,
     })
 
-    if (hasBackground) {
-      document.documentElement.dataset.customBg = "active"
+    const root = document.documentElement
+    if (eyeComfort) {
+      if (root.dataset.eyeComfort !== "true") root.dataset.eyeComfort = "true"
     }
-    if (!hasBackground) {
-      delete document.documentElement.dataset.customBg
+    if (!eyeComfort && "eyeComfort" in root.dataset) {
+      delete root.dataset.eyeComfort
+    }
+
+    if (uiScale !== "default") {
+      if (root.dataset.uiScale !== uiScale) root.dataset.uiScale = uiScale
+    }
+    if (uiScale === "default" && "uiScale" in root.dataset) {
+      delete root.dataset.uiScale
+    }
+
+    if (!customTheme.surface && !hasBackground && baseThemeId === "oc-2") {
+      const nextBg = eyeComfort
+        ? mode === "dark"
+          ? "#13151a"
+          : "#f3f2ed"
+        : mode === "dark"
+          ? "#080808"
+          : "#fafafa"
+      if (root.style.backgroundColor !== nextBg) root.style.backgroundColor = nextBg
+    }
+
+    if (hasBackground) {
+      if (root.dataset.customBg !== "active") root.dataset.customBg = "active"
+    }
+    if (!hasBackground && "customBg" in root.dataset) {
+      delete root.dataset.customBg
     }
 
     if (liquidGlassEnabled) {
-      document.documentElement.dataset.liquidGlass = "active"
+      if (root.dataset.liquidGlass !== "active") root.dataset.liquidGlass = "active"
     }
-    if (!liquidGlassEnabled) {
-      delete document.documentElement.dataset.liquidGlass
+    if (!liquidGlassEnabled && "liquidGlass" in root.dataset) {
+      delete root.dataset.liquidGlass
     }
-
-    syncLiquidGlassEffect({
-      enabled: liquidGlassEnabled,
-      background: bg,
-    })
 
     if (chatStyle.bubbleStyle !== "default") {
-      document.documentElement.dataset.chatStyle = chatStyle.bubbleStyle
+      if (root.dataset.chatStyle !== chatStyle.bubbleStyle) root.dataset.chatStyle = chatStyle.bubbleStyle
     }
-    if (chatStyle.bubbleStyle === "default") {
-      delete document.documentElement.dataset.chatStyle
+    if (chatStyle.bubbleStyle === "default" && "chatStyle" in root.dataset) {
+      delete root.dataset.chatStyle
     }
 
-    if (settings.appearance.zenMode()) {
-      document.documentElement.dataset.zen = "true"
+    if (zenMode) {
+      if (root.dataset.zen !== "true") root.dataset.zen = "true"
     }
-    if (!settings.appearance.zenMode()) {
-      delete document.documentElement.dataset.zen
+    if (!zenMode && "zen" in root.dataset) {
+      delete root.dataset.zen
     }
 
     const styleEl = ensureCustomStyleElement()
-    if (styleEl) styleEl.textContent = css
+    if (styleEl && styleEl.textContent !== css) styleEl.textContent = css
   })
 
   onCleanup(() => {
     if (typeof document === "undefined") return
     delete document.documentElement.dataset.customBg
     delete document.documentElement.dataset.liquidGlass
+    delete document.documentElement.dataset.eyeComfort
+    delete document.documentElement.dataset.uiScale
     delete document.documentElement.dataset.chatStyle
     delete document.documentElement.dataset.zen
     disposeLiquidGlassEffect()

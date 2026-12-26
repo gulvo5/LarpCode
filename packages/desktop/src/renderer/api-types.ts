@@ -19,6 +19,8 @@ import type {
   LocalImageLoraRecommendResult,
   LocalImageModel,
   LocalImageRuntimeProbe,
+  LocalModelEnsureReadyInput,
+  LocalModelEnsureReadyResult,
   LocalRuntimesProbe,
   LocalVoiceStatus,
   LocalVoiceTranscribeInput,
@@ -100,6 +102,7 @@ export type ElectronAPI = {
   ensureOllamaReady(input?: { ollamaUrl?: string }): Promise<LocalAiTaskSnapshot>
   pullLocalModel(input: { modelTag: string; ollamaUrl?: string }): Promise<LocalAiTaskSnapshot>
   importLocalGgufModel(input: { filePath: string; modelName?: string; ollamaUrl?: string }): Promise<LocalAiTaskSnapshot>
+  ensureLocalModelReady(input: LocalModelEnsureReadyInput): Promise<LocalModelEnsureReadyResult>
   deleteLocalOllamaModel(input: { modelTag: string; ollamaUrl?: string }): Promise<{ ok: boolean; error?: string }>
   getLocalAiTaskStatus(): Promise<LocalAiTaskSnapshot>
   cancelLocalAiTask(): Promise<{ cancelled: boolean }>

@@ -1,0 +1,12 @@
+Guide the operator through a fast, interactive setup interview to configure this bot's identity, persona, permissions, and memory.
+
+User extra notes:
+$ARGUMENTS
+
+Instructions:
+1. First inspect your current profile with `list_bots`, `bot_memory` (`read`), and `team_memory` (`read`) so you know what is already configured.
+2. Conduct a concise interview, asking **at most 2 questions at a time** cleanly across these areas (skip anything already clear from User extra notes above):
+   - **Role & Specialty**: Name, `@handle`, one-line role, and what tasks 23:59 wants you focused on.
+   - **Instructions & Style (Soul)**: Tone, constraints, verification habits, and output style.
+   - **Memory & Shared Team Notes**: Any permanent project facts for `bot_memory` or shared `team_memory`.
+3. Once confirmed (or immediately if the user gave a complete brief in `$ARGUMENTS`), apply the updates using `configure_bot` on your own bot ID, plus `bot_memory` and/or `team_memory`, then summarize the final saved profile in one crisp block.

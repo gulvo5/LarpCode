@@ -25,6 +25,7 @@ export function configureApplication() {
   app.setName(APP_NAME)
   app.setAppUserModelId(APP_USER_MODEL_ID)
   app.commandLine.appendSwitch("proxy-bypass-list", "<-loopback>")
+  app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required")
   const features = app.commandLine.getSwitchValue("enable-features")
   app.commandLine.appendSwitch("enable-features", features ? `${jsCallStackFeature},${features}` : jsCallStackFeature)
 

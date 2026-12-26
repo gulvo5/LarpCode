@@ -27,6 +27,10 @@ const ConnectServerScreen = lazy(() =>
   import("@/servers/connect/screen").then((module) => ({ default: module.ConnectServerScreen })),
 )
 
+const CollabJoinRoute = lazy(() =>
+  import("@/collab/join-route").then((module) => ({ default: module.CollabJoinRoute })),
+)
+
 // The dev server and Beta only. Both are fixed at build time, so other builds, prod included, drop the import and never
 // contain the lab, its stories or knobs. Beta loads it as its own chunk, only when /components opens.
 const ComponentsLab =
@@ -75,6 +79,7 @@ export function AppRoutes() {
         )}
       />
       <Route path="/new-session" component={DraftRoute} />
+      <Route path="/join" component={CollabJoinRoute} />
       {ComponentsLab && <Route path="/components" component={ComponentsLab} />}
     </Route>
   )

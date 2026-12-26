@@ -1,0 +1,34 @@
+[data-component="model-avatar"] {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--model-accent, #6366f1) 14%, var(--v2-background-bg-base, transparent));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--model-accent, #6366f1) 34%, transparent),
+    0 1px 3px rgba(0, 0, 0, 0.14);
+  overflow: hidden;
+  user-select: none;
+  padding: 5px;
+}
+
+[data-component="model-avatar"] img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+[data-color-scheme="dark"] [data-component="model-avatar"][data-mono="true"] img {
+  filter: brightness(0) invert(0.95);
+}
+
+[data-component="model-avatar"] [data-slot="model-avatar-monogram"] {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--model-accent, #6366f1);
+  line-height: 1;
+}

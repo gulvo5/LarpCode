@@ -74,7 +74,10 @@ export const make = createLocalProviderPlugin({
       shows.set(client.root, { apiKey: client.apiKey, entries })
       return models.filter(
         (model): model is DiscoveredModel =>
-          model !== undefined && (model.show.capabilities?.includes("completion") ?? false),
+          model !== undefined &&
+          (!model.show.capabilities ||
+            model.show.capabilities.length === 0 ||
+            model.show.capabilities.includes("completion")),
       )
     }),
   model: (item) => ({

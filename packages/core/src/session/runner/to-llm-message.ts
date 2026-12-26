@@ -258,8 +258,13 @@ function toLLMMessage(message: SessionMessage.Info, model: Model.Ref, providerMe
         }),
       ]
     case "user":
+      const agentHints =
+        message.agents && message.agents.length > 0
+          ? [Message.text(`Referenced agents/bots: ${message.agents.map((item) => `@${item.name}`).join(", ")}`)]
+          : []
       const content = [
         ...(message.skills ?? []).flatMap((skill) => (skill.text === undefined ? [] : [Message.text(skill.text)])),
+        ...agentHints,
         ...(message.text === "" ? [] : [Message.text(message.text)]),
         ...userAttachmentContent(message.files ?? []),
       ]

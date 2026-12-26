@@ -136,8 +136,13 @@ export const make = (deps: Deps) => {
     periods.delete(sessionID)
     const jobState = yield* deps.jobs.prepareSubagentReport(sessionID, period?.boundGeneration)
     const initial = yield* deps.store.get(sessionID)
-    // An automation run's child finishes quietly; only a follow-up the parent sent through a Job reports back.
-    if ((!initial?.parentID || Automation.isRunSession(sessionID)) && jobState.mode === "none") {
+    const isDirectBotChat =
+      initial?.metadata !== undefined &&
+      initial.metadata !== null &&
+      typeof initial.metadata === "object" &&
+      (initial.metadata as Record<string, unknown>).threadKind === "bot-chat"
+    // Automation runs and dedicated per-bot chat tabs never inject <background-result> into parent sessions.
+    if ((!initial?.parentID || Automation.isRunSession(sessionID) || isDirectBotChat) && jobState.mode === "none") {
       return {
         commit: () => deps.store.release(sessionID),
         deliver: Effect.void,

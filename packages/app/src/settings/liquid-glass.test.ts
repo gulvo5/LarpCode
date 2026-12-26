@@ -3,6 +3,7 @@ import {
   buildVibrancyMatrixValues,
   circleMap,
   computeHighlightIntensity,
+  disposeLiquidGlassEffect,
   gradSdRoundedRect,
   LIQUID_GLASS_BUTTON_SPEC,
   LIQUID_GLASS_PANEL_SPEC,
@@ -10,6 +11,7 @@ import {
   resolveEffectiveLensSpec,
   sampleRefractedOffset,
   sdRoundedRect,
+  syncLiquidGlassEffect,
 } from "./liquid-glass"
 
 describe("AndroidLiquidGlass SDF and lens math", () => {
@@ -96,5 +98,37 @@ describe("AndroidLiquidGlass SDF and lens math", () => {
     expect(m[0] + m[1] + m[2]).toBeCloseTo(1, 6)
     expect(m[3] + m[4] + m[5]).toBeCloseTo(1, 6)
     expect(m[6] + m[7] + m[8]).toBeCloseTo(1, 6)
+  })
+})
+
+describe("Liquid Glass DOM runtime", () => {
+  test("does not inject X-ray wallpaper canvas or SVG displacement filter onto panel buttons", () => {
+    const panel = document.createElement("div")
+    panel.className = "settings-screen"
+    const btn = document.createElement("button")
+    btn.setAttribute("data-component", "button-v2")
+    btn.textContent = "Сохранить память"
+    const staleCanvas = document.createElement("canvas")
+    staleCanvas.setAttribute("data-oc-lg-layer", "true")
+    btn.prepend(staleCanvas)
+    btn.style.setProperty("--oc-lg-filter", "url(#oc-lg-f-stale)")
+    panel.appendChild(btn)
+    document.body.appendChild(panel)
+
+    syncLiquidGlassEffect({
+      enabled: true,
+      background: { kind: "image", color: "#000000", image: "https://example.com/bg.png", blur: 0, dim: 20, panelOpacity: 90 },
+    })
+
+    const hasLegacyCanvas = btn.querySelector('[data-oc-lg-layer="true"]')
+    const filterValue = btn.style.getPropertyValue("--oc-lg-filter")
+    const svgRoot = document.getElementById("oc-liquid-glass-svg-defs")
+
+    disposeLiquidGlassEffect()
+    panel.remove()
+
+    expect(hasLegacyCanvas).toBeNull()
+    expect(filterValue).toBe("")
+    expect(svgRoot).toBeNull()
   })
 })

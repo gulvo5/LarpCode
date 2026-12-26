@@ -26,12 +26,20 @@
 }
 
 .app-background-shader[data-shader="aurora"] {
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-shader-base);
+}
+
+.app-background-shader[data-shader="aurora"]::before {
+  content: "";
+  position: absolute;
+  inset: -10%;
   background:
     radial-gradient(ellipse 65% 48% at 18% 22%, color-mix(in srgb, var(--bg-shader-accent) 44%, transparent), transparent 65%),
     radial-gradient(ellipse 58% 52% at 82% 28%, color-mix(in srgb, var(--bg-shader-secondary) 38%, transparent), transparent 68%),
-    radial-gradient(ellipse 72% 45% at 52% 84%, color-mix(in srgb, var(--bg-shader-accent) 28%, transparent), transparent 72%),
-    var(--bg-shader-base);
-  background-size: 118% 118%;
+    radial-gradient(ellipse 72% 45% at 52% 84%, color-mix(in srgb, var(--bg-shader-accent) 28%, transparent), transparent 72%);
+  will-change: transform;
   animation: app-bg-aurora-drift 18s ease-in-out infinite alternate;
 }
 
@@ -63,14 +71,14 @@
 
 @keyframes app-bg-aurora-drift {
   0% {
-    background-position: 0% 0%;
+    transform: translate3d(0, 0, 0);
   }
   100% {
-    background-position: 6% -5%;
+    transform: translate3d(-4%, 3%, 0);
   }
 }
 
-:root[data-motion="reduce"] .app-background-shader[data-shader="aurora"] {
+:root[data-motion="reduce"] .app-background-shader[data-shader="aurora"]::before {
   animation: none;
 }
 
@@ -90,24 +98,24 @@
 :root[data-custom-bg="active"] [data-component="dialog-content"],
 :root[data-custom-bg="active"] [data-component="select-content"],
 :root[data-custom-bg="active"] [data-component="popover-content"] {
-  backdrop-filter: blur(22px) saturate(140%);
-  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(120%);
+  -webkit-backdrop-filter: blur(12px) saturate(120%);
 }
 
 :root[data-custom-bg="active"] [data-component="dialog-v2"] [data-slot="dialog-container"] {
   border: 0.5px solid var(--v2-border-border-base);
 }
 
-/* 1:1 port of Kyant0/AndroidLiquidGlass (`vibrancy`, `blur`, `lens`, `Highlight.Default`, `Shadow.Default`). */
+/* Native compositor frosted Liquid Glass: softly blurs whichever panel or background lies directly behind each element. */
 :root[data-liquid-glass="active"] [data-oc-lg-layer="true"] {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  z-index: -1;
-  pointer-events: none;
-  border-radius: inherit;
-  display: block;
+  display: none;
+}
+
+:root[data-liquid-glass="active"] [data-component="main-bots-panel"] {
+  background: color-mix(in srgb, var(--v2-background-bg-layer-01) 66%, transparent);
+  -webkit-backdrop-filter: blur(10px) saturate(1.12);
+  backdrop-filter: blur(10px) saturate(1.12);
+  border-color: color-mix(in srgb, var(--v2-border-border-base) 65%, transparent);
 }
 
 :root[data-liquid-glass="active"] [data-component="composer"],
@@ -117,18 +125,20 @@
   position: relative;
   isolation: isolate;
   border-radius: 22px;
-  background: rgba(250, 250, 250, 0.4);
-  border-color: transparent;
-  -webkit-backdrop-filter: saturate(1.5) blur(4px);
-  backdrop-filter: var(--oc-lg-filter, saturate(1.5) blur(4px));
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.1);
+  background: rgba(250, 250, 252, 0.62);
+  border-color: rgba(15, 23, 42, 0.08);
+  -webkit-backdrop-filter: blur(12px) saturate(1.14);
+  backdrop-filter: blur(12px) saturate(1.14);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
 }
 
 :root[data-liquid-glass="active"][data-color-scheme="dark"] [data-component="composer"],
 :root[data-liquid-glass="active"][data-color-scheme="dark"] [data-component="composer"][data-dock-border-underlay="true"],
 :root[data-liquid-glass="active"][data-color-scheme="dark"] [data-component="session-composer-dock"] [data-component="composer"],
 :root[data-liquid-glass="active"][data-color-scheme="dark"] [data-component="new-session"] [data-component="composer"] {
-  background: rgba(18, 18, 18, 0.4);
+  background: rgba(22, 24, 29, 0.62);
+  border-color: rgba(255, 255, 255, 0.1);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
 }
 
 :root[data-liquid-glass="active"] [data-component="composer"]::before {
@@ -138,6 +148,7 @@
   z-index: 20;
   border-radius: inherit;
   pointer-events: none;
+  opacity: 0.45;
   background-image: var(--oc-lg-highlight, none);
   background-size: 100% 100%;
   background-repeat: no-repeat;
@@ -154,17 +165,93 @@
     .profile-chip
   ) {
   position: relative;
-  isolation: isolate;
   border-radius: 9999px;
-  background-color: transparent;
-  background-image: none;
-  border-color: transparent;
-  -webkit-backdrop-filter: saturate(1.5) blur(2px);
-  backdrop-filter: var(--oc-lg-filter, saturate(1.5) blur(2px));
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.1);
   transition:
     transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1),
-    background-color 160ms ease;
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+
+:root[data-liquid-glass="active"]
+  :is(
+    [data-component="button-v2"]:not([data-variant="ghost"]):not([data-variant="ghost-muted"]):not([data-variant="submit"]):not([data-variant="contrast"]):not([data-variant="danger"]),
+    [data-component="icon-button-v2"]:not([data-variant="ghost"]):not([data-variant="ghost-muted"]):not([data-variant="submit"]):not([data-variant="contrast"]):not([data-variant="danger"]):not(.composer-submit-custom),
+    [data-component="split-button-v2"],
+    [data-composer-pill],
+    button.settings-preset-chip,
+    .profile-chip
+  ) {
+  background-color: rgba(255, 255, 255, 0.64);
+  border-color: rgba(15, 23, 42, 0.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 2px 8px rgba(0, 0, 0, 0.05);
+}
+
+:root[data-liquid-glass="active"]
+  :is(
+    [data-component="button-v2"]:not([data-variant="ghost"]):not([data-variant="ghost-muted"]):not([data-variant="submit"]):not([data-variant="contrast"]):not([data-variant="danger"]),
+    [data-component="icon-button-v2"]:not([data-variant="ghost"]):not([data-variant="ghost-muted"]):not([data-variant="submit"]):not([data-variant="contrast"]):not([data-variant="danger"]):not(.composer-submit-custom),
+    [data-component="split-button-v2"],
+    [data-composer-pill],
+    button.settings-preset-chip,
+    .profile-chip
+  ):hover:not(:disabled) {
+  background-color: rgba(255, 255, 255, 0.8);
+}
+
+:root[data-liquid-glass="active"][data-color-scheme="dark"]
+  :is(
+    [data-component="button-v2"]:not([data-variant="ghost"]):not([data-variant="ghost-muted"]):not([data-variant="submit"]):not([data-variant="contrast"]):not([data-variant="danger"]),
+    [data-component="icon-button-v2"]:not([data-variant="ghost"]):not([data-variant="ghost-muted"]):not([data-variant="submit"]):not([data-variant="contrast"]):not([data-variant="danger"]):not(.composer-submit-custom),
+    [data-component="split-button-v2"],
+    [data-composer-pill],
+    button.settings-preset-chip,
+    .profile-chip
+  ) {
+  background-color: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 2px 10px rgba(0, 0, 0, 0.22);
+}
+
+:root[data-liquid-glass="active"][data-color-scheme="dark"]
+  :is(
+    [data-component="button-v2"]:not([data-variant="ghost"]):not([data-variant="ghost-muted"]):not([data-variant="submit"]):not([data-variant="contrast"]):not([data-variant="danger"]),
+    [data-component="icon-button-v2"]:not([data-variant="ghost"]):not([data-variant="ghost-muted"]):not([data-variant="submit"]):not([data-variant="contrast"]):not([data-variant="danger"]):not(.composer-submit-custom),
+    [data-component="split-button-v2"],
+    [data-composer-pill],
+    button.settings-preset-chip,
+    .profile-chip
+  ):hover:not(:disabled) {
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
+:root[data-liquid-glass="active"]
+  :is(
+    [data-component="button-v2"]:is([data-variant="ghost"], [data-variant="ghost-muted"]),
+    [data-component="icon-button-v2"]:is([data-variant="ghost"], [data-variant="ghost-muted"]):not(.composer-submit-custom)
+  ) {
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+:root[data-liquid-glass="active"]
+  :is(
+    [data-component="button-v2"]:is([data-variant="ghost"], [data-variant="ghost-muted"]),
+    [data-component="icon-button-v2"]:is([data-variant="ghost"], [data-variant="ghost-muted"]):not(.composer-submit-custom)
+  ):hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--v2-background-bg-layer-02) 72%, transparent);
+}
+
+:root[data-liquid-glass="active"]
+  :is(
+    [data-component="button-v2"][data-variant="danger"],
+    [data-component="icon-button-v2"][data-variant="danger"]:not(.composer-submit-custom)
+  ) {
+  background-color: color-mix(in srgb, var(--v2-background-bg-danger) 78%, transparent);
 }
 
 :root[data-liquid-glass="active"]
@@ -179,7 +266,7 @@
     [data-component="button-v2"][data-variant="contrast"],
     [data-component="icon-button-v2"]:is([data-variant="submit"], [data-variant="contrast"]):not(.composer-submit-custom)
   ) {
-  background-color: color-mix(in srgb, var(--v2-background-bg-accent) 75%, transparent);
+  background-color: color-mix(in srgb, var(--v2-background-bg-accent) 80%, transparent);
   color: var(--v2-text-text-contrast);
 }
 
@@ -190,28 +277,7 @@
   [data-component="composer"]
   [data-slot="composer-rules-toggle"][aria-pressed="true"],
 :root[data-liquid-glass="active"] button.settings-preset-chip[data-active] {
-  background-color: color-mix(in srgb, var(--v2-background-bg-accent) 42%, transparent) !important;
-}
-
-:root[data-liquid-glass="active"]
-  :is(
-    [data-component="button-v2"],
-    [data-component="icon-button-v2"]:not(.composer-submit-custom),
-    [data-component="split-button-v2"],
-    [data-composer-pill],
-    button.settings-preset-chip,
-    .profile-chip
-  )::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  border-radius: inherit;
-  pointer-events: none;
-  background-image: var(--oc-lg-highlight, none);
-  background-size: 100% 100%;
-  background-repeat: no-repeat;
-  mix-blend-mode: plus-lighter;
+  background-color: color-mix(in srgb, var(--v2-background-bg-accent) 34%, transparent) !important;
 }
 
 :root[data-liquid-glass="active"]
@@ -231,11 +297,10 @@
   opacity: 0;
   background: radial-gradient(
     circle var(--lg-touch-r, 48px) at var(--lg-touch-x, 50%) var(--lg-touch-y, 50%),
-    rgba(255, 255, 255, 0.15) 50%,
-    rgba(255, 255, 255, 0.08) 72%,
+    rgba(255, 255, 255, 0.14) 50%,
+    rgba(255, 255, 255, 0.06) 72%,
     transparent 100%
   );
-  mix-blend-mode: plus-lighter;
   transition: opacity 150ms ease;
 }
 
@@ -247,7 +312,7 @@
     button.settings-preset-chip,
     .profile-chip
   ):is([data-lg-pressed="true"], :active, [data-state="pressed"]):not(:disabled) {
-  transform: scale(var(--lg-press-scale, 1.06));
+  transform: scale(var(--lg-press-scale, 1.03));
 }
 
 :root[data-liquid-glass="active"]
@@ -259,4 +324,47 @@
     .profile-chip
   ):is([data-lg-pressed="true"], :active, [data-state="pressed"]):not(:disabled)::after {
   opacity: 1;
+}
+
+/* Eye Comfort softens specular rims, shadow halos, and heavy backdrop blur saturation. */
+:root[data-eye-comfort="true"][data-custom-bg="active"] [data-component="dialog-v2"] [data-slot="dialog-container"],
+:root[data-eye-comfort="true"][data-custom-bg="active"] [data-component="dialog-content"],
+:root[data-eye-comfort="true"][data-custom-bg="active"] [data-component="select-content"],
+:root[data-eye-comfort="true"][data-custom-bg="active"] [data-component="popover-content"] {
+  backdrop-filter: blur(14px) saturate(112%);
+  -webkit-backdrop-filter: blur(14px) saturate(112%);
+}
+
+:root[data-eye-comfort="true"][data-liquid-glass="active"] [data-component="composer"],
+:root[data-eye-comfort="true"][data-liquid-glass="active"] [data-component="composer"][data-dock-border-underlay="true"],
+:root[data-eye-comfort="true"][data-liquid-glass="active"] [data-component="session-composer-dock"] [data-component="composer"],
+:root[data-eye-comfort="true"][data-liquid-glass="active"] [data-component="new-session"] [data-component="composer"] {
+  background: rgba(248, 247, 243, 0.74);
+  -webkit-backdrop-filter: blur(14px) saturate(1.08);
+  backdrop-filter: blur(14px) saturate(1.08);
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.08);
+}
+
+:root[data-eye-comfort="true"][data-liquid-glass="active"][data-color-scheme="dark"] [data-component="composer"],
+:root[data-eye-comfort="true"][data-liquid-glass="active"][data-color-scheme="dark"] [data-component="composer"][data-dock-border-underlay="true"],
+:root[data-eye-comfort="true"][data-liquid-glass="active"][data-color-scheme="dark"] [data-component="session-composer-dock"] [data-component="composer"],
+:root[data-eye-comfort="true"][data-liquid-glass="active"][data-color-scheme="dark"] [data-component="new-session"] [data-component="composer"] {
+  background: rgba(25, 28, 34, 0.74);
+  box-shadow: 0 2px 16px rgba(0, 0, 0, 0.22);
+}
+
+:root[data-eye-comfort="true"][data-liquid-glass="active"]
+  :is(
+    [data-component="button-v2"],
+    [data-component="icon-button-v2"]:not(.composer-submit-custom),
+    [data-component="split-button-v2"],
+    [data-composer-pill],
+    button.settings-preset-chip,
+    .profile-chip
+  ) {
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+}
+
+:root[data-eye-comfort="true"][data-liquid-glass="active"] [data-component="composer"]::before {
+  opacity: 0.24;
 }

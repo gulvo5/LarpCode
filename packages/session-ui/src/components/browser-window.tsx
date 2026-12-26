@@ -37,6 +37,10 @@ export interface BrowserWindowProps {
   readonly onPageChange?: (index: number) => void
   readonly fill?: boolean
   readonly showResponsiveToggle?: boolean
+  readonly pinned?: boolean
+  readonly pinLabel?: string
+  readonly unpinLabel?: string
+  readonly onTogglePin?: () => void
   readonly onDockToSidebar?: () => void
   readonly dockLabel?: string
   readonly onRestoreToChat?: () => void
@@ -315,6 +319,20 @@ export function BrowserWindow(props: BrowserWindowProps) {
             </Show>
 
             {props.actions}
+
+            <Show when={props.onTogglePin}>
+              <Tooltip value={props.pinned ? (props.unpinLabel ?? "Unpin from sidebar") : (props.pinLabel ?? "Pin to sidebar")}>
+                <button
+                  type="button"
+                  class="bw-icon-btn"
+                  data-active={props.pinned ? "true" : "false"}
+                  aria-label={props.pinned ? (props.unpinLabel ?? "Unpin from sidebar") : (props.pinLabel ?? "Pin to sidebar")}
+                  onClick={props.onTogglePin}
+                >
+                  <Icon name="pin" size="small" />
+                </button>
+              </Tooltip>
+            </Show>
 
             <Show when={props.onRestoreToChat}>
               <button

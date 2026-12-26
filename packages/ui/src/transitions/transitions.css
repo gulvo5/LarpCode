@@ -1,0 +1,1046 @@
+/* Shared motion & micro-interaction primitives from transitions.dev + self-crafted gooey plus menu */
+
+:root {
+  /* 1. Notification badge */
+  --badge-slide-dur: 260ms;
+  --badge-pop-dur: 500ms;
+  --badge-pop-close-dur: 180ms;
+  --badge-fade-dur: 400ms;
+  --badge-fade-close-dur: 180ms;
+  --badge-blur: 2px;
+  --badge-offset-x: -8.2px;
+  --badge-offset-y: 12.4px;
+  --badge-slide-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --badge-pop-ease: cubic-bezier(0.34, 1.36, 0.64, 1);
+  --badge-close-ease: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* 2. Success check */
+  --check-opacity-dur: 500ms;
+  --check-rotate-dur: 500ms;
+  --check-rotate-from: 80deg;
+  --check-bob-dur: 500ms;
+  --check-y-amount: 14px;
+  --check-blur-dur: 500ms;
+  --check-blur-from: 8px;
+  --check-path-dur: 500ms;
+  --check-path-delay: 80ms;
+  --check-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --check-ease-opacity: cubic-bezier(0.22, 1, 0.36, 1);
+  --check-ease-rotate: cubic-bezier(0.22, 1, 0.36, 1);
+  --check-ease-bob: cubic-bezier(0.34, 1.35, 0.64, 1);
+  --check-ease-path: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* 3. Gooey plus menu */
+  --gooey-dur: 420ms;
+  --gooey-close-dur: 210ms;
+  --gooey-ease: cubic-bezier(0.34, 1.36, 0.64, 1);
+  --gooey-close-ease: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* 4. Avatar group hover */
+  --avatar-lift: -5px;
+  --avatar-dur: 320ms;
+  --avatar-scale: 1.08;
+  --avatar-falloff: 0.45;
+  --avatar-ease-in: cubic-bezier(0.22, 1, 0.36, 1);
+  --avatar-ease-out: cubic-bezier(0.34, 3.85, 0.64, 1);
+
+  /* 5. Shimmer text */
+  --shimmer-dur: 2000ms;
+  --shimmer-base: var(--v2-text-text-muted, var(--text-weak));
+  --shimmer-highlight: var(--v2-text-text-strong, var(--text-strong));
+  --shimmer-band: 400%;
+  --shimmer-ease: linear;
+
+  /* 6a. Spinning counter */
+  --reel-step-dur: 130ms;
+  --reel-stagger: 90ms;
+  --reel-ease: cubic-bezier(0.35, -0.02, 0.43, 1);
+  --reel-cell: 1.2em;
+  --reel-side-scale: 0.7;
+  --reel-side-offset: 0.52em;
+  --reel-side-blur: max(0.067em, 0.171em - 2.1px);
+  --reel-side-opacity: 0.17;
+  --reel-center-scale: 0.9;
+  --reel-center-blur: 0.042em;
+  --reel-antic-dur: 100ms;
+  --reel-antic-scale: 0.94;
+  --reel-antic-lift: 0.125em;
+  --reel-land-dur: 740ms;
+  --reel-land-peak: 1.03;
+
+  /* 6b. Number subtle change */
+  --subtle-dur: 455ms;
+  --subtle-distance: 0.14em;
+  --subtle-blur: 0.042em;
+  --subtle-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* 7. Magnetic slider */
+  --mslider-snap: 380ms;
+  --mslider-grab: 180ms;
+  --mslider-grab-scale: 1.08;
+  --mslider-h: 26px;
+  --mslider-thumb: 20px;
+  --mslider-inset: 3px;
+  --mslider-track: color-mix(in srgb, var(--v2-text-text-base, #8a8f98) 12%, var(--v2-background-bg-layer-02, var(--surface-base)));
+  --mslider-fill: var(--v2-background-bg-accent, var(--surface-interactive-base));
+  --mslider-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --mslider-snap-ease: cubic-bezier(0.34, 1.45, 0.64, 1);
+
+  /* 8. Button loading */
+  --loading-btn-swap: 200ms;
+  --loading-btn-blur: 2px;
+  --loading-btn-scale-from: 0.6;
+  --loading-btn-spin: 700ms;
+  --loading-btn-delay: 300ms;
+  --loading-btn-min: 500ms;
+  --loading-btn-ease: ease-in-out;
+
+  /* 9. List row enter and exit */
+  --rows-enter: 250ms;
+  --rows-exit: 150ms;
+  --rows-collapse: 200ms;
+  --rows-distance: 4px;
+  --rows-flash-dur: 1200ms;
+  --rows-flash: color-mix(in srgb, var(--v2-background-bg-accent, currentColor) 14%, transparent);
+  --rows-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* 10. File dropzone */
+  --dropzone-dur: 150ms;
+  --dropzone-scale: 1.015;
+  --dropzone-lift: 4px;
+  --dropzone-upload: 1200ms;
+  --dropzone-swap: 200ms;
+  --dropzone-row-in: 250ms;
+  --dropzone-row-out: 150ms;
+  --dropzone-row-distance: 4px;
+  --dropzone-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ── 1. Notification badge ──────────────────────────────── */
+
+@keyframes t-badge-slide-in {
+  from {
+    transform: translate(var(--badge-offset-x), var(--badge-offset-y));
+  }
+  to {
+    transform: translate(0, 0);
+  }
+}
+
+.t-badge {
+  position: absolute;
+  top: -4px;
+  right: -5px;
+  pointer-events: none;
+  will-change: transform;
+  z-index: 4;
+}
+
+.t-badge[data-open="true"] {
+  animation: t-badge-slide-in var(--badge-slide-dur) var(--badge-slide-ease);
+}
+
+.t-badge-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--v2-text-text-contrast, var(--text-on-brand-base));
+  background: var(--v2-background-bg-accent, var(--surface-interactive-base));
+  box-shadow: 0 0 0 1.5px var(--v2-background-bg-base, var(--background-base));
+  transform-origin: center;
+  transform: scale(1);
+  opacity: 1;
+  filter: blur(0);
+  transition:
+    transform var(--badge-pop-dur) var(--badge-pop-ease),
+    opacity var(--badge-fade-dur) var(--badge-pop-ease),
+    filter var(--badge-pop-dur) var(--badge-pop-ease);
+  will-change: transform, opacity, filter;
+}
+
+.t-badge[data-tone="success"] .t-badge-dot {
+  background: var(--v2-state-fg-success, #30d158);
+}
+
+.t-badge[data-tone="warning"] .t-badge-dot {
+  background: var(--v2-state-fg-warning, #ff9f0a);
+}
+
+.t-badge[data-compact="true"] {
+  top: -3px;
+  right: -3px;
+}
+
+.t-badge[data-compact="true"] .t-badge-dot {
+  min-width: 9px;
+  height: 9px;
+  padding: 0;
+  font-size: 0;
+}
+
+.t-badge[data-open="false"] .t-badge-dot {
+  transform: scale(0);
+  opacity: 0;
+  filter: blur(var(--badge-blur));
+  transition:
+    transform var(--badge-pop-close-dur) var(--badge-close-ease),
+    opacity var(--badge-fade-close-dur) var(--badge-close-ease),
+    filter var(--badge-pop-close-dur) var(--badge-close-ease);
+}
+
+/* ── 2. Success check ───────────────────────────────────── */
+
+.t-success-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center;
+  opacity: 0;
+  will-change: transform, opacity, filter;
+}
+
+.t-success-check[data-compact="true"] {
+  --check-y-amount: 8px;
+  --check-blur-from: 4px;
+}
+
+.t-success-check svg {
+  display: block;
+  overflow: visible;
+}
+
+.t-success-check svg path {
+  stroke-dasharray: 22;
+  stroke-dashoffset: 22;
+}
+
+.t-success-check[data-state="in"] {
+  animation:
+    t-check-fade var(--check-opacity-dur) var(--check-ease-opacity) forwards,
+    t-check-rotate var(--check-rotate-dur) var(--check-ease-rotate) forwards,
+    t-check-blur var(--check-blur-dur) var(--check-ease-out) forwards,
+    t-check-bob var(--check-bob-dur) var(--check-ease-bob) forwards;
+}
+
+.t-success-check[data-state="in"] svg path {
+  animation: t-check-draw var(--check-path-dur) var(--check-ease-path) var(--check-path-delay, 0ms) forwards;
+}
+
+@keyframes t-check-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes t-check-rotate {
+  from {
+    transform: rotate(var(--check-rotate-from));
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes t-check-blur {
+  from {
+    filter: blur(var(--check-blur-from));
+  }
+  to {
+    filter: blur(0);
+  }
+}
+
+@keyframes t-check-bob {
+  from {
+    translate: 0 var(--check-y-amount);
+  }
+  to {
+    translate: 0 0;
+  }
+}
+
+@keyframes t-check-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* ── 3. Gooey plus menu ─────────────────────────────────── */
+
+.t-gooey-filter-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.t-gooey-blobs {
+  position: relative;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.t-gooey-fab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  cursor: pointer;
+  background: var(--v2-background-bg-layer-02, var(--surface-raised-base));
+  color: var(--v2-text-text-strong, var(--text-strong));
+  border: 1px solid var(--v2-border-border-base, var(--border-base));
+  box-shadow: var(--v2-elevation-floating, 0 8px 24px rgba(0, 0, 0, 0.2));
+  transition:
+    transform var(--gooey-dur) var(--gooey-ease),
+    background-color 180ms ease,
+    border-color 180ms ease;
+}
+
+.t-gooey-fab-glyph {
+  display: inline-flex;
+  transition: transform 280ms var(--gooey-ease);
+}
+
+.t-gooey-fab[data-open="true"] .t-gooey-fab-glyph {
+  transform: rotate(45deg);
+}
+
+.t-gooey-sat-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transform-origin: left bottom;
+  opacity: 0;
+  transform: translate3d(0, var(--gooey-travel-y, 28px), 0) scale(0.45);
+  filter: blur(4px);
+  pointer-events: none;
+  transition:
+    transform var(--gooey-dur) var(--gooey-ease),
+    opacity 220ms ease-out,
+    filter 280ms var(--gooey-ease);
+  transition-delay: var(--gooey-delay, 0ms);
+  will-change: transform, opacity, filter;
+}
+
+.t-gooey-sat-row[data-open="true"] {
+  opacity: 1;
+  transform: translate3d(var(--gooey-fan-x, 0px), 0, 0) scale(1);
+  filter: blur(0);
+  pointer-events: auto;
+}
+
+.t-gooey-sat-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--v2-border-border-base, var(--border-base));
+  background: var(--v2-background-bg-layer-01, var(--surface-raised-base));
+  color: var(--v2-text-text-base, var(--text-base));
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--v2-elevation-floating, 0 8px 20px rgba(0, 0, 0, 0.22));
+  transition:
+    transform 160ms var(--gooey-ease),
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.t-gooey-sat-btn:hover {
+  transform: translateY(-1px) scale(1.03);
+  background: var(--v2-background-bg-layer-02, var(--surface-raised-hover));
+  border-color: var(--v2-border-border-focus, var(--border-strong));
+  color: var(--v2-text-text-strong, var(--text-strong));
+}
+
+.t-gooey-sat-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--v2-background-bg-accent, currentColor) 14%, transparent);
+  color: var(--v2-text-text-strong, var(--text-strong));
+  flex-shrink: 0;
+}
+
+.t-gooey-sat-shortcut {
+  font-family: var(--font-family-mono, monospace);
+  font-size: 11px;
+  color: var(--v2-text-text-faint, var(--text-weak));
+  padding-inline-start: 2px;
+}
+
+.t-gooey-extra-tray {
+  border-radius: 12px;
+  border: 1px solid var(--v2-border-border-base, var(--border-base));
+  background: var(--v2-background-bg-layer-01, var(--surface-raised-base));
+  box-shadow: var(--v2-elevation-floating, 0 12px 32px rgba(0, 0, 0, 0.28));
+  padding: 6px;
+  min-width: 230px;
+  max-width: min(300px, calc(100vw - 24px));
+  animation: t-gooey-tray-in 200ms var(--gooey-ease) both;
+}
+
+@keyframes t-gooey-tray-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+/* ── 4. Avatar group hover ──────────────────────────────── */
+
+.t-avatar-group {
+  display: inline-flex;
+  align-items: center;
+}
+
+.t-avatar {
+  transform-origin: center;
+  transform: translateY(var(--shift, 0px)) scale(var(--scale-active, 1));
+  transition: transform var(--avatar-dur) var(--avatar-ease-in);
+  will-change: transform;
+}
+
+/* ── 5. Shimmer text ────────────────────────────────────── */
+
+.t-shimmer {
+  position: relative;
+  display: inline-block;
+  color: var(--shimmer-base);
+}
+
+.t-shimmer::before {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent 40%,
+    var(--shimmer-highlight) 50%,
+    transparent 60%,
+    transparent 100%
+  );
+  background-size: var(--shimmer-band) 100%;
+  background-repeat: no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: t-shimmer var(--shimmer-dur) var(--shimmer-ease) infinite;
+}
+
+@keyframes t-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: 0% 0;
+  }
+}
+
+/* ── 6a. Spinning counter ───────────────────────────────── */
+
+.t-reel {
+  display: inline-flex;
+  align-items: center;
+  height: var(--reel-cell);
+  font-variant-numeric: tabular-nums;
+}
+
+.t-reel-col {
+  position: relative;
+  display: inline-block;
+  height: var(--reel-cell);
+  line-height: var(--reel-cell);
+}
+
+.t-reel-sizer {
+  visibility: hidden;
+}
+
+.t-reel-digit {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform, filter, opacity;
+}
+
+.t-reel-sep {
+  display: inline-block;
+  height: var(--reel-cell);
+  line-height: var(--reel-cell);
+}
+
+/* ── 6b. Number subtle change ───────────────────────────── */
+
+.t-subtle-number {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+}
+
+.t-subtle-slot {
+  position: relative;
+  display: inline-block;
+}
+
+.t-subtle-new {
+  display: inline-block;
+}
+
+.t-subtle-old {
+  position: absolute;
+  inset: 0;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.t-subtle-number.is-animating .t-subtle-new {
+  animation: t-subtle-in var(--subtle-dur) var(--subtle-ease) both;
+}
+
+.t-subtle-number.is-animating .t-subtle-old {
+  opacity: 1;
+  animation: t-subtle-out var(--subtle-dur) var(--subtle-ease) both;
+}
+
+@keyframes t-subtle-in {
+  from {
+    transform: translateY(calc(var(--subtle-distance) * var(--subtle-dir, 1)));
+    opacity: 0;
+    filter: blur(var(--subtle-blur));
+  }
+}
+
+@keyframes t-subtle-out {
+  to {
+    transform: translateY(calc(var(--subtle-distance) * var(--subtle-dir, 1) * -1));
+    opacity: 0;
+    filter: blur(var(--subtle-blur));
+  }
+}
+
+/* ── 7. Magnetic slider ─────────────────────────────────── */
+
+.t-mslider {
+  position: relative;
+  height: var(--mslider-h);
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+
+.t-mslider:active {
+  cursor: grabbing;
+}
+
+.t-mslider[data-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+  pointer-events: none;
+}
+
+.t-mslider-track {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--mslider-track);
+  border: 1px solid var(--v2-border-border-muted, var(--border-weak-base));
+  overflow: hidden;
+}
+
+.t-mslider-fill,
+.t-mslider-dots--on {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(0 var(--cut, 100%) 0 0 round 999px);
+}
+
+.t-mslider-fill {
+  background: var(--mslider-fill);
+}
+
+.t-mslider-dots {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: calc(var(--mslider-inset) + var(--mslider-thumb) * 0.5 - 2px);
+  pointer-events: none;
+}
+
+.t-mslider-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--v2-text-text-faint, currentColor) 45%, transparent);
+}
+
+.t-mslider-dots--on .t-mslider-dot {
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.t-mslider-thumb {
+  position: absolute;
+  top: 50%;
+  left: var(--mslider-inset);
+  z-index: 3;
+  width: var(--mslider-thumb);
+  height: var(--mslider-thumb);
+  border-radius: 50%;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), 0 3px 8px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+  transform: translate(var(--x, 0px), -50%) scale(1);
+  transition: transform var(--mslider-grab) var(--mslider-ease);
+}
+
+.t-mslider.is-grabbed .t-mslider-thumb {
+  transform: translate(var(--x, 0px), -50%) scale(var(--mslider-grab-scale));
+  transition: none;
+}
+
+.t-mslider.is-grabbed .t-mslider-fill,
+.t-mslider.is-grabbed .t-mslider-dots--on {
+  transition: none;
+}
+
+.t-mslider.is-snapping .t-mslider-thumb {
+  transition: transform var(--mslider-snap) var(--mslider-snap-ease);
+}
+
+.t-mslider.is-snapping .t-mslider-fill,
+.t-mslider.is-snapping .t-mslider-dots--on {
+  transition: clip-path var(--mslider-snap) var(--mslider-snap-ease);
+}
+
+.t-mslider.is-min .t-mslider-fill,
+.t-mslider.is-min .t-mslider-dots--on {
+  clip-path: inset(0 100% 0 0 round 999px);
+}
+
+/* ── 8. Button loading ──────────────────────────────────── */
+
+.t-loading-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.t-loading-btn-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.t-loading-btn-label,
+.t-loading-btn-icon {
+  transition:
+    opacity var(--loading-btn-swap) var(--loading-btn-ease),
+    scale var(--loading-btn-swap) var(--loading-btn-ease),
+    filter var(--loading-btn-swap) var(--loading-btn-ease);
+}
+
+.t-loading-btn-icon {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  scale: var(--loading-btn-scale-from);
+  filter: blur(var(--loading-btn-blur));
+  pointer-events: none;
+}
+
+.t-loading-btn[data-state="loading"] .t-loading-btn-label,
+.t-loading-btn[data-state="done"] .t-loading-btn-label {
+  opacity: 0;
+  scale: var(--loading-btn-scale-from);
+  filter: blur(var(--loading-btn-blur));
+}
+
+.t-loading-btn[data-state="loading"] .t-loading-btn-spin,
+.t-loading-btn[data-state="done"] .t-loading-btn-done {
+  opacity: 1;
+  scale: 1;
+  filter: blur(0);
+}
+
+.t-loading-btn[data-state="done"] .t-loading-btn-done {
+  color: var(--v2-state-fg-success, #30d158);
+}
+
+.t-loading-btn[aria-busy="true"] {
+  cursor: progress;
+}
+
+.t-loading-btn-spin svg {
+  animation: t-loading-btn-spin var(--loading-btn-spin) linear infinite;
+}
+
+@keyframes t-loading-btn-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+
+/* ── 9. List row enter and exit ─────────────────────────── */
+
+.t-row {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--rows-enter) var(--rows-ease);
+}
+
+.t-row[data-state="closed"] {
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--rows-collapse) var(--rows-ease) var(--rows-exit);
+}
+
+.t-row-clip {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.t-row-inner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  transition:
+    opacity var(--rows-enter) var(--rows-ease),
+    translate var(--rows-enter) var(--rows-ease);
+}
+
+.t-row[data-state="closed"] .t-row-inner {
+  opacity: 0;
+  translate: 0 calc(var(--rows-distance) * -1);
+  transition:
+    opacity var(--rows-exit) ease-out,
+    translate var(--rows-exit) ease-out;
+}
+
+.t-row[data-new] .t-row-inner {
+  animation: t-row-flash var(--rows-flash-dur) ease-out;
+}
+
+@keyframes t-row-flash {
+  from {
+    background-color: var(--rows-flash);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+/* ── 10. File dropzone ──────────────────────────────────── */
+
+.t-dropzone-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 220px;
+  min-height: 112px;
+  padding: 18px 24px;
+  border-radius: 16px;
+  border: 1.5px dashed color-mix(in srgb, var(--v2-border-border-strong, currentColor) 45%, transparent);
+  background: color-mix(in srgb, var(--v2-background-bg-layer-01, var(--surface-base)) 92%, transparent);
+  box-shadow: var(--v2-elevation-floating, 0 12px 32px rgba(0, 0, 0, 0.22));
+  transition:
+    border-color var(--dropzone-dur) ease,
+    background-color var(--dropzone-dur) ease,
+    scale var(--dropzone-dur) var(--dropzone-ease);
+}
+
+.t-dropzone-card[data-drag-over="true"] {
+  border-color: var(--v2-border-border-focus, var(--v2-text-text-strong));
+  background: color-mix(in srgb, var(--v2-background-bg-layer-02, var(--surface-base)) 96%, transparent);
+  scale: var(--dropzone-scale);
+}
+
+.t-dropzone-icon {
+  display: grid;
+  place-items: center;
+  transition: translate var(--dropzone-dur) var(--dropzone-ease);
+}
+
+.t-dropzone-card[data-drag-over="true"] .t-dropzone-icon {
+  translate: 0 calc(var(--dropzone-lift) * -1);
+}
+
+.t-dropzone-files {
+  position: relative;
+  height: 48px;
+  margin: -3px 0 6px;
+}
+
+.t-dropzone-file {
+  position: absolute;
+  inset: 0;
+  padding: 3px;
+  overflow: hidden;
+}
+
+.t-dropzone-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: var(--v2-background-bg-layer-01, var(--surface-raised-base));
+  border: 1px solid var(--v2-border-border-muted, var(--border-weak-base));
+  box-shadow: var(--v2-elevation-raised, 0 2px 6px rgba(0, 0, 0, 0.1));
+  transition:
+    opacity var(--dropzone-row-in) var(--dropzone-ease),
+    translate var(--dropzone-row-in) var(--dropzone-ease);
+}
+
+.t-dropzone-file[data-state="closed"] .t-dropzone-row {
+  opacity: 0;
+  translate: 0 calc(var(--dropzone-row-distance) * -1);
+  transition:
+    opacity var(--dropzone-row-out) ease-out,
+    translate var(--dropzone-row-out) ease-out;
+}
+
+.t-dropzone-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.t-dropzone-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--v2-text-text-strong, var(--text-strong));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.t-dropzone-bar {
+  height: 3px;
+  border-radius: 3px;
+  background: var(--v2-background-bg-layer-02, var(--surface-base));
+  overflow: hidden;
+  transition:
+    opacity var(--dropzone-swap) ease,
+    height var(--dropzone-swap) var(--dropzone-ease),
+    margin-top var(--dropzone-swap) var(--dropzone-ease);
+}
+
+.t-dropzone-bar > i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--v2-background-bg-accent, var(--text-strong));
+  transform-origin: left;
+  scale: 0 1;
+  transition: scale 120ms linear;
+}
+
+.t-dropzone-file[data-done="true"] .t-dropzone-bar {
+  opacity: 0;
+  height: 0;
+  margin-top: -4px;
+}
+
+.t-dropzone-status {
+  position: relative;
+  width: 24px;
+  height: 18px;
+  flex: none;
+}
+
+.t-dropzone-status > * {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  transition:
+    opacity var(--dropzone-swap) ease-in-out,
+    scale var(--dropzone-swap) ease-in-out,
+    filter var(--dropzone-swap) ease-in-out;
+}
+
+.t-dropzone-pct {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--v2-text-text-muted, var(--text-weak));
+}
+
+.t-dropzone-status .t-dropzone-check {
+  opacity: 0;
+  scale: 0.5;
+  filter: blur(2px);
+  color: var(--v2-state-fg-success, #30d158);
+}
+
+.t-dropzone-file[data-done="true"] .t-dropzone-check {
+  opacity: 1;
+  scale: 1;
+  filter: blur(0);
+}
+
+.t-dropzone-file[data-done="true"] .t-dropzone-pct {
+  opacity: 0;
+  scale: 0.5;
+  filter: blur(2px);
+}
+
+/* ── Reduced motion guards ──────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .t-badge,
+  .t-badge-dot,
+  .t-gooey-fab,
+  .t-gooey-fab-glyph,
+  .t-gooey-sat-row,
+  .t-gooey-sat-btn,
+  .t-gooey-extra-tray,
+  .t-avatar,
+  .t-mslider-thumb,
+  .t-mslider-fill,
+  .t-mslider-dots--on,
+  .t-row,
+  .t-row-inner,
+  .t-dropzone-card,
+  .t-dropzone-icon,
+  .t-dropzone-row,
+  .t-dropzone-bar,
+  .t-dropzone-status > * {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .t-shimmer::before {
+    animation: none !important;
+  }
+
+  .t-success-check {
+    animation: none !important;
+    opacity: 1;
+  }
+
+  .t-success-check svg path {
+    animation: none !important;
+    stroke-dashoffset: 0 !important;
+  }
+
+  .t-reel-digit {
+    filter: none !important;
+  }
+
+  .t-subtle-number .t-subtle-new {
+    animation: none !important;
+  }
+
+  .t-subtle-number .t-subtle-old {
+    display: none;
+  }
+
+  .t-loading-btn-label,
+  .t-loading-btn-icon {
+    scale: none !important;
+    filter: none !important;
+  }
+}
+
+:root[data-motion="reduce"] {
+  .t-badge,
+  .t-badge-dot,
+  .t-gooey-fab,
+  .t-gooey-fab-glyph,
+  .t-gooey-sat-row,
+  .t-gooey-sat-btn,
+  .t-gooey-extra-tray,
+  .t-avatar,
+  .t-mslider-thumb,
+  .t-mslider-fill,
+  .t-mslider-dots--on,
+  .t-row,
+  .t-row-inner,
+  .t-dropzone-card,
+  .t-dropzone-icon,
+  .t-dropzone-row,
+  .t-dropzone-bar,
+  .t-dropzone-status > * {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .t-shimmer::before {
+    animation: none !important;
+  }
+
+  .t-success-check {
+    animation: none !important;
+    opacity: 1;
+  }
+
+  .t-success-check svg path {
+    animation: none !important;
+    stroke-dashoffset: 0 !important;
+  }
+
+  .t-reel-digit {
+    filter: none !important;
+  }
+
+  .t-subtle-number .t-subtle-new {
+    animation: none !important;
+  }
+
+  .t-subtle-number .t-subtle-old {
+    display: none;
+  }
+
+  .t-loading-btn-label,
+  .t-loading-btn-icon {
+    scale: none !important;
+    filter: none !important;
+  }
+}

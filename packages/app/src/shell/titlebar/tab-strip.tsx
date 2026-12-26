@@ -47,7 +47,6 @@ import {
   type SessionTabView,
 } from "./tab-load-machine"
 import { setSidebarUnread } from "@/shell/sidebar-peek"
-import { notchBounds } from "@/shell/notifications/notch-store"
 import { createSideFocus } from "@/runtime/plugin/closed-tabs"
 import { createEventListener } from "@solid-primitives/event-listener"
 import {
@@ -702,118 +701,8 @@ export function TitlebarTabStrip(props: {
 
   let listRef!: HTMLDivElement
   let scrollRef!: HTMLDivElement
-  const [draggingHorizontal, setDraggingHorizontal] = createSignal(false)
   // Each vertical edge feathers by as much as there is left to scroll past it, so it appears and leaves without a jump.
   const [fade, setFade] = createStore({ top: 0, bottom: 0 })
-
-  const clearNotchClearance = () => {
-    if (!listRef) return
-    const slots = listRef.querySelectorAll<HTMLElement>("[data-titlebar-tab-slot]")
-    for (const slot of slots) {
-      slot.style.marginInlineStart = ""
-      slot.style.width = ""
-      slot.style.minWidth = ""
-      slot.style.maxWidth = ""
-      slot.style.flexShrink = ""
-    }
-  }
-
-  const syncNotchClearance = () => {
-    if (vertical() || !listRef || !scrollRef) return
-    if (draggingHorizontal()) return
-
-    const slots = Array.from(listRef.querySelectorAll<HTMLElement>("[data-titlebar-tab-slot]"))
-    const bounds = notchBounds()
-    if (!bounds || slots.length === 0) {
-      clearNotchClearance()
-      return
-    }
-
-    const tabsRoot = scrollRef.parentElement
-    const rowEl = tabsRoot?.parentElement
-    const spacerEl = rowEl?.querySelector<HTMLElement>("[data-titlebar-tabs-spacer]")
-    const plusEl = tabsRoot?.nextElementSibling
-    const plusReserved =
-      plusEl instanceof HTMLElement && plusEl !== spacerEl ? plusEl.getBoundingClientRect().width + 10 : 0
-    const scrollRect = scrollRef.getBoundingClientRect()
-    const listRect = listRef.getBoundingClientRect()
-    const stripLeft = scrollRect.left
-    const maxEndX = spacerEl ? spacerEl.getBoundingClientRect().right - plusReserved : scrollRect.right
-    const maxStripWidth = Math.max(0, maxEndX - stripLeft)
-
-    if (maxStripWidth <= 0) {
-      clearNotchClearance()
-      return
-    }
-
-    const TAB_MAX = 224
-    const TAB_MIN = 28
-    const TAB_GAP = 6
-    const NOTCH_PAD = 12
-    const n = slots.length
-    const notchLeft = bounds.left - NOTCH_PAD
-    const notchRight = bounds.right + NOTCH_PAD
-    const neededFull = n * TAB_MAX + Math.max(0, n - 1) * TAB_GAP
-
-    if (stripLeft + neededFull <= notchLeft) {
-      clearNotchClearance()
-      return
-    }
-
-    const leftAvail = Math.max(0, notchLeft - stripLeft)
-    const rightAvail = Math.max(0, stripLeft + maxStripWidth - notchRight)
-    const usable = leftAvail + rightAvail
-
-    const applyUniformSlotWidth = (slot: HTMLElement, widthPx: number, marginStartPx = 0) => {
-      const w = `${Math.floor(widthPx * 10) / 10}px`
-      slot.style.width = w
-      slot.style.minWidth = w
-      slot.style.maxWidth = w
-      slot.style.flexShrink = "0"
-      slot.style.marginInlineStart = marginStartPx > 0 ? `${marginStartPx}px` : ""
-    }
-
-    const wAvg = usable > 0 ? (usable - Math.max(0, n - 2) * TAB_GAP) / n : 0
-    if (wAvg < TAB_MIN) {
-      const scrolledLeft = listRect.left
-      const splitIdx = slots.findIndex((_, idx) => scrolledLeft + idx * (TAB_MIN + TAB_GAP) + TAB_MIN > notchLeft)
-      for (let i = 0; i < n; i++) {
-        const margin =
-          i === splitIdx ? Math.max(0, Math.round(notchRight - (scrolledLeft + i * (TAB_MIN + TAB_GAP)))) : 0
-        applyUniformSlotWidth(slots[i], TAB_MIN, margin)
-      }
-      return
-    }
-
-    const wTarget = Math.max(TAB_MIN, Math.min(TAB_MAX, wAvg))
-    const k = Math.max(0, Math.min(n - 1, Math.floor((leftAvail + TAB_GAP) / (wTarget + TAB_GAP))))
-
-    if (k === 0) {
-      const marginFirst = Math.max(0, Math.round(notchRight - stripLeft))
-      const wRightOnly = Math.max(TAB_MIN, Math.min(TAB_MAX, (rightAvail - Math.max(0, n - 1) * TAB_GAP) / n))
-      for (let i = 0; i < n; i++) {
-        applyUniformSlotWidth(slots[i], wRightOnly, i === 0 ? marginFirst : 0)
-      }
-      return
-    }
-
-    const wLeft = Math.max(TAB_MIN, Math.min(TAB_MAX, (leftAvail - Math.max(0, k - 1) * TAB_GAP) / k))
-    const rightCount = n - k
-    const wRight = Math.max(
-      TAB_MIN,
-      Math.min(TAB_MAX, (rightAvail - Math.max(0, rightCount - 1) * TAB_GAP) / rightCount),
-    )
-    const leftEndWithGap = k * wLeft + k * TAB_GAP
-    const marginSplit = Math.max(0, Math.round(notchRight - (stripLeft + leftEndWithGap)))
-
-    for (let i = 0; i < n; i++) {
-      if (i < k) {
-        applyUniformSlotWidth(slots[i], wLeft, 0)
-        continue
-      }
-      applyUniformSlotWidth(slots[i], wRight, i === k ? marginSplit : 0)
-    }
-  }
 
   const measureFade = () =>
     setFade({
@@ -827,18 +716,7 @@ export function TitlebarTabStrip(props: {
   onMount(() => {
     if (vertical()) {
       createResizeObserver([scrollRef, listRef], measureFade)
-      return
     }
-    createResizeObserver([scrollRef, listRef], syncNotchClearance)
-  })
-
-  createEffect(() => {
-    if (vertical()) return
-    notchBounds()
-    visibleTabs()
-    draggingHorizontal()
-    const frameId = window.requestAnimationFrame(syncNotchClearance)
-    onCleanup(() => window.cancelAnimationFrame(frameId))
   })
   const [unread, setUnread] = createStore<Record<string, boolean>>({})
   const [tabLoads, setTabLoads] = createSignal(INITIAL_SESSION_TAB_LOADS_STATE)
@@ -1197,12 +1075,9 @@ export function TitlebarTabStrip(props: {
             : undefined
         }
         onScroll={() => {
-          if (vertical()) {
-            measureFade()
-            customDrag()?.onScroll(listRef)
-            return
-          }
-          syncNotchClearance()
+          if (!vertical()) return
+          measureFade()
+          customDrag()?.onScroll(listRef)
         }}
       >
         {vertical() ? leading()?.content : undefined}
@@ -1234,7 +1109,6 @@ export function TitlebarTabStrip(props: {
               Feedback.configure({ dropAnimation: null }),
             ]}
             onDragStart={(event) => {
-              if (!vertical()) setDraggingHorizontal(true)
               const source = event.operation.source
 
               if (!source) return
@@ -1247,7 +1121,6 @@ export function TitlebarTabStrip(props: {
               props.onNavigate(tab, tabEl ?? undefined)
             }}
             onDragEnd={(event) => {
-              setDraggingHorizontal(false)
               const current = visibleTabIds()
               const source = event.operation.source
 

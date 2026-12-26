@@ -14,7 +14,7 @@
   background: var(--v2-background-bg-base);
   box-shadow: var(--v2-elevation-raised);
   font-size: 13px;
-  font-weight: 440;
+  font-weight: var(--font-weight-regular, 440);
   line-height: var(--line-height-compact);
   letter-spacing: -0.04px;
   white-space: nowrap;
@@ -90,4 +90,8 @@
     opacity: 0;
     transform: translateY(4px) scale(0.98);
   }
+}
+
+:root[data-eye-comfort="true"] [data-composer-pill] {
+  box-shadow: var(--v2-elevation-input);
 }

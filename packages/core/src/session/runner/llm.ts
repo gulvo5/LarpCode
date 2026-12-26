@@ -449,7 +449,9 @@ const layer = Layer.effect(
           if (tool.type !== "tool" || (tool.state.status !== "streaming" && tool.state.status !== "running")) continue
           const metadata = tool.state.status === "running" ? tool.state.metadata : undefined
           const childID =
-            tool.name === "subagent" && typeof metadata?.sessionID === "string" ? metadata.sessionID : undefined
+            (tool.name === "subagent" || tool.name === "coordinate_bots") && typeof metadata?.sessionID === "string"
+              ? metadata.sessionID
+              : undefined
           yield* bus.publish(SessionEvent.Tool.Failed, {
             sessionID,
             assistantMessageID: message.id,

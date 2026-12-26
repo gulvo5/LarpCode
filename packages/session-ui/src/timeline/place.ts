@@ -256,6 +256,9 @@ export function placeNotice(
 ): TimelinePlacement {
   if (timeline === "next" && sessionEvent(message)) return "separate"
   const source = message.type === "synthetic" ? message.metadata?.source : undefined
+  if (message.type === "synthetic" && (source === "bot-group" || message.metadata?.silent === true)) {
+    return "hidden"
+  }
 
   const placement =
     source === "subagent"

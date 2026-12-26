@@ -126,12 +126,14 @@ type CustomThemeColorSet = {
 
 export type CustomAppearanceCssInput = {
   baseVariant: ThemeVariant
+  baseThemeId?: string
   isDark: boolean
   customTheme: CustomThemeSetting
   hasBackground: boolean
   panelOpacity: number
   statusAccentColor?: HexColor
   chatStyle?: ChatStyleSetting
+  eyeComfort?: boolean
 }
 
 export function isScheduledDaytime(hour: number, lightStartHour: number, darkStartHour: number): boolean {
@@ -207,9 +209,10 @@ export function computeCustomAppearanceCss(input: CustomAppearanceCssInput): str
   const hasChatColors = Boolean(userBubbleBg || assistantBubbleBg)
 
   const hasColorOverrides = Boolean(surface || text || effectiveAccent || secondary || border || radius !== undefined)
-  if (!hasColorOverrides && !input.hasBackground && !hasChatColors) return ""
+  if (!hasColorOverrides && !input.hasBackground && !hasChatColors && !input.eyeComfort) return ""
 
   const effectiveIsDark = surface ? isDarkHex(surface) : input.isDark
+  const applyDefaultComfortPalette = Boolean(input.eyeComfort) && !surface && !text && (input.baseThemeId ?? "oc-2") === "oc-2"
   const effectiveVariant = hasColorOverrides
     ? buildEffectiveVariant(input.baseVariant, { surface, text, accent: effectiveAccent, secondary })
     : input.baseVariant
@@ -217,6 +220,87 @@ export function computeCustomAppearanceCss(input: CustomAppearanceCssInput): str
   const v1Tokens = resolveThemeVariant(effectiveVariant, effectiveIsDark)
   const v2Tokens = resolveThemeVariantV2(effectiveVariant, effectiveIsDark)
   const lines: string[] = []
+
+  if (applyDefaultComfortPalette) {
+    if (effectiveIsDark) {
+      lines.push(
+        "--v2-background-bg-deep: #13151a;",
+        "--v2-background-bg-base: #191c22;",
+        "--v2-background-bg-layer-01: #20242c;",
+        "--v2-background-bg-layer-02: #262b34;",
+        "--v2-background-bg-layer-03: #2e3440;",
+        "--v2-text-text-base: #d8dce4;",
+        "--v2-text-text-muted: #98a0ae;",
+        "--v2-text-text-faint: #6c7483;",
+        "--v2-icon-icon-base: #aeb5c2;",
+        "--v2-icon-icon-muted: #7b8393;",
+        "--v2-icon-icon-faint: #58606f;",
+        "--background-base: #191c22;",
+        "--background-weak: #13151a;",
+        "--background-strong: #20242c;",
+        "--background-stronger: #262b34;",
+        "--surface-base: rgba(255, 255, 255, 0.025);",
+        "--surface-base-hover: rgba(255, 255, 255, 0.048);",
+        "--surface-raised-base: rgba(255, 255, 255, 0.03);",
+        "--surface-raised-strong: #20242c;",
+        "--surface-raised-stronger: #262b34;",
+        "--input-base: #1d2128;",
+        "--input-hover: #222730;",
+        "--text-strong: #d8dce4;",
+        "--text-base: #aeb5c3;",
+        "--text-weak: #7c8494;",
+        "--text-weaker: #545b69;",
+      )
+    }
+    if (!effectiveIsDark) {
+      lines.push(
+        "--v2-background-bg-deep: #f3f2ed;",
+        "--v2-background-bg-base: #f8f7f3;",
+        "--v2-background-bg-layer-01: #efeee9;",
+        "--v2-background-bg-layer-02: #e6e4de;",
+        "--v2-background-bg-layer-03: #dcdad3;",
+        "--v2-text-text-base: #23272f;",
+        "--v2-text-text-muted: #5a6170;",
+        "--v2-text-text-faint: #818896;",
+        "--background-base: #f8f7f3;",
+        "--background-weak: #f1efe9;",
+        "--background-strong: #fbfaf7;",
+        "--background-stronger: #fcfbf8;",
+        "--surface-raised-strong: #fbfaf7;",
+        "--text-strong: #23272f;",
+        "--text-base: #4c5360;",
+      )
+    }
+  }
+
+  if (input.eyeComfort && !border) {
+    if (effectiveIsDark) {
+      lines.push(
+        "--v2-border-border-muted: rgba(255, 255, 255, 0.05);",
+        "--v2-border-border-base: rgba(255, 255, 255, 0.075);",
+        "--v2-border-border-strong: rgba(255, 255, 255, 0.12);",
+        "--border-weak-base: rgba(255, 255, 255, 0.06);",
+        "--border-weaker-base: rgba(255, 255, 255, 0.035);",
+        "--v2-elevation-raised: 0 0 0 0.5px rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.16);",
+        "--v2-elevation-floating: 0 0 0 0.5px rgba(255, 255, 255, 0.07), 0 6px 18px rgba(0, 0, 0, 0.28);",
+        "--v2-elevation-overlay: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 12px 28px rgba(0, 0, 0, 0.36);",
+        "--v2-elevation-input: 0 0 0 0.5px rgba(255, 255, 255, 0.08);",
+        "--v2-elevation-button-neutral: 0 0 0 0.5px rgba(255, 255, 255, 0.08);",
+      )
+    }
+    if (!effectiveIsDark) {
+      lines.push(
+        "--v2-border-border-muted: rgba(20, 22, 26, 0.055);",
+        "--v2-border-border-base: rgba(20, 22, 26, 0.08);",
+        "--v2-border-border-strong: rgba(20, 22, 26, 0.14);",
+        "--v2-elevation-raised: 0 0 0 0.5px rgba(20, 22, 26, 0.07), 0 1px 2px rgba(0, 0, 0, 0.03);",
+        "--v2-elevation-floating: 0 0 0 0.5px rgba(20, 22, 26, 0.08), 0 4px 14px rgba(0, 0, 0, 0.06);",
+        "--v2-elevation-overlay: 0 0 0 0.5px rgba(20, 22, 26, 0.09), 0 10px 24px rgba(0, 0, 0, 0.09);",
+        "--v2-elevation-input: 0 0 0 0.5px rgba(20, 22, 26, 0.09);",
+        "--v2-elevation-button-neutral: 0 0 0 0.5px rgba(20, 22, 26, 0.09);",
+      )
+    }
+  }
 
   if (hasColorOverrides) {
     if (surface || text || effectiveAccent || secondary) {
@@ -286,21 +370,35 @@ export function computeCustomAppearanceCss(input: CustomAppearanceCssInput): str
     const deepOpacity = Math.round(Math.max(10, baseOpacity * 0.45))
     const layerOpacity = Math.round(Math.min(96, Math.max(84, baseOpacity + 14)))
 
-    const baseColor = surface ?? resolveCssRef(v2Tokens["v2-background-bg-base"], v2Tokens, v1Tokens["background-base"])
+    const baseColor =
+      surface ??
+      (applyDefaultComfortPalette
+        ? effectiveIsDark
+          ? "#191c22"
+          : "#f8f7f3"
+        : resolveCssRef(v2Tokens["v2-background-bg-base"], v2Tokens, v1Tokens["background-base"]))
     const deepColor = surface
       ? `color-mix(in srgb, ${surface} 84%, ${effectiveIsDark ? "#000000" : "#ffffff"})`
-      : resolveCssRef(v2Tokens["v2-background-bg-deep"], v2Tokens, v1Tokens["background-base"])
-    const layer01Color = resolveCssRef(v2Tokens["v2-background-bg-layer-01"], v2Tokens, v1Tokens["surface-raised-base"])
-    const layer02Color = resolveCssRef(
-      v2Tokens["v2-background-bg-layer-02"],
-      v2Tokens,
-      v1Tokens["surface-raised-strong"],
-    )
-    const layer03Color = resolveCssRef(
-      v2Tokens["v2-background-bg-layer-03"],
-      v2Tokens,
-      v1Tokens["surface-raised-stronger"],
-    )
+      : applyDefaultComfortPalette
+        ? effectiveIsDark
+          ? "#13151a"
+          : "#f3f2ed"
+        : resolveCssRef(v2Tokens["v2-background-bg-deep"], v2Tokens, v1Tokens["background-base"])
+    const layer01Color = applyDefaultComfortPalette
+      ? effectiveIsDark
+        ? "#20242c"
+        : "#efeee9"
+      : resolveCssRef(v2Tokens["v2-background-bg-layer-01"], v2Tokens, v1Tokens["surface-raised-base"])
+    const layer02Color = applyDefaultComfortPalette
+      ? effectiveIsDark
+        ? "#262b34"
+        : "#e6e4de"
+      : resolveCssRef(v2Tokens["v2-background-bg-layer-02"], v2Tokens, v1Tokens["surface-raised-strong"])
+    const layer03Color = applyDefaultComfortPalette
+      ? effectiveIsDark
+        ? "#2e3440"
+        : "#dcdad3"
+      : resolveCssRef(v2Tokens["v2-background-bg-layer-03"], v2Tokens, v1Tokens["surface-raised-stronger"])
 
     lines.push(`--v2-background-bg-base: color-mix(in srgb, ${baseColor} ${baseOpacity}%, transparent);`)
     lines.push(`--v2-background-bg-base-solid: ${baseColor};`)

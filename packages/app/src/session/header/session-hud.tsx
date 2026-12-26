@@ -1,3 +1,4 @@
+import { NumberSubtleChange, SpinningCounter } from "@opencode/ui/transitions"
 import { lastAssistantWithUsage } from "@opencode/client/solid"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { createMemo, Show } from "solid-js"
@@ -5,6 +6,7 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { useServer } from "@/runtime/server/current"
 import { collectTouchedFilesCount } from "@/session/checkpoints"
 import { DialogScratchpad } from "@/session/scratchpad-dialog"
+import { ProjectBackupButton } from "@/session/project-backup-button"
 import type { SessionModel } from "@/session/model"
 import { useSettings } from "@/settings/model"
 import "./session-hud.css"
@@ -97,20 +99,39 @@ export function SessionHud(props: SessionHudProps) {
         </Show>
 
         <Show when={usage().total > 0 || usage().cost > 0}>
-          <span class="session-hud-chip session-hud-usage">
-            {formatTokenCompact(usage().total)} tok · ${usage().cost.toFixed(2)}
+          <span class="session-hud-chip session-hud-usage gap-1">
+            <SpinningCounter value={usage().total} format={formatTokenCompact} />
+            <span>tok ·</span>
+            <NumberSubtleChange value={usage().cost} format={(n) => `$${n.toFixed(2)}`} />
           </span>
         </Show>
 
         <Show when={filesCount() > 0}>
-          <span class="session-hud-chip">{language.t("session.checkpoints.filesCount", { count: filesCount() })}</span>
+          <span class="session-hud-chip gap-1">
+            <NumberSubtleChange value={filesCount()} />
+            <span>{language.t("session.hud.filesSuffix")}</span>
+          </span>
         </Show>
 
-        <button type="button" class="session-hud-chip session-hud-action" onClick={openScratchpad}>
-          {scratchpad().pins.length > 0
-            ? language.t("session.hud.scratchpadCount", { count: scratchpad().pins.length })
-            : language.t("session.hud.scratchpad")}
-        </button>
+        <div class="ms-auto flex items-center gap-1.5">
+          <ProjectBackupButton
+            compact
+            directory={directory()}
+            projectName={directory()?.split(/[\\/]/).filter(Boolean).at(-1)}
+          />
+          <button type="button" class="session-hud-chip session-hud-action" onClick={openScratchpad}>
+            <Show
+              when={scratchpad().pins.length > 0}
+              fallback={<span>{language.t("session.hud.scratchpad")}</span>}
+            >
+              <span class="inline-flex items-center gap-1">
+                <span>{language.t("session.hud.scratchpad")}</span>
+                <span>·</span>
+                <NumberSubtleChange value={scratchpad().pins.length} />
+              </span>
+            </Show>
+          </button>
+        </div>
       </div>
     </Show>
   )

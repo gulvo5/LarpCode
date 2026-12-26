@@ -652,4 +652,92 @@ describe("mobile standalone server", () => {
       globalThis.fetch = prevFetch
     }
   })
+
+  test("serves mobile experimental bot/collab fallbacks and skill catalog/install/remove routes", async () => {
+    const bridge = createMemoryBridge()
+    const handle = createMobileServerHandler(bridge)
+
+    const catalogRes = await handle(new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/skill/catalog?registry=vercel`))
+    expect(catalogRes.status).toBe(200)
+    const catalogJson = (await catalogRes.json()) as { data: Array<{ id: string }> }
+    expect(catalogJson.data.length).toBeGreaterThan(0)
+
+    const botListRes = await handle(new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/bot`))
+    expect(botListRes.status).toBe(200)
+    expect(await botListRes.json()).toEqual({ data: [] })
+
+    const ttsRes = await handle(new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/bot/tts/local/status`))
+    expect(ttsRes.status).toBe(200)
+    const ttsJson = (await ttsRes.json()) as { data: { runtimeInstalled: boolean; task: { phase: string } } }
+    expect(ttsJson.data.runtimeInstalled).toBe(false)
+    expect(ttsJson.data.task.phase).toBe("idle")
+
+    const collabRes = await handle(new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/collab/ses_123`))
+    expect(collabRes.status).toBe(200)
+    expect(await collabRes.json()).toEqual({ data: undefined })
+
+    await bridge.writeFile({ path: "/workspace/app.ts", content: "export const v = 1\n" })
+    const backupRes = await handle(
+      new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/project/backup`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ directory: "/workspace", label: "workspace" }),
+      }),
+    )
+    expect(backupRes.status).toBe(200)
+    const backupJson = (await backupRes.json()) as { data: { fileCount: number; projectName: string; backupDir: string } }
+    expect(backupJson.data.projectName).toBe("workspace")
+    expect(backupJson.data.fileCount).toBeGreaterThanOrEqual(1)
+    expect(backupJson.data.backupDir).toContain("/backups/workspace-")
+
+    const prevFetch = globalThis.fetch
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        if (String(input).includes("SKILL.md")) {
+          return new Response("---\ndescription: Mobile skill test\n---\n# Test Skill\n", { status: 200 })
+        }
+        return new Response("not found", { status: 404 })
+      },
+      { preconnect: prevFetch.preconnect },
+    )
+
+    try {
+      const installRes = await handle(
+        new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/skill/install`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            id: "vercel-labs/agent-skills/vercel-react-best-practices",
+            source: "vercel-labs/agent-skills",
+            skillId: "vercel-react-best-practices",
+            name: "vercel-react-best-practices",
+            scope: "project",
+          }),
+        }),
+      )
+      expect(installRes.status).toBe(200)
+
+      const listSkillsRes = await handle(new Request(`${MOBILE_LOCAL_SERVER_URL}/api/skill`))
+      const listSkillsJson = (await listSkillsRes.json()) as { data: Array<{ name: string; description?: string; path: string }> }
+      expect(listSkillsJson.data.length).toBe(1)
+      expect(listSkillsJson.data[0]?.name).toBe("vercel-react-best-practices")
+      expect(listSkillsJson.data[0]?.description).toBe("Mobile skill test")
+
+      const removeRes = await handle(
+        new Request(`${MOBILE_LOCAL_SERVER_URL}/api/experimental/skill/remove`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ id: "vercel-react-best-practices", path: listSkillsJson.data[0]!.path }),
+        }),
+      )
+      expect(removeRes.status).toBe(204)
+
+      const afterRemove = (await (await handle(new Request(`${MOBILE_LOCAL_SERVER_URL}/api/skill`))).json()) as {
+        data: unknown[]
+      }
+      expect(afterRemove.data.length).toBe(0)
+    } finally {
+      globalThis.fetch = prevFetch
+    }
+  })
 })

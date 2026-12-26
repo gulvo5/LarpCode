@@ -6,6 +6,7 @@ import type {
   ShellOutputOutput,
 } from "@opencode/client/promise"
 import { createSimpleContext } from "@opencode/ui/context"
+import type { BotAvatarMood, BotAvatarShape } from "@opencode/ui/bot-avatar"
 import { PreloadMultiFileDiffResult } from "@pierre/diffs/ssr"
 
 export type SessionSummary = Pick<SessionInfo, "id" | "parentID" | "title" | "time">
@@ -52,6 +53,33 @@ export type TurnDiffSource = {
   load: (input: TurnDiffInput) => void
 }
 
+export type BotAvatarProfile = {
+  readonly id: string
+  readonly name: string
+  readonly handle: string
+  readonly role?: string
+  readonly color: string
+  readonly avatar?: BotAvatarShape
+  readonly mood?: BotAvatarMood
+  readonly chief?: boolean
+}
+
+export type MessageReactionItem = {
+  readonly emoji: "👍" | "👎" | "❤️" | "😂" | "🎉" | "👀"
+  readonly author: string
+  readonly time: number
+}
+
+export type MessageReactionControls = {
+  readonly list: (messageID: string) => readonly MessageReactionItem[]
+  readonly toggle: (messageID: string, emoji: MessageReactionItem["emoji"]) => void
+}
+
+export type MessageSpeechControls = {
+  readonly speakingMessageID: () => string | undefined
+  readonly toggle: (input: { readonly messageID: string; readonly agentID?: string; readonly text: string }) => void
+}
+
 export type NavigateToSessionFn = (sessionID: string) => void
 
 export type SessionHrefFn = (sessionID: string) => string
@@ -85,6 +113,10 @@ export const {
     onNavigateToSession?: NavigateToSessionFn
     onSessionHref?: SessionHrefFn
     onSendPrompt?: SendPromptFn
+    botProfile?: (agentID: string) => BotAvatarProfile | undefined
+    groupActive?: () => boolean
+    reactions?: MessageReactionControls
+    speech?: MessageSpeechControls
   }) => {
     return {
       get store() {
@@ -108,6 +140,10 @@ export const {
       get assistantAvatar() {
         return props.assistantAvatar
       },
+      botProfile: props.botProfile,
+      groupActive: props.groupActive,
+      reactions: props.reactions,
+      speech: props.speech,
       navigateToSession: props.onNavigateToSession,
       sessionHref: props.onSessionHref,
       sendPrompt: props.onSendPrompt,

@@ -23,6 +23,8 @@ import {
   getActiveRulesSystem,
   recordActiveMemoryHits,
 } from "@/settings/model"
+import { collabAuthorFor } from "@/collab/store"
+import { readSessionGroupState } from "@/bots/store"
 import { combineSystemPrompts } from "@/settings/memory"
 import type { ModelSelection } from "@/providers/models/selection"
 import {
@@ -1060,6 +1062,19 @@ async function admitPrompt(
   const admissionText = generatedImage
     ? `Local image generation completed via ${generatedImage.engine}. Output saved at "${generatedImage.path}". Reply concisely confirming that the image is displayed in chat.`
     : request.text
+  const author = collabAuthorFor(session.id)
+  const currentMeta = session.current()?.metadata
+  const inGroupRoom = readSessionGroupState(
+    currentMeta ? ({ metadata: currentMeta } as Parameters<typeof readSessionGroupState>[0]) : undefined,
+  ).members.length > 0
+  const useGroupDispatch =
+    Boolean(session.api.groupPrompt) &&
+    inGroupRoom &&
+    value.delivery === "steer" &&
+    !generatedImage &&
+    request.files.length === 0 &&
+    request.skills.length === 0
+
   const admission = {
     id: value.id,
     sessionID: session.id,
@@ -1080,6 +1095,7 @@ async function admitPrompt(
       attachments: request.attachments,
       agent: value.selection.agent,
       model: selectionModel(value.selection),
+      ...(author ? { author } : {}),
       ...(generatedImage ? { generatedImage } : {}),
     },
     // The data layer runs this in the prompt's turn of the send chain. The selection's commit follows what the
@@ -1087,7 +1103,22 @@ async function admitPrompt(
     prepare: () => (committed ??= (gate?.open ?? Promise.resolve()).then(() => (staged ? undefined : commit()))),
   }
 
+  const sendGroup = session.api.groupPrompt
   if (turn.before) await turn.before
+  if (useGroupDispatch && sendGroup) {
+    const groupSend = (committed ??= (gate?.open ?? Promise.resolve()).then(() => (staged ? undefined : undefined)))
+      .then(() =>
+        sendGroup({
+          sessionID: session.id,
+          text: admissionText,
+          ...(author ? { author } : {}),
+        }),
+      )
+    turn.joined()
+    await groupSend
+    session.data.session.acceptSend(session.id)
+    return
+  }
   const sending = session.data.session.prompt(admission)
 
   turn.joined()

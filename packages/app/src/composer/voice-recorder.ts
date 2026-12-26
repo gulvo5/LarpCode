@@ -5,10 +5,15 @@ export type ActiveVoiceCapture = {
   readonly discard: () => void
 }
 
+export type VoiceCaptureOptions = {
+  readonly onSpeechEnd?: () => void
+  readonly silenceMs?: number
+}
+
 const MIN_CAPTURE_MS = 180
 
 /** Starts microphone capture using MediaRecorder and converts recorded frames to 16 kHz mono WAV. */
-export async function startVoiceCapture(): Promise<ActiveVoiceCapture> {
+export async function startVoiceCapture(options?: VoiceCaptureOptions): Promise<ActiveVoiceCapture> {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: {
       channelCount: 1,
@@ -31,12 +36,58 @@ export async function startVoiceCapture(): Promise<ActiveVoiceCapture> {
   const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
   const startedAt = Date.now()
   let settled = false
+  let vadTimer: ReturnType<typeof setInterval> | undefined
+  let vadCtx: AudioContext | undefined
+
+  if (options?.onSpeechEnd && typeof AudioContext !== "undefined") {
+    try {
+      const ctx = new AudioContext()
+      vadCtx = ctx
+      const source = ctx.createMediaStreamSource(stream)
+      const analyser = ctx.createAnalyser()
+      analyser.fftSize = 512
+      source.connect(analyser)
+      const buf = new Float32Array(analyser.fftSize)
+      const silenceMs = options.silenceMs ?? 1350
+      let heardSpeech = false
+      let lastSpeechAt = Date.now()
+      let fired = false
+
+      vadTimer = setInterval(() => {
+        if (settled || fired) return
+        analyser.getFloatTimeDomainData(buf)
+        let sum = 0
+        for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i]
+        const rms = Math.sqrt(sum / buf.length)
+        const now = Date.now()
+        if (rms >= 0.015) {
+          heardSpeech = true
+          lastSpeechAt = now
+          return
+        }
+        if (heardSpeech && now - lastSpeechAt >= silenceMs && now - startedAt >= 650) {
+          fired = true
+          options.onSpeechEnd?.()
+        }
+      }, 80)
+    } catch {
+      // Ignore AudioContext setup failures in restricted environments.
+    }
+  }
 
   recorder.ondataavailable = (event) => {
     if (event.data.size > 0) chunks.push(event.data)
   }
 
   const releaseStream = () => {
+    if (vadTimer !== undefined) {
+      clearInterval(vadTimer)
+      vadTimer = undefined
+    }
+    if (vadCtx) {
+      void vadCtx.close().catch(() => undefined)
+      vadCtx = undefined
+    }
     stream.getTracks().forEach((track) => track.stop())
   }
 

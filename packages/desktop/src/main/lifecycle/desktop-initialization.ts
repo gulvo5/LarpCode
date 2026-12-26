@@ -22,10 +22,13 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const logging = yield* DesktopLogging.Service
     yield* preferApplicationEnvironment
-    // System certificates, the proxy and the net log serve later network work; the first window and
+    // System certificates, the proxy and opt-in net log serve later network work; the first window and
     // its IPC port do not wait for them.
     yield* Effect.forkScoped(
-      prepareApplicationEnvironment.pipe(Effect.andThen(loadProxyEnvironment), Effect.andThen(logging.startNetwork)),
+      prepareApplicationEnvironment.pipe(
+        Effect.andThen(loadProxyEnvironment),
+        Effect.andThen(process.env.OPENCODE_NETLOG === "1" ? logging.startNetwork : Effect.void),
+      ),
     )
     yield* Effect.promise(() => app.whenReady())
     yield* prepareDesktop

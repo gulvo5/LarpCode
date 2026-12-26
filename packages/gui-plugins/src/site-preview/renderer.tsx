@@ -1,7 +1,7 @@
 import { Icon } from "@opencode/ui/icon"
 import { Panel, createKeyed, type PanelTab, type Plugin } from "@opencode/plugin/gui"
 import { onIdle } from "@opencode/plugin/gui/builtin"
-import { activeDockedSite, dockedSitesForSession, sitePreviewOpenSignal } from "@opencode/session-ui/site-preview"
+import { activeDockedSite, dockedSitesForSession, pinnedWidgets, sitePreviewOpenSignal } from "@opencode/session-ui/site-preview"
 import { lazy, onCleanup, Suspense, untrack } from "solid-js"
 import type SitePreview from "./index"
 
@@ -47,7 +47,9 @@ const setup: Plugin.Setup<typeof SitePreview> = (ctx) => {
     transient: true,
     list: (input) => {
       const docked = dockedSitesForSession(input.session.id)
-      if (docked.length === 0) {
+      const pinned = pinnedWidgets()
+      const combinedCount = docked.length + pinned.filter((p) => !docked.some((d) => d.id === p.id)).length
+      if (combinedCount === 0) {
         tabs.delete(input.session.key)
         return []
       }
@@ -58,16 +60,18 @@ const setup: Plugin.Setup<typeof SitePreview> = (ctx) => {
       const tab: PanelTab = {
         id: "live",
         get title() {
-          return activeDockedSite(input.session.id)?.title ?? ctx.t("tab.title")
+          return activeDockedSite(input.session.id)?.title ?? pinnedWidgets()[0]?.title ?? ctx.t("tab.title")
         },
         label: (state) => {
           const list = dockedSitesForSession(state.session.id)
-          const current = activeDockedSite(state.session.id)
+          const pinnedList = pinnedWidgets()
+          const current = activeDockedSite(state.session.id) ?? pinnedList[0]
+          const total = list.length + pinnedList.filter((p) => !list.some((d) => d.id === p.id)).length
           return (
             <span class="flex min-w-0 items-center gap-1.5">
               <Icon name="globe" size="small" />
               <span class="min-w-0 truncate">{current?.title ?? ctx.t("tab.title")}</span>
-              {list.length > 1 && <span class="text-11-regular text-v2-text-text-faint">({list.length})</span>}
+              {total > 1 && <span class="text-11-regular text-v2-text-text-faint">({total})</span>}
             </span>
           )
         },

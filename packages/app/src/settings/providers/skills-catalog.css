@@ -1,0 +1,32 @@
+.skills-catalog {
+  margin-bottom: 16px;
+}
+
+.skills-catalog-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.skills-catalog-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--v2-background-bg-layer-02);
+  color: var(--v2-icon-icon-base);
+}
+
+.skills-catalog-installs {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 9999px;
+  background: var(--v2-background-bg-layer-02);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--v2-text-text-muted);
+}

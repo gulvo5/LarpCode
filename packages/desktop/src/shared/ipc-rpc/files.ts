@@ -254,6 +254,22 @@ export const FilesImportLocalGguf = Rpc.make("FilesImportLocalGguf", {
   success: LocalAiTaskSchema,
 })
 
+export const FilesEnsureLocalModelReady = Rpc.make("FilesEnsureLocalModelReady", {
+  payload: {
+    source: Schema.Literals(["ollama", "lmstudio", "gguf", "provider"]),
+    modelID: Schema.optional(Schema.String),
+    filePath: Schema.optional(Schema.String),
+    ollamaUrl: Schema.optional(Schema.String),
+    lmstudioUrl: Schema.optional(Schema.String),
+  },
+  success: Schema.Struct({
+    ok: Schema.Boolean,
+    providerID: Schema.optional(Schema.String),
+    modelID: Schema.optional(Schema.String),
+    error: Schema.optional(Schema.String),
+  }),
+})
+
 export const FilesDeleteLocalOllamaModel = Rpc.make("FilesDeleteLocalOllamaModel", {
   payload: {
     modelTag: Schema.String,
@@ -724,6 +740,7 @@ export const FileRpcs = RpcGroup.make(
   FilesEnsureOllamaReady,
   FilesPullLocalModel,
   FilesImportLocalGguf,
+  FilesEnsureLocalModelReady,
   FilesDeleteLocalOllamaModel,
   FilesGetLocalAiTaskStatus,
   FilesCancelLocalAiTask,

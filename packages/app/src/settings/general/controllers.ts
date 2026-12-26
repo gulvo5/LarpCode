@@ -14,6 +14,8 @@ import {
   terminalDefault,
   terminalFontFamily,
   terminalInput,
+  UI_SCALES,
+  type UiScale,
   useSettings,
 } from "@/settings/model"
 import { usePlatform } from "@/runtime/platform/platform"
@@ -170,6 +172,11 @@ export function createAppearanceSettingsController() {
       current: () => platform.zoomLevel?.() ?? 1,
       label: (level: DesktopZoomLevel) => new Intl.NumberFormat(language.intl(), { style: "percent" }).format(level),
       select: (level: DesktopZoomLevel) => void platform.setZoomLevel?.(level),
+    },
+    uiScale: {
+      options: [...UI_SCALES],
+      current: settings.appearance.uiScale,
+      select: (value: UiScale) => settings.appearance.setUiScale(value),
     },
     reduceMotion: {
       current: settings.appearance.reduceMotion,

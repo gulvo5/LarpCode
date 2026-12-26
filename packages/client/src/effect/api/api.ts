@@ -60,7 +60,7 @@ export type ServerInfoOperation<E = never> = () => Effect.Effect<ServerInfoOutpu
 export type ServerPairOutput = { readonly code: string; readonly expires_in: number }
 export type ServerPairOperation<E = never> = () => Effect.Effect<ServerPairOutput, E>
 
-export type ServerConnectInput = { readonly code: string }
+export type ServerConnectInput = { readonly code: string; readonly redirect?: string | undefined }
 export type ServerConnectOutput = { readonly token: string }
 export type ServerConnectOperation<E = never> = (input: ServerConnectInput) => Effect.Effect<ServerConnectOutput, E>
 
@@ -2223,6 +2223,9 @@ export type EventSubscribeInput = {
         | "form.cancelled"
         | "websearch.updated"
         | "artifact.updated"
+        | "bot.updated"
+        | "bot.teamMemoryUpdated"
+        | "collab.updated"
         | "session.status"
         | "session.idle"
         | "tui.prompt.append"
@@ -3326,6 +3329,989 @@ export type ExperimentalMachineRemoveOperation<E = never> = (
   input: ExperimentalMachineRemoveInput,
 ) => Effect.Effect<ExperimentalMachineRemoveOutput, E>
 
+export type ExperimentalBotListOutput = ReadonlyArray<{
+  readonly id: Agent.ID
+  readonly name: string
+  readonly handle: string
+  readonly role: string
+  readonly description: string
+  readonly instructions: string
+  readonly model?: Model.Ref | undefined
+  readonly color: string
+  readonly avatar?:
+    | (
+        | "controller"
+        | "barbell"
+        | "mug"
+        | "lightbulb"
+        | "chat"
+        | "sprout"
+        | "watering-can"
+        | "antenna"
+        | "cat"
+        | "owl"
+        | "rocket"
+        | "crown"
+        | "ghost"
+        | "fox"
+        | "alien"
+        | "knight"
+      )
+    | undefined
+  readonly mood?: ("neutral" | "happy" | "curious" | "cool" | "hyped" | "love" | "sleepy") | undefined
+  readonly voice?:
+    | {
+        readonly engine: "system" | "local" | "openai" | "elevenlabs" | "fish" | "grok" | "chatterbox"
+        readonly voice?: string | undefined
+        readonly model?: string | undefined
+        readonly rate?: number | undefined
+        readonly autoSpeak?: boolean | undefined
+        readonly endpoint?: string | undefined
+        readonly apiKey?: string | undefined
+        readonly apiKeyConfigured?: boolean | undefined
+      }
+    | undefined
+  readonly permissionMode: "supervised" | "edits" | "auto" | "full"
+  readonly mode: "all" | "subagent" | "primary"
+  readonly chiefOfStaff: boolean
+  readonly memory?: string | undefined
+  readonly presetID?: string | undefined
+  readonly steps?: number | undefined
+  readonly time: { readonly created: number; readonly updated: number }
+}>
+export type ExperimentalBotListOperation<E = never> = () => Effect.Effect<ExperimentalBotListOutput, E>
+
+export type ExperimentalBotPresetsOutput = ReadonlyArray<{
+  readonly id: string
+  readonly category: "everyday" | "work" | "writing" | "personal"
+  readonly name: string
+  readonly handle: string
+  readonly role: string
+  readonly description: string
+  readonly instructions: string
+  readonly color: string
+  readonly avatar?:
+    | (
+        | "controller"
+        | "barbell"
+        | "mug"
+        | "lightbulb"
+        | "chat"
+        | "sprout"
+        | "watering-can"
+        | "antenna"
+        | "cat"
+        | "owl"
+        | "rocket"
+        | "crown"
+        | "ghost"
+        | "fox"
+        | "alien"
+        | "knight"
+      )
+    | undefined
+  readonly mood?: ("neutral" | "happy" | "curious" | "cool" | "hyped" | "love" | "sleepy") | undefined
+  readonly chiefOfStaff: boolean
+  readonly permissionMode: "supervised" | "edits" | "auto" | "full"
+  readonly tryAsking: ReadonlyArray<string>
+}>
+export type ExperimentalBotPresetsOperation<E = never> = () => Effect.Effect<ExperimentalBotPresetsOutput, E>
+
+export type ExperimentalBotCreateInput = {
+  readonly id?: string | undefined
+  readonly name: string
+  readonly handle?: string | undefined
+  readonly role?: string | undefined
+  readonly description?: string | undefined
+  readonly instructions?: string | undefined
+  readonly model?: Model.Ref | undefined
+  readonly color?: string | undefined
+  readonly avatar?:
+    | (
+        | "controller"
+        | "barbell"
+        | "mug"
+        | "lightbulb"
+        | "chat"
+        | "sprout"
+        | "watering-can"
+        | "antenna"
+        | "cat"
+        | "owl"
+        | "rocket"
+        | "crown"
+        | "ghost"
+        | "fox"
+        | "alien"
+        | "knight"
+      )
+    | undefined
+  readonly mood?: ("neutral" | "happy" | "curious" | "cool" | "hyped" | "love" | "sleepy") | undefined
+  readonly voice?:
+    | {
+        readonly engine: "system" | "local" | "openai" | "elevenlabs" | "fish" | "grok" | "chatterbox"
+        readonly voice?: string | undefined
+        readonly model?: string | undefined
+        readonly rate?: number | undefined
+        readonly autoSpeak?: boolean | undefined
+        readonly endpoint?: string | undefined
+        readonly apiKey?: string | undefined
+        readonly apiKeyConfigured?: boolean | undefined
+      }
+    | undefined
+  readonly permissionMode?: ("supervised" | "edits" | "auto" | "full") | undefined
+  readonly mode?: ("all" | "subagent" | "primary") | undefined
+  readonly chiefOfStaff?: boolean | undefined
+  readonly memory?: string | undefined
+  readonly presetID?: string | undefined
+  readonly steps?: number | undefined
+}
+export type ExperimentalBotCreateOutput = {
+  readonly id: Agent.ID
+  readonly name: string
+  readonly handle: string
+  readonly role: string
+  readonly description: string
+  readonly instructions: string
+  readonly model?: Model.Ref | undefined
+  readonly color: string
+  readonly avatar?:
+    | (
+        | "controller"
+        | "barbell"
+        | "mug"
+        | "lightbulb"
+        | "chat"
+        | "sprout"
+        | "watering-can"
+        | "antenna"
+        | "cat"
+        | "owl"
+        | "rocket"
+        | "crown"
+        | "ghost"
+        | "fox"
+        | "alien"
+        | "knight"
+      )
+    | undefined
+  readonly mood?: ("neutral" | "happy" | "curious" | "cool" | "hyped" | "love" | "sleepy") | undefined
+  readonly voice?:
+    | {
+        readonly engine: "system" | "local" | "openai" | "elevenlabs" | "fish" | "grok" | "chatterbox"
+        readonly voice?: string | undefined
+        readonly model?: string | undefined
+        readonly rate?: number | undefined
+        readonly autoSpeak?: boolean | undefined
+        readonly endpoint?: string | undefined
+        readonly apiKey?: string | undefined
+        readonly apiKeyConfigured?: boolean | undefined
+      }
+    | undefined
+  readonly permissionMode: "supervised" | "edits" | "auto" | "full"
+  readonly mode: "all" | "subagent" | "primary"
+  readonly chiefOfStaff: boolean
+  readonly memory?: string | undefined
+  readonly presetID?: string | undefined
+  readonly steps?: number | undefined
+  readonly time: { readonly created: number; readonly updated: number }
+}
+export type ExperimentalBotCreateOperation<E = never> = (
+  input: ExperimentalBotCreateInput,
+) => Effect.Effect<ExperimentalBotCreateOutput, E>
+
+export type ExperimentalBotUpdateInput = {
+  readonly botID: Agent.ID
+  readonly name?: string | undefined
+  readonly handle?: string | undefined
+  readonly role?: string | undefined
+  readonly description?: string | undefined
+  readonly instructions?: string | undefined
+  readonly model?: Model.Ref | undefined
+  readonly clearModel?: boolean | undefined
+  readonly color?: string | undefined
+  readonly avatar?:
+    | (
+        | "controller"
+        | "barbell"
+        | "mug"
+        | "lightbulb"
+        | "chat"
+        | "sprout"
+        | "watering-can"
+        | "antenna"
+        | "cat"
+        | "owl"
+        | "rocket"
+        | "crown"
+        | "ghost"
+        | "fox"
+        | "alien"
+        | "knight"
+      )
+    | undefined
+  readonly mood?: ("neutral" | "happy" | "curious" | "cool" | "hyped" | "love" | "sleepy") | undefined
+  readonly voice?:
+    | {
+        readonly engine: "system" | "local" | "openai" | "elevenlabs" | "fish" | "grok" | "chatterbox"
+        readonly voice?: string | undefined
+        readonly model?: string | undefined
+        readonly rate?: number | undefined
+        readonly autoSpeak?: boolean | undefined
+        readonly endpoint?: string | undefined
+        readonly apiKey?: string | undefined
+        readonly apiKeyConfigured?: boolean | undefined
+      }
+    | undefined
+  readonly clearVoice?: boolean | undefined
+  readonly permissionMode?: ("supervised" | "edits" | "auto" | "full") | undefined
+  readonly mode?: ("all" | "subagent" | "primary") | undefined
+  readonly chiefOfStaff?: boolean | undefined
+  readonly memory?: string | undefined
+  readonly steps?: number | undefined
+}
+export type ExperimentalBotUpdateOutput = {
+  readonly id: Agent.ID
+  readonly name: string
+  readonly handle: string
+  readonly role: string
+  readonly description: string
+  readonly instructions: string
+  readonly model?: Model.Ref | undefined
+  readonly color: string
+  readonly avatar?:
+    | (
+        | "controller"
+        | "barbell"
+        | "mug"
+        | "lightbulb"
+        | "chat"
+        | "sprout"
+        | "watering-can"
+        | "antenna"
+        | "cat"
+        | "owl"
+        | "rocket"
+        | "crown"
+        | "ghost"
+        | "fox"
+        | "alien"
+        | "knight"
+      )
+    | undefined
+  readonly mood?: ("neutral" | "happy" | "curious" | "cool" | "hyped" | "love" | "sleepy") | undefined
+  readonly voice?:
+    | {
+        readonly engine: "system" | "local" | "openai" | "elevenlabs" | "fish" | "grok" | "chatterbox"
+        readonly voice?: string | undefined
+        readonly model?: string | undefined
+        readonly rate?: number | undefined
+        readonly autoSpeak?: boolean | undefined
+        readonly endpoint?: string | undefined
+        readonly apiKey?: string | undefined
+        readonly apiKeyConfigured?: boolean | undefined
+      }
+    | undefined
+  readonly permissionMode: "supervised" | "edits" | "auto" | "full"
+  readonly mode: "all" | "subagent" | "primary"
+  readonly chiefOfStaff: boolean
+  readonly memory?: string | undefined
+  readonly presetID?: string | undefined
+  readonly steps?: number | undefined
+  readonly time: { readonly created: number; readonly updated: number }
+}
+export type ExperimentalBotUpdateOperation<E = never> = (
+  input: ExperimentalBotUpdateInput,
+) => Effect.Effect<ExperimentalBotUpdateOutput, E>
+
+export type ExperimentalBotRemoveInput = { readonly botID: Agent.ID }
+export type ExperimentalBotRemoveOutput = void
+export type ExperimentalBotRemoveOperation<E = never> = (
+  input: ExperimentalBotRemoveInput,
+) => Effect.Effect<ExperimentalBotRemoveOutput, E>
+
+export type ExperimentalBotInstallPresetInput = { readonly presetID: string }
+export type ExperimentalBotInstallPresetOutput = {
+  readonly id: Agent.ID
+  readonly name: string
+  readonly handle: string
+  readonly role: string
+  readonly description: string
+  readonly instructions: string
+  readonly model?: Model.Ref | undefined
+  readonly color: string
+  readonly avatar?:
+    | (
+        | "controller"
+        | "barbell"
+        | "mug"
+        | "lightbulb"
+        | "chat"
+        | "sprout"
+        | "watering-can"
+        | "antenna"
+        | "cat"
+        | "owl"
+        | "rocket"
+        | "crown"
+        | "ghost"
+        | "fox"
+        | "alien"
+        | "knight"
+      )
+    | undefined
+  readonly mood?: ("neutral" | "happy" | "curious" | "cool" | "hyped" | "love" | "sleepy") | undefined
+  readonly voice?:
+    | {
+        readonly engine: "system" | "local" | "openai" | "elevenlabs" | "fish" | "grok" | "chatterbox"
+        readonly voice?: string | undefined
+        readonly model?: string | undefined
+        readonly rate?: number | undefined
+        readonly autoSpeak?: boolean | undefined
+        readonly endpoint?: string | undefined
+        readonly apiKey?: string | undefined
+        readonly apiKeyConfigured?: boolean | undefined
+      }
+    | undefined
+  readonly permissionMode: "supervised" | "edits" | "auto" | "full"
+  readonly mode: "all" | "subagent" | "primary"
+  readonly chiefOfStaff: boolean
+  readonly memory?: string | undefined
+  readonly presetID?: string | undefined
+  readonly steps?: number | undefined
+  readonly time: { readonly created: number; readonly updated: number }
+}
+export type ExperimentalBotInstallPresetOperation<E = never> = (
+  input: ExperimentalBotInstallPresetInput,
+) => Effect.Effect<ExperimentalBotInstallPresetOutput, E>
+
+export type ExperimentalBotInstallTeamOutput = ReadonlyArray<{
+  readonly id: Agent.ID
+  readonly name: string
+  readonly handle: string
+  readonly role: string
+  readonly description: string
+  readonly instructions: string
+  readonly model?: Model.Ref | undefined
+  readonly color: string
+  readonly avatar?:
+    | (
+        | "controller"
+        | "barbell"
+        | "mug"
+        | "lightbulb"
+        | "chat"
+        | "sprout"
+        | "watering-can"
+        | "antenna"
+        | "cat"
+        | "owl"
+        | "rocket"
+        | "crown"
+        | "ghost"
+        | "fox"
+        | "alien"
+        | "knight"
+      )
+    | undefined
+  readonly mood?: ("neutral" | "happy" | "curious" | "cool" | "hyped" | "love" | "sleepy") | undefined
+  readonly voice?:
+    | {
+        readonly engine: "system" | "local" | "openai" | "elevenlabs" | "fish" | "grok" | "chatterbox"
+        readonly voice?: string | undefined
+        readonly model?: string | undefined
+        readonly rate?: number | undefined
+        readonly autoSpeak?: boolean | undefined
+        readonly endpoint?: string | undefined
+        readonly apiKey?: string | undefined
+        readonly apiKeyConfigured?: boolean | undefined
+      }
+    | undefined
+  readonly permissionMode: "supervised" | "edits" | "auto" | "full"
+  readonly mode: "all" | "subagent" | "primary"
+  readonly chiefOfStaff: boolean
+  readonly memory?: string | undefined
+  readonly presetID?: string | undefined
+  readonly steps?: number | undefined
+  readonly time: { readonly created: number; readonly updated: number }
+}>
+export type ExperimentalBotInstallTeamOperation<E = never> = () => Effect.Effect<ExperimentalBotInstallTeamOutput, E>
+
+export type ExperimentalBotTeamMemoryGetOutput = { readonly content: string }
+export type ExperimentalBotTeamMemoryGetOperation<E = never> = () => Effect.Effect<
+  ExperimentalBotTeamMemoryGetOutput,
+  E
+>
+
+export type ExperimentalBotTeamMemorySetInput = { readonly content: string }
+export type ExperimentalBotTeamMemorySetOutput = { readonly content: string }
+export type ExperimentalBotTeamMemorySetOperation<E = never> = (
+  input: ExperimentalBotTeamMemorySetInput,
+) => Effect.Effect<ExperimentalBotTeamMemorySetOutput, E>
+
+export type ExperimentalBotExportYamlOutput = { readonly yaml: string }
+export type ExperimentalBotExportYamlOperation<E = never> = () => Effect.Effect<ExperimentalBotExportYamlOutput, E>
+
+export type ExperimentalBotImportYamlInput = { readonly yaml: string; readonly mode?: "merge" | "replace" | undefined }
+export type ExperimentalBotImportYamlOutput = ReadonlyArray<{
+  readonly id: Agent.ID
+  readonly name: string
+  readonly handle: string
+  readonly role: string
+  readonly description: string
+  readonly instructions: string
+  readonly model?: Model.Ref | undefined
+  readonly color: string
+  readonly avatar?:
+    | (
+        | "controller"
+        | "barbell"
+        | "mug"
+        | "lightbulb"
+        | "chat"
+        | "sprout"
+        | "watering-can"
+        | "antenna"
+        | "cat"
+        | "owl"
+        | "rocket"
+        | "crown"
+        | "ghost"
+        | "fox"
+        | "alien"
+        | "knight"
+      )
+    | undefined
+  readonly mood?: ("neutral" | "happy" | "curious" | "cool" | "hyped" | "love" | "sleepy") | undefined
+  readonly voice?:
+    | {
+        readonly engine: "system" | "local" | "openai" | "elevenlabs" | "fish" | "grok" | "chatterbox"
+        readonly voice?: string | undefined
+        readonly model?: string | undefined
+        readonly rate?: number | undefined
+        readonly autoSpeak?: boolean | undefined
+        readonly endpoint?: string | undefined
+        readonly apiKey?: string | undefined
+        readonly apiKeyConfigured?: boolean | undefined
+      }
+    | undefined
+  readonly permissionMode: "supervised" | "edits" | "auto" | "full"
+  readonly mode: "all" | "subagent" | "primary"
+  readonly chiefOfStaff: boolean
+  readonly memory?: string | undefined
+  readonly presetID?: string | undefined
+  readonly steps?: number | undefined
+  readonly time: { readonly created: number; readonly updated: number }
+}>
+export type ExperimentalBotImportYamlOperation<E = never> = (
+  input: ExperimentalBotImportYamlInput,
+) => Effect.Effect<ExperimentalBotImportYamlOutput, E>
+
+export type ExperimentalBotGroupSetInput = {
+  readonly sessionID: Session.ID
+  readonly name?: string | undefined
+  readonly mode?: ("mentions" | "round-robin" | "chief") | undefined
+  readonly members?: ReadonlyArray<string> | undefined
+  readonly paused?: ReadonlyArray<string> | undefined
+  readonly addMember?: string | undefined
+  readonly removeMember?: string | undefined
+  readonly pauseBot?: string | undefined
+  readonly resumeBot?: string | undefined
+}
+export type ExperimentalBotGroupSetOutput = {
+  readonly name?: string | undefined
+  readonly mode?: ("mentions" | "round-robin" | "chief") | undefined
+  readonly members: ReadonlyArray<string>
+  readonly paused: ReadonlyArray<string>
+}
+export type ExperimentalBotGroupSetOperation<E = never> = (
+  input: ExperimentalBotGroupSetInput,
+) => Effect.Effect<ExperimentalBotGroupSetOutput, E>
+
+export type ExperimentalBotReactInput = {
+  readonly sessionID: Session.ID
+  readonly messageID: SessionMessage.ID
+  readonly emoji: "👍" | "👎" | "❤️" | "😂" | "🎉" | "👀"
+  readonly author?: string | undefined
+}
+export type ExperimentalBotReactOutput = {
+  readonly messageID: SessionMessage.ID
+  readonly reactions: ReadonlyArray<{
+    readonly emoji: "👍" | "👎" | "❤️" | "😂" | "🎉" | "👀"
+    readonly author: string
+    readonly time: number
+  }>
+}
+export type ExperimentalBotReactOperation<E = never> = (
+  input: ExperimentalBotReactInput,
+) => Effect.Effect<ExperimentalBotReactOutput, E>
+
+export type ExperimentalBotTtsInput = {
+  readonly text: string
+  readonly botID?: Agent.ID | undefined
+  readonly voiceConfig?:
+    | {
+        readonly engine: "system" | "local" | "openai" | "elevenlabs" | "fish" | "grok" | "chatterbox"
+        readonly voice?: string | undefined
+        readonly model?: string | undefined
+        readonly rate?: number | undefined
+        readonly autoSpeak?: boolean | undefined
+        readonly endpoint?: string | undefined
+        readonly apiKey?: string | undefined
+        readonly apiKeyConfigured?: boolean | undefined
+      }
+    | undefined
+}
+export type ExperimentalBotTtsOutput = {
+  readonly mimeType: string
+  readonly audioBase64: string
+  readonly speakable: string
+}
+export type ExperimentalBotTtsOperation<E = never> = (
+  input: ExperimentalBotTtsInput,
+) => Effect.Effect<ExperimentalBotTtsOutput, E>
+
+export type ExperimentalBotTtsVoicesInput = {
+  readonly engine: "system" | "local" | "openai" | "elevenlabs" | "fish" | "grok" | "chatterbox"
+  readonly botID?: Agent.ID | undefined
+  readonly endpoint?: string | undefined
+  readonly apiKey?: string | undefined
+}
+export type ExperimentalBotTtsVoicesOutput = {
+  readonly voices: ReadonlyArray<{ readonly id: string; readonly name: string; readonly hint?: string | undefined }>
+  readonly detectedEndpoint?: string | undefined
+  readonly models?: ReadonlyArray<string> | undefined
+}
+export type ExperimentalBotTtsVoicesOperation<E = never> = (
+  input: ExperimentalBotTtsVoicesInput,
+) => Effect.Effect<ExperimentalBotTtsVoicesOutput, E>
+
+export type ExperimentalBotLocalTtsStatusInput = { readonly extended?: string | undefined }
+export type ExperimentalBotLocalTtsStatusOutput = {
+  readonly runtimeInstalled: boolean
+  readonly runtimePath?: string | undefined
+  readonly modelsDir: string
+  readonly autoDownload: boolean
+  readonly defaultVoice?: string | undefined
+  readonly task: {
+    readonly phase:
+      | "idle"
+      | "downloading_runtime"
+      | "extracting_runtime"
+      | "downloading_model"
+      | "configuring_bots"
+      | "ready"
+      | "error"
+    readonly percent?: number | undefined
+    readonly detail?: string | undefined
+    readonly modelID?: string | undefined
+    readonly downloadedBytes?: number | undefined
+    readonly totalBytes?: number | undefined
+    readonly error?: string | undefined
+    readonly updatedAt: number
+  }
+  readonly models: ReadonlyArray<{
+    readonly id: string
+    readonly name: string
+    readonly language: string
+    readonly languageLabel: string
+    readonly gender: "female" | "male" | "multi"
+    readonly quality: "high" | "medium" | "low"
+    readonly sizeBytes: number
+    readonly onnxPath: string
+    readonly jsonPath: string
+    readonly recommended: boolean
+    readonly speakers: number
+    readonly description: string
+    readonly installed: boolean
+  }>
+}
+export type ExperimentalBotLocalTtsStatusOperation<E = never> = (
+  input?: ExperimentalBotLocalTtsStatusInput,
+) => Effect.Effect<ExperimentalBotLocalTtsStatusOutput, E>
+
+export type ExperimentalBotLocalTtsInstallInput = {
+  readonly mode: "best" | "runtime" | "model"
+  readonly modelID?: string | undefined
+  readonly autoConfigureBots?: boolean | undefined
+  readonly overwriteCloudBots?: boolean | undefined
+}
+export type ExperimentalBotLocalTtsInstallOutput = {
+  readonly runtimeInstalled: boolean
+  readonly runtimePath?: string | undefined
+  readonly modelsDir: string
+  readonly autoDownload: boolean
+  readonly defaultVoice?: string | undefined
+  readonly task: {
+    readonly phase:
+      | "idle"
+      | "downloading_runtime"
+      | "extracting_runtime"
+      | "downloading_model"
+      | "configuring_bots"
+      | "ready"
+      | "error"
+    readonly percent?: number | undefined
+    readonly detail?: string | undefined
+    readonly modelID?: string | undefined
+    readonly downloadedBytes?: number | undefined
+    readonly totalBytes?: number | undefined
+    readonly error?: string | undefined
+    readonly updatedAt: number
+  }
+  readonly models: ReadonlyArray<{
+    readonly id: string
+    readonly name: string
+    readonly language: string
+    readonly languageLabel: string
+    readonly gender: "female" | "male" | "multi"
+    readonly quality: "high" | "medium" | "low"
+    readonly sizeBytes: number
+    readonly onnxPath: string
+    readonly jsonPath: string
+    readonly recommended: boolean
+    readonly speakers: number
+    readonly description: string
+    readonly installed: boolean
+  }>
+}
+export type ExperimentalBotLocalTtsInstallOperation<E = never> = (
+  input: ExperimentalBotLocalTtsInstallInput,
+) => Effect.Effect<ExperimentalBotLocalTtsInstallOutput, E>
+
+export type ExperimentalBotLocalTtsConfigInput = {
+  readonly autoDownload?: boolean | undefined
+  readonly defaultVoice?: string | undefined
+  readonly applyToBots?: boolean | undefined
+  readonly overwriteCloudBots?: boolean | undefined
+}
+export type ExperimentalBotLocalTtsConfigOutput = {
+  readonly status: {
+    readonly runtimeInstalled: boolean
+    readonly runtimePath?: string | undefined
+    readonly modelsDir: string
+    readonly autoDownload: boolean
+    readonly defaultVoice?: string | undefined
+    readonly task: {
+      readonly phase:
+        | "idle"
+        | "downloading_runtime"
+        | "extracting_runtime"
+        | "downloading_model"
+        | "configuring_bots"
+        | "ready"
+        | "error"
+      readonly percent?: number | undefined
+      readonly detail?: string | undefined
+      readonly modelID?: string | undefined
+      readonly downloadedBytes?: number | undefined
+      readonly totalBytes?: number | undefined
+      readonly error?: string | undefined
+      readonly updatedAt: number
+    }
+    readonly models: ReadonlyArray<{
+      readonly id: string
+      readonly name: string
+      readonly language: string
+      readonly languageLabel: string
+      readonly gender: "female" | "male" | "multi"
+      readonly quality: "high" | "medium" | "low"
+      readonly sizeBytes: number
+      readonly onnxPath: string
+      readonly jsonPath: string
+      readonly recommended: boolean
+      readonly speakers: number
+      readonly description: string
+      readonly installed: boolean
+    }>
+  }
+  readonly configuredBots: number
+}
+export type ExperimentalBotLocalTtsConfigOperation<E = never> = (
+  input?: ExperimentalBotLocalTtsConfigInput,
+) => Effect.Effect<ExperimentalBotLocalTtsConfigOutput, E>
+
+export type ExperimentalBotLocalTtsRemoveInput = { readonly modelID: string }
+export type ExperimentalBotLocalTtsRemoveOutput = {
+  readonly runtimeInstalled: boolean
+  readonly runtimePath?: string | undefined
+  readonly modelsDir: string
+  readonly autoDownload: boolean
+  readonly defaultVoice?: string | undefined
+  readonly task: {
+    readonly phase:
+      | "idle"
+      | "downloading_runtime"
+      | "extracting_runtime"
+      | "downloading_model"
+      | "configuring_bots"
+      | "ready"
+      | "error"
+    readonly percent?: number | undefined
+    readonly detail?: string | undefined
+    readonly modelID?: string | undefined
+    readonly downloadedBytes?: number | undefined
+    readonly totalBytes?: number | undefined
+    readonly error?: string | undefined
+    readonly updatedAt: number
+  }
+  readonly models: ReadonlyArray<{
+    readonly id: string
+    readonly name: string
+    readonly language: string
+    readonly languageLabel: string
+    readonly gender: "female" | "male" | "multi"
+    readonly quality: "high" | "medium" | "low"
+    readonly sizeBytes: number
+    readonly onnxPath: string
+    readonly jsonPath: string
+    readonly recommended: boolean
+    readonly speakers: number
+    readonly description: string
+    readonly installed: boolean
+  }>
+}
+export type ExperimentalBotLocalTtsRemoveOperation<E = never> = (
+  input: ExperimentalBotLocalTtsRemoveInput,
+) => Effect.Effect<ExperimentalBotLocalTtsRemoveOutput, E>
+
+export type ExperimentalBotGroupCreateInput = {
+  readonly directory?: string | undefined
+  readonly name?: string | undefined
+  readonly mode?: ("mentions" | "round-robin" | "chief") | undefined
+  readonly members: ReadonlyArray<string>
+}
+export type ExperimentalBotGroupCreateOutput = {
+  readonly session: Session.Info
+  readonly group: {
+    readonly name?: string | undefined
+    readonly mode?: ("mentions" | "round-robin" | "chief") | undefined
+    readonly members: ReadonlyArray<string>
+    readonly paused: ReadonlyArray<string>
+  }
+}
+export type ExperimentalBotGroupCreateOperation<E = never> = (
+  input: ExperimentalBotGroupCreateInput,
+) => Effect.Effect<ExperimentalBotGroupCreateOutput, E>
+
+export type ExperimentalBotGroupPromptInput = {
+  readonly sessionID: Session.ID
+  readonly text: string
+  readonly bots?: ReadonlyArray<string> | undefined
+  readonly author?: { readonly [x: string]: unknown } | undefined
+}
+export type ExperimentalBotGroupPromptOutput = { readonly dispatchedBots: ReadonlyArray<string> }
+export type ExperimentalBotGroupPromptOperation<E = never> = (
+  input: ExperimentalBotGroupPromptInput,
+) => Effect.Effect<ExperimentalBotGroupPromptOutput, E>
+
+export type ExperimentalBotThreadInput = {
+  readonly parentSessionID: Session.ID
+  readonly botID: string
+  readonly createIfMissing?: boolean | undefined
+}
+export type ExperimentalBotThreadOutput = Session.Info
+export type ExperimentalBotThreadOperation<E = never> = (
+  input: ExperimentalBotThreadInput,
+) => Effect.Effect<ExperimentalBotThreadOutput, E>
+
+export type ExperimentalProjectBackupInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly directory?: string | undefined
+  readonly label?: string | undefined
+}
+export type ExperimentalProjectBackupOutput = {
+  readonly backupDir: string
+  readonly projectDir: string
+  readonly projectName: string
+  readonly fileCount: number
+  readonly totalBytes: number
+  readonly createdAt: number
+}
+export type ExperimentalProjectBackupOperation<E = never> = (
+  input?: ExperimentalProjectBackupInput,
+) => Effect.Effect<ExperimentalProjectBackupOutput, E>
+
+export type ExperimentalSkillCatalogInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly q?: string | undefined
+  readonly registry?: "all" | "skills.sh" | "anthropic" | "vercel" | "community" | undefined
+}
+export type ExperimentalSkillCatalogOutput = {
+  readonly data: ReadonlyArray<Skill.CatalogEntry>
+  readonly registries: ReadonlyArray<string>
+}
+export type ExperimentalSkillCatalogOperation<E = never> = (
+  input?: ExperimentalSkillCatalogInput,
+) => Effect.Effect<ExperimentalSkillCatalogOutput, E>
+
+export type ExperimentalSkillInstallInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly id: string
+  readonly source: string
+  readonly skillId: string
+  readonly name: string
+  readonly scope?: Skill.InstallScope | undefined
+  readonly rawUrl?: string | undefined
+}
+export type ExperimentalSkillInstallOutput = Skill.CatalogInstallResult
+export type ExperimentalSkillInstallOperation<E = never> = (
+  input: ExperimentalSkillInstallInput,
+) => Effect.Effect<ExperimentalSkillInstallOutput, E>
+
+export type ExperimentalSkillRemoveInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly id: Skill.ID
+  readonly path: string
+}
+export type ExperimentalSkillRemoveOutput = void
+export type ExperimentalSkillRemoveOperation<E = never> = (
+  input: ExperimentalSkillRemoveInput,
+) => Effect.Effect<ExperimentalSkillRemoveOutput, E>
+
+export type ExperimentalCollabStateInput = { readonly sessionID: Session.ID }
+export type ExperimentalCollabStateOutput =
+  | {
+      readonly roomId: string
+      readonly sessionID: string
+      readonly hostID: string
+      readonly hostName: string
+      readonly active: boolean
+      readonly participants: ReadonlyArray<{
+        readonly id: string
+        readonly name: string
+        readonly color: string
+        readonly role: "host" | "guest"
+        readonly typing?: boolean | undefined
+        readonly joinedAt: number
+        readonly lastSeen: number
+      }>
+      readonly createdAt: number
+    }
+  | undefined
+export type ExperimentalCollabStateOperation<E = never> = (
+  input: ExperimentalCollabStateInput,
+) => Effect.Effect<ExperimentalCollabStateOutput, E>
+
+export type ExperimentalCollabCreateInput = {
+  readonly sessionID: Session.ID
+  readonly hostName?: string | undefined
+  readonly hostColor?: string | undefined
+}
+export type ExperimentalCollabCreateOutput = {
+  readonly room: {
+    readonly roomId: string
+    readonly sessionID: string
+    readonly hostID: string
+    readonly hostName: string
+    readonly active: boolean
+    readonly participants: ReadonlyArray<{
+      readonly id: string
+      readonly name: string
+      readonly color: string
+      readonly role: "host" | "guest"
+      readonly typing?: boolean | undefined
+      readonly joinedAt: number
+      readonly lastSeen: number
+    }>
+    readonly createdAt: number
+  }
+  readonly code: string
+  readonly expires_in: number
+  readonly sharePaths: ReadonlyArray<string>
+}
+export type ExperimentalCollabCreateOperation<E = never> = (
+  input: ExperimentalCollabCreateInput,
+) => Effect.Effect<ExperimentalCollabCreateOutput, E>
+
+export type ExperimentalCollabJoinInput = {
+  readonly sessionID: Session.ID
+  readonly roomId?: string | undefined
+  readonly name: string
+  readonly color?: string | undefined
+}
+export type ExperimentalCollabJoinOutput = {
+  readonly room: {
+    readonly roomId: string
+    readonly sessionID: string
+    readonly hostID: string
+    readonly hostName: string
+    readonly active: boolean
+    readonly participants: ReadonlyArray<{
+      readonly id: string
+      readonly name: string
+      readonly color: string
+      readonly role: "host" | "guest"
+      readonly typing?: boolean | undefined
+      readonly joinedAt: number
+      readonly lastSeen: number
+    }>
+    readonly createdAt: number
+  }
+  readonly participant: {
+    readonly id: string
+    readonly name: string
+    readonly color: string
+    readonly role: "host" | "guest"
+    readonly typing?: boolean | undefined
+    readonly joinedAt: number
+    readonly lastSeen: number
+  }
+}
+export type ExperimentalCollabJoinOperation<E = never> = (
+  input: ExperimentalCollabJoinInput,
+) => Effect.Effect<ExperimentalCollabJoinOutput, E>
+
+export type ExperimentalCollabPresenceInput = {
+  readonly sessionID: Session.ID
+  readonly participantId: string
+  readonly typing?: boolean | undefined
+  readonly name?: string | undefined
+  readonly color?: string | undefined
+}
+export type ExperimentalCollabPresenceOutput = {
+  readonly roomId: string
+  readonly sessionID: string
+  readonly hostID: string
+  readonly hostName: string
+  readonly active: boolean
+  readonly participants: ReadonlyArray<{
+    readonly id: string
+    readonly name: string
+    readonly color: string
+    readonly role: "host" | "guest"
+    readonly typing?: boolean | undefined
+    readonly joinedAt: number
+    readonly lastSeen: number
+  }>
+  readonly createdAt: number
+}
+export type ExperimentalCollabPresenceOperation<E = never> = (
+  input: ExperimentalCollabPresenceInput,
+) => Effect.Effect<ExperimentalCollabPresenceOutput, E>
+
+export type ExperimentalCollabLeaveInput = { readonly sessionID: Session.ID; readonly participantId: string }
+export type ExperimentalCollabLeaveOutput = {
+  readonly roomId: string
+  readonly sessionID: string
+  readonly hostID: string
+  readonly hostName: string
+  readonly active: boolean
+  readonly participants: ReadonlyArray<{
+    readonly id: string
+    readonly name: string
+    readonly color: string
+    readonly role: "host" | "guest"
+    readonly typing?: boolean | undefined
+    readonly joinedAt: number
+    readonly lastSeen: number
+  }>
+  readonly createdAt: number
+}
+export type ExperimentalCollabLeaveOperation<E = never> = (
+  input: ExperimentalCollabLeaveInput,
+) => Effect.Effect<ExperimentalCollabLeaveOutput, E>
+
 export interface ExperimentalApi<E = never> {
   readonly persistentPty: {
     readonly read: ExperimentalPersistentPtyReadOperation<E>
@@ -3373,6 +4359,43 @@ export interface ExperimentalApi<E = never> {
     readonly list: ExperimentalMachineListOperation<E>
     readonly add: ExperimentalMachineAddOperation<E>
     readonly remove: ExperimentalMachineRemoveOperation<E>
+  }
+  readonly bot: {
+    readonly list: ExperimentalBotListOperation<E>
+    readonly presets: ExperimentalBotPresetsOperation<E>
+    readonly create: ExperimentalBotCreateOperation<E>
+    readonly update: ExperimentalBotUpdateOperation<E>
+    readonly remove: ExperimentalBotRemoveOperation<E>
+    readonly installPreset: ExperimentalBotInstallPresetOperation<E>
+    readonly installTeam: ExperimentalBotInstallTeamOperation<E>
+    readonly teamMemoryGet: ExperimentalBotTeamMemoryGetOperation<E>
+    readonly teamMemorySet: ExperimentalBotTeamMemorySetOperation<E>
+    readonly exportYaml: ExperimentalBotExportYamlOperation<E>
+    readonly importYaml: ExperimentalBotImportYamlOperation<E>
+    readonly groupSet: ExperimentalBotGroupSetOperation<E>
+    readonly react: ExperimentalBotReactOperation<E>
+    readonly tts: ExperimentalBotTtsOperation<E>
+    readonly ttsVoices: ExperimentalBotTtsVoicesOperation<E>
+    readonly localTtsStatus: ExperimentalBotLocalTtsStatusOperation<E>
+    readonly localTtsInstall: ExperimentalBotLocalTtsInstallOperation<E>
+    readonly localTtsConfig: ExperimentalBotLocalTtsConfigOperation<E>
+    readonly localTtsRemove: ExperimentalBotLocalTtsRemoveOperation<E>
+    readonly groupCreate: ExperimentalBotGroupCreateOperation<E>
+    readonly groupPrompt: ExperimentalBotGroupPromptOperation<E>
+    readonly thread: ExperimentalBotThreadOperation<E>
+  }
+  readonly project: { readonly backup: ExperimentalProjectBackupOperation<E> }
+  readonly skill: {
+    readonly catalog: ExperimentalSkillCatalogOperation<E>
+    readonly install: ExperimentalSkillInstallOperation<E>
+    readonly remove: ExperimentalSkillRemoveOperation<E>
+  }
+  readonly collab: {
+    readonly state: ExperimentalCollabStateOperation<E>
+    readonly create: ExperimentalCollabCreateOperation<E>
+    readonly join: ExperimentalCollabJoinOperation<E>
+    readonly presence: ExperimentalCollabPresenceOperation<E>
+    readonly leave: ExperimentalCollabLeaveOperation<E>
   }
 }
 

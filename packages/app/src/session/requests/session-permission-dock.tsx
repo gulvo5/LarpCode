@@ -50,7 +50,7 @@ export function SessionPermissionDock(props: {
           <div />
           <div data-slot="permission-footer-actions">
             <Button variant="ghost" size="normal" onClick={() => props.onDecide("reject")} disabled={props.responding}>
-              {language.t("ui.permission.deny")}
+              👎 {language.t("ui.permission.deny")}
             </Button>
             <Button
               variant="neutral"
@@ -61,7 +61,7 @@ export function SessionPermissionDock(props: {
               {language.t("ui.permission.allowAlways")}
             </Button>
             <Button variant="submit" size="normal" onClick={() => props.onDecide("once")} disabled={props.responding}>
-              {language.t("ui.permission.allowOnce")}
+              👍 {language.t("ui.permission.allowOnce")}
             </Button>
           </div>
         </>

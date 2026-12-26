@@ -1,14 +1,45 @@
+import { Option, Schema } from "effect"
 import { createStore } from "solid-js/store"
 import type { ExtractedWebsite } from "./site-preview-extract"
 
+const MAX_PINNED_WIDGETS = 6
+const PINNED_STORAGE_KEY = "larpcode.pinned_widgets.v1"
+const decodePinnedJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
+
 type SiteDockState = {
   dockedBySession: Record<string, ExtractedWebsite[]>
+  pinnedWidgets: ExtractedWebsite[]
   activeIdBySession: Record<string, string | undefined>
   openSignal: { readonly sessionID: string; readonly siteId?: string; readonly seq: number } | undefined
 }
 
+function loadPinnedWidgets(): ExtractedWebsite[] {
+  if (typeof localStorage !== "object") return []
+  const raw = localStorage.getItem(PINNED_STORAGE_KEY)
+  if (!raw) return []
+  const parsed = Option.getOrUndefined(decodePinnedJson(raw))
+  if (!Array.isArray(parsed)) return []
+  return parsed
+    .filter(
+      (item): item is ExtractedWebsite =>
+        !!item &&
+        typeof item === "object" &&
+        typeof item.id === "string" &&
+        typeof item.title === "string" &&
+        typeof item.url === "string" &&
+        typeof item.html === "string",
+    )
+    .slice(0, MAX_PINNED_WIDGETS)
+}
+
+function savePinnedWidgets(items: readonly ExtractedWebsite[]): void {
+  if (typeof localStorage !== "object") return
+  localStorage.setItem(PINNED_STORAGE_KEY, JSON.stringify(items.slice(0, MAX_PINNED_WIDGETS)))
+}
+
 const [store, setStore] = createStore<SiteDockState>({
   dockedBySession: {},
+  pinnedWidgets: loadPinnedWidgets(),
   activeIdBySession: {},
   openSignal: undefined,
 })
@@ -132,4 +163,26 @@ export function focusDockedSiteInSidebar(sessionID: string | undefined, siteId?:
 /** Reactive trigger consumed by the built-in site-preview side panel plugin. */
 export function sitePreviewOpenSignal() {
   return store.openSignal
+}
+
+/** Globally pinned widgets/pages persisted in the sidebar across sessions (max 6). */
+export function pinnedWidgets(): readonly ExtractedWebsite[] {
+  return store.pinnedWidgets
+}
+
+export function isWidgetPinned(siteId: string): boolean {
+  return store.pinnedWidgets.some((item) => item.id === siteId)
+}
+
+export function pinWidgetToSidebar(site: ExtractedWebsite, sessionID?: string): void {
+  const next = [site, ...store.pinnedWidgets.filter((item) => item.id !== site.id)].slice(0, MAX_PINNED_WIDGETS)
+  setStore("pinnedWidgets", next)
+  savePinnedWidgets(next)
+  if (sessionID) dockSiteToSidebar(sessionID, site)
+}
+
+export function unpinWidgetFromSidebar(siteId: string): void {
+  const next = store.pinnedWidgets.filter((item) => item.id !== siteId)
+  setStore("pinnedWidgets", next)
+  savePinnedWidgets(next)
 }

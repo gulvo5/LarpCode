@@ -1,5 +1,5 @@
 import type { SessionUserActions } from "@opencode/session-ui/message"
-import type { ShellOutputInput } from "@opencode/client/promise"
+import type { BotInfo, ShellOutputInput } from "@opencode/client/promise"
 import { getFilename, sameDirectory } from "@opencode/util/path"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { isScrollKeyTarget, scrollKey, scrollKeyOwner } from "@opencode/ui/scroll-view"
@@ -41,8 +41,13 @@ import { SessionComposerRegion } from "./session-composer-region"
 import { createSessionComposerController, type SessionComposerController } from "./controller"
 import { SessionQueuePanel } from "./queue-panel"
 import { SessionGoLimitTray } from "./go-limit-tray"
+import { SessionLimitRecoveryTray } from "./limit-recovery-tray"
 import { reuseActivityItems, SessionActivityChips, type SessionActivityItem } from "./activity-chips"
 import { SessionComposerLane, useComposerLaneAlignment } from "./composer-lane"
+import { SessionBotGroupBar } from "@/bots/group-bar"
+import { CollabRoomBar } from "@/collab/room-bar"
+import { resolveBotInfo } from "@/bots/store"
+import { sendBotSessionVoiceTurn, startBotVoiceCall } from "@/bots/voice-player"
 import { SessionEgressPill } from "./egress-pill"
 import { SessionHud, type SessionCheckpointControls } from "../header/session-hud"
 import {
@@ -260,6 +265,7 @@ export function createActiveSessionRegion(input: {
     revert.to(target.messageID, target.sessionID)
 
   const fork = useSessionFork()
+
   const forkMessage = (target: Parameters<NonNullable<SessionUserActions["fork"]>>[0]) =>
     fork(target).then(() => undefined)
 
@@ -280,13 +286,16 @@ export function createActiveSessionRegion(input: {
         !recalled.has(event.data.assistantMessageID)
       ) {
         recalled.add(event.data.assistantMessageID)
+
         if (recoveryCount(sessionID) < CONTINUATION_LIMIT) {
           void (async () => {
             try {
               if (egress.pool()?.enabled) await egress.refresh().catch(() => undefined)
+
               const result = await runSingleRevive(sessionID, () =>
                 server.api.experimental.session.revive({ sessionID }),
               )
+
               recordRevive(sessionID, result.sessionID)
               checkedHealth.add(result.sessionID)
               const serverKey = requireServerKey(input.session.identity.params.serverKey)
@@ -305,9 +314,12 @@ export function createActiveSessionRegion(input: {
               showToast({ title: language.t("session.renew.limit") })
             }
           })()
+
           return
         }
+
         showToast({ title: language.t("session.renew.limit") })
+
         return
       }
 
@@ -343,12 +355,14 @@ export function createActiveSessionRegion(input: {
   const checkedHealth = new Set<string>()
   createEffect(() => {
     const id = input.session.identity.params.id
+
     if (!id || checkedHealth.has(id)) return
     checkedHealth.add(id)
     void server.api.experimental.session
       .health({ sessionID: id })
       .then((health) => {
         if (!health.poisoned) return
+
         return runSingleRevive(id, () => server.api.experimental.session.revive({ sessionID: id })).then((revived) => {
           recordRevive(id, revived.sessionID)
           checkedHealth.add(revived.sessionID)
@@ -416,9 +430,11 @@ export function createActiveSessionRegion(input: {
     },
   ])
 
+  const isBotThread = createMemo(() => input.session.data.info()?.metadata?.threadKind === "bot-chat")
+
   const dock = {
     state,
-    parentID: input.session.data.parentID,
+    parentID: () => (isBotThread() ? undefined : input.session.data.parentID()),
     centered: input.screen.centered,
     // A reader far enough up to see the jump-to-latest button stays put; anyone closer is taken to the new prompt.
     onResponseSubmit: () => {
@@ -540,6 +556,41 @@ export function ActiveSessionComposerRegion(props: {
   const server = useServerSDK()
   const language = useLanguage()
   const openRoute = useOpenSessionRoute()
+  const local = useLocal()
+
+  const openBotVoiceCall = (bot: BotInfo | undefined, groupBots: readonly BotInfo[] = []) => {
+    const sessionID = props.session.identity.params.id
+
+    if (!sessionID) return
+    const currentAgent = local.agent.current()
+    const resolved = bot ?? resolveBotInfo(currentAgent?.name)
+    const agentName = resolved?.name ?? currentAgent?.name ?? "Assistant"
+    startBotVoiceCall({
+      bot: resolved,
+      groupBots,
+      sessionID,
+      agentName,
+      sdk: server,
+      onSendPrompt: (text, target, turnOpts) =>
+        sendBotSessionVoiceTurn({
+          sdk: server,
+          data,
+          sessionID,
+          transcript: text,
+          bot: resolved,
+          directTarget: target,
+          groupBots: turnOpts?.groupBots,
+          onReply: turnOpts?.onReply,
+        }),
+    })
+  }
+
+  const addBotToGroup = (botID: string) => {
+    const sessionID = props.session.identity.params.id
+
+    if (!sessionID) return
+    void server.api.experimental.bot.groupSet({ sessionID, addMember: botID }).catch(() => undefined)
+  }
 
   // Only the server's LocationNotFoundError for the session's own Location replaces the composer.
   // A refetched session info (on reconnect) must not remount the keyed view and close its open menu.
@@ -665,8 +716,10 @@ export function ActiveSessionComposerRegion(props: {
 
   const renew = async () => {
     const id = props.session.identity.params.id
+
     if (!id || renewing()) return
     setRenewing(true)
+
     try {
       const revived = await runSingleRevive(id, () => server.api.experimental.session.revive({ sessionID: id }))
       recordRevive(id, revived.sessionID)
@@ -742,7 +795,18 @@ export function ActiveSessionComposerRegion(props: {
         </Show>
       }
       above={
-        <Show when={!missing() && !props.session.data.isChild()}>
+        <Show when={!missing() && (!props.session.data.isChild() || props.session.data.info()?.metadata?.threadKind === "bot-chat")}>
+          <Show when={props.session.identity.params.id}>{(id) => <CollabRoomBar sessionID={id()} />}</Show>
+          <SessionBotGroupBar
+            session={props.session.data.info()}
+            sdk={server}
+            activeAgentID={local.agent.current()?.name}
+            onTagBot={(handle) => {
+              props.model.composer.actions.addText(`@${handle} `)
+              props.model.composer.restoreFocus()
+            }}
+            onStartCall={(bot, groupBots) => openBotVoiceCall(bot, groupBots)}
+          />
           <SessionComposerLane>
             <SessionActivityChips
               subagents={subagents()}
@@ -763,20 +827,33 @@ export function ActiveSessionComposerRegion(props: {
             <SessionEgressPill />
             <SessionRenewPill busy={renewing} onRenew={() => void renew()} />
             <SessionPluginPills session={props.view()} screen={props.screen} alignment={alignment} />
-            <SessionHud
-              session={props.session}
-              modelName={props.model.composer.model.selection.current()?.name}
-              checkpoints={props.checkpoints}
-              onInsertPrompt={(text) => {
-                props.model.composer.actions.addText(text)
-                props.model.composer.restoreFocus()
-              }}
-            />
           </SessionComposerLane>
           <SessionQueuePanel queue={props.model.queue} hidden={props.model.region.state.blocked()} />
           <SessionGoLimitTray
             sessionID={props.session.identity.params.id}
             selection={() => props.model.composer.model.selection}
+          />
+          <SessionLimitRecoveryTray
+            sessionID={props.session.identity.params.id}
+            selection={() => props.model.composer.model.selection}
+            agentName={() => local.agent.current()?.name}
+          />
+        </Show>
+      }
+      below={
+        <Show
+          when={
+            !missing() && (!props.session.data.isChild() || props.session.data.info()?.metadata?.threadKind === "bot-chat")
+          }
+        >
+          <SessionHud
+            session={props.session}
+            modelName={props.model.composer.model.selection.current()?.name}
+            checkpoints={props.checkpoints}
+            onInsertPrompt={(text) => {
+              props.model.composer.actions.addText(text)
+              props.model.composer.restoreFocus()
+            }}
           />
         </Show>
       }
@@ -794,6 +871,7 @@ export function ActiveSessionComposerRegion(props: {
                   borderUnderlay
                   readOnly={props.model.queue.undoing()}
                   suggestionBoundary={props.suggestionBoundary}
+                  onAddBotToGroup={props.session.identity.params.id ? addBotToGroup : undefined}
                 />
               </VoiceComposer>
             </div>

@@ -121,7 +121,8 @@
   transform-origin: center center;
 }
 
-.ascii-stage-draggable[data-layer="floating"] {
+.ascii-stage-draggable[data-layer="floating"],
+.ascii-stage-draggable[data-layer="global"] {
   top: 50%;
   z-index: 12;
 }
